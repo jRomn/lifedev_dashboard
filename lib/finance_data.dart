@@ -495,9 +495,7 @@ FinanceSnapshot buildSnapshot(
   // NET WORTH at each of the previous 11 month-ends, oldest first
   final history = <double>[
     for (var k = 11; k >= 1; k--)
-      if (netWorthOn(DateTime(updatedOn.year, updatedOn.month - k + 1, 0))
-          case final value?)
-        value,
+      ?netWorthOn(DateTime(updatedOn.year, updatedOn.month - k + 1, 0)),
   ];
 
   // THE LAST 7 DAYS

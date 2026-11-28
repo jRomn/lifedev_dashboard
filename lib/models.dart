@@ -89,7 +89,7 @@ List<CategoryTotal> categoriesForDisplay(
 }
 
 /// Groups of pay stub deductions.
-enum PayGroup { taxes, insurance, savings }
+enum PayGroup { taxes, insurance, retirement, hsa }
 
 /// One deduction on a pay stub, such as "Federal income tax".
 class PayItem {

@@ -34,8 +34,8 @@ const _testDeductions = [
   PayItem('MA state income tax', 256.88, PayGroup.taxes),
   PayItem('Medical', 45.94, PayGroup.insurance),
   PayItem('Dental', 7.89, PayGroup.insurance),
-  PayItem('HSA', 462.50, PayGroup.savings),
-  PayItem('401(k)', 0, PayGroup.savings),
+  PayItem('HSA', 462.50, PayGroup.hsa),
+  PayItem('401(k)', 0, PayGroup.retirement),
 ];
 
 /// Two paychecks one cent apart, like real pay statements can be.
@@ -252,9 +252,9 @@ void main() {
     final check = testPaychecks.last;
     expect(check.totalFor(PayGroup.taxes), closeTo(1449.91, 0.001));
     expect(check.totalFor(PayGroup.insurance), closeTo(53.83, 0.001));
-    expect(check.totalFor(PayGroup.savings), closeTo(462.50, 0.001));
+    expect(check.totalFor(PayGroup.hsa), closeTo(462.50, 0.001));
     expect(check.netPay, closeTo(3687.61, 0.001));
-    expect(check.itemsIn(PayGroup.savings).length, 1); // $0 401(k) skipped
+    expect(check.itemsIn(PayGroup.retirement).length, 1); // $0 401(k) skipped
   });
 
   test('Each paycheck is stored separately, so totals match to the cent', () {

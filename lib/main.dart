@@ -33,7 +33,8 @@ const appRadius = 8.0;
 /// Semantic colors: each meaning has one color everywhere in the app.
 abstract final class AppColors {
   static final income = Colors.green.shade600;
-  static final expense = Colors.orange.shade700; // Also "Planned" (fixed expenses)
+  static final expense =
+      Colors.orange.shade700; // Also "Planned" (fixed expenses)
   static final spent = Colors.orange.shade300; // Variable expenses
   static final savings = Colors.amber.shade600; // Net cash flow, savings goal
   static final available = Colors.teal.shade400; // Left to spend
@@ -66,8 +67,10 @@ String initialsOf(String name) {
 
 /// A dollar amount with cents: 12000 → "$12,000.00".
 String formatDollars(double amount) {
-  return NumberFormat.simpleCurrency(locale: 'en_US', decimalDigits: 2)
-      .format(amount);
+  return NumberFormat.simpleCurrency(
+    locale: 'en_US',
+    decimalDigits: 2,
+  ).format(amount);
 }
 
 /// A dollar change with a sign: 929.8 → "+$929.80", -750 → "-$750.00".
@@ -126,7 +129,8 @@ class LifeDevApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(
           seedColor: Colors.teal,
           surface: Colors.white, // [STYLING] White backgrounds
-          dynamicSchemeVariant: DynamicSchemeVariant.monochrome, // [STYLING] Gray accents
+          dynamicSchemeVariant:
+              DynamicSchemeVariant.monochrome, // [STYLING] Gray accents
         ),
       ),
       home: HomeShell(loadFromDisk: loadFromDisk), // The app frame
@@ -150,9 +154,10 @@ class _HomeShellState extends State<HomeShell> {
   int _selectedIndex = 0; // [STATE] 0 = Dashboard, 1 = Cash Flow
   bool _sidebarOpen = false; // [STATE] The sidebar starts hidden
   bool _menuOpen = false; // [STATE] The menu items start hidden
-  String _userName = 'User Name'; // [STATE] Shown in the profile
-  String _userEmail = 'user.name@example.com'; // [STATE]
-  FinanceSnapshot? _data; // [STATE] Everything the screens show; null while loading
+  final String _userName = 'User Name'; // [STATE] Shown in the profile
+  final String _userEmail = 'user.name@example.com'; // [STATE]
+  FinanceSnapshot?
+  _data; // [STATE] Everything the screens show; null while loading
 
   @override
   void initState() {
@@ -176,9 +181,11 @@ class _HomeShellState extends State<HomeShell> {
     }
     if (!mounted) return; // The app closed while reading
     setState(() {
-      _data = loaded ??
+      _data =
+          loaded ??
           sampleSnapshot(
-            notice: error ?? 'Showing sample data: no CSV files found in $folder',
+            notice:
+                error ?? 'Showing sample data: no CSV files found in $folder',
           );
     });
   }
@@ -210,7 +217,9 @@ class _HomeShellState extends State<HomeShell> {
             // [STATE] What to do when the sidebar reports a click:
             onToggleSidebar: () => setState(() {
               _sidebarOpen = !_sidebarOpen;
-              if (!_sidebarOpen) _menuOpen = false; // Closing also folds the menu
+              if (!_sidebarOpen){
+                _menuOpen = false; // Closing also folds the menu
+              }
             }),
             onToggleMenu: () => setState(() => _menuOpen = !_menuOpen),
             onItemSelected: (index) => setState(() => _selectedIndex = index),
@@ -279,7 +288,9 @@ class Sidebar extends StatelessWidget {
     return IconButton(
       icon: Icon(
         // [STYLING] The icon shows what clicking will do
-        open ? Symbols.left_panel_close_rounded : Symbols.left_panel_open_rounded,
+        open
+            ? Symbols.left_panel_close_rounded
+            : Symbols.left_panel_open_rounded,
       ),
       iconSize: 20,
       tooltip: open ? 'Close sidebar' : 'Open sidebar',
@@ -387,7 +398,11 @@ class Sidebar extends StatelessWidget {
 /// The main Dashboard, from overview to detail:
 /// where I stand → how I'm trending → this month.
 class DashboardScreen extends StatelessWidget {
-  const DashboardScreen({super.key, required this.data, required this.onReload});
+  const DashboardScreen({
+    super.key,
+    required this.data,
+    required this.onReload,
+  });
 
   final FinanceSnapshot data; // Everything to display
   final VoidCallback onReload; // Reads the CSV files again
@@ -494,7 +509,9 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
           const SizedBox(height: 4),
           Text(
             "Where the money came from, where it went, and what's left.",
-            style: textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+            style: textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
           ),
           const SizedBox(height: 24),
 
@@ -545,15 +562,36 @@ class FlowStep {
 /// A projection starts from today's available balance and uses expected
 /// spending.
 List<FlowStep> cashFlowSteps(MonthDetail month, {bool projected = false}) => [
-      FlowStep(projected ? 'Available' : 'Start', month.startingBalance, FlowKind.total),
-      FlowStep('Gross Income', month.grossIncome, FlowKind.inflow),
-      FlowStep('Taxes', month.deductionsFor(PayGroup.taxes), FlowKind.outflow),
-      FlowStep('Insurance', month.deductionsFor(PayGroup.insurance), FlowKind.outflow),
-      FlowStep('Savings', month.deductionsFor(PayGroup.savings), FlowKind.saving),
-      FlowStep('Planned', month.plannedTotal, FlowKind.outflow),
-      FlowStep(projected ? 'Expected' : 'Spent', month.spentTotal, FlowKind.outflow),
-      FlowStep(projected ? 'Projected' : 'End', month.endingBalance, FlowKind.total),
-    ];
+  FlowStep(
+    projected ? 'Available' : 'Start',
+    month.startingBalance,
+    FlowKind.total,
+  ),
+  FlowStep('Gross Income', month.grossIncome, FlowKind.inflow),
+  FlowStep('Taxes', month.deductionsFor(PayGroup.taxes), FlowKind.outflow),
+  FlowStep(
+    'Health Insurance',
+    month.deductionsFor(PayGroup.insurance),
+    FlowKind.outflow,
+  ),
+  FlowStep(
+    'Contributions',
+    month.deductionsFor(PayGroup.retirement) +
+        month.deductionsFor(PayGroup.hsa),
+    FlowKind.saving,
+  ),
+  FlowStep('Planned', month.plannedTotal, FlowKind.outflow),
+  FlowStep(
+    projected ? 'Expected' : 'Spent',
+    month.spentTotal,
+    FlowKind.outflow,
+  ),
+  FlowStep(
+    projected ? 'Projected' : 'End',
+    month.endingBalance,
+    FlowKind.total,
+  ),
+];
 
 /// Waterfall chart: each bar starts where the previous step ended.
 /// Balances (Start, End) are full bars; money in rises; money out falls.
@@ -631,8 +669,12 @@ class WaterfallChart extends StatelessWidget {
                   ),
                   borderData: FlBorderData(show: false),
                   titlesData: FlTitlesData(
-                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    topTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    rightTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
                     leftTitles: AxisTitles(
                       // [CONTENT] Dollar labels on the vertical axis
                       sideTitles: SideTitles(
@@ -748,13 +790,18 @@ class CashFlowStatement extends StatelessWidget {
         CardTitle(projected ? 'Statement · projected' : 'Statement'),
         const SizedBox(height: 12),
 
-        // WHERE IT STARTS
+        // Available balance | Starting balance
         StatementRow(
           label: projected ? 'Available balance' : 'Starting balance',
-          note: projected ? 'Chase checking, today' : 'Chase checking, 1st of the month',
+          note: projected
+              ? 'Chase checking, today'
+              : 'Chase checking, 1st of the month',
           amount: month.startingBalance,
           bold: true,
+          large: true,
         ),
+
+        // GROSS INCOME
         StatementRow(
           label: 'Gross Income',
           note: projected ? 'Expected: $payDates' : 'Paid $payDates',
@@ -763,29 +810,57 @@ class CashFlowStatement extends StatelessWidget {
           color: AppColors.income,
         ),
 
-        // PAYCHECK DEDUCTIONS
+        // PAYCHECK DEDUCTIONS:
+        const StatementHeading('Deductions'),
+
+        // Taxes
         StatementGroup(
           label: 'Taxes',
           total: month.deductionsFor(PayGroup.taxes),
           items: month.deductionItems(PayGroup.taxes),
           gross: gross,
+          indent: 16,
         ),
+
+        // Health Insurance
         StatementGroup(
-          label: 'Insurance',
+          label: 'Health Insurance',
           total: month.deductionsFor(PayGroup.insurance),
           items: month.deductionItems(PayGroup.insurance),
           gross: gross,
+          indent: 16,
         ),
+
+        // Retirement
         StatementGroup(
-          label: 'Savings',
+          label: 'Retirement Contributions',
           note: 'Builds net worth',
-          total: month.deductionsFor(PayGroup.savings),
-          items: month.deductionItems(PayGroup.savings),
+          total: month.deductionsFor(PayGroup.retirement),
+          items: month.deductionItems(PayGroup.retirement),
           gross: gross,
           color: AppColors.savings,
+          indent: 16,
         ),
+        // HSA
+        StatementGroup(
+          label: 'HSA Contributions',
+          note: 'Builds net worth',
+          total: month.deductionsFor(PayGroup.hsa),
+          items: month.deductionItems(PayGroup.hsa),
+          gross: gross,
+          color: AppColors.savings,
+          indent: 16,
+        ),
+
         const Divider(),
-        StatementRow(label: 'Take-home pay', amount: month.income, bold: true),
+
+        // TAKE-HOME PAY (gross minus deductions)
+        StatementRow(
+          label: 'Take-home pay',
+          amount: month.income,
+          bold: true,
+          color: AppColors.income,
+        ),
 
         // WHERE IT WENT
         StatementGroup(
@@ -793,7 +868,9 @@ class CashFlowStatement extends StatelessWidget {
           note: 'Fixed',
           total: month.plannedTotal,
           items: [
-            ...(month.fixedDetail.isNotEmpty ? month.fixedDetail : month.fixedExpenses),
+            ...(month.fixedDetail.isNotEmpty
+                ? month.fixedDetail
+                : month.fixedExpenses),
             if (month.extraDebtPayment > 0)
               CategoryTotal('Extra loan principal', month.extraDebtPayment),
           ],
@@ -815,12 +892,15 @@ class CashFlowStatement extends StatelessWidget {
           bold: true,
           color: change >= 0 ? AppColors.good : AppColors.bad,
         ),
+
+        // NEXT MONTH'S PROJECTED BALANCE (or this month's ending balance)
         StatementRow(
           label: projected
               ? 'Projected balance, ${DateFormat('MMM d').format(lastDay)}'
               : 'Ending balance',
           amount: month.endingBalance,
           bold: true,
+          large: true,
         ),
       ],
     );
@@ -829,6 +909,7 @@ class CashFlowStatement extends StatelessWidget {
 
 /// One line of the statement: label (and note), percent of gross, amount.
 class StatementRow extends StatelessWidget {
+  // Constructor
   const StatementRow({
     super.key,
     required this.label,
@@ -837,6 +918,7 @@ class StatementRow extends StatelessWidget {
     this.percent,
     this.sign = '',
     this.bold = false,
+    this.large = false,
     this.indent = 0,
     this.color,
   });
@@ -847,6 +929,7 @@ class StatementRow extends StatelessWidget {
   final String? percent; // Share of gross pay, for paycheck lines
   final String sign; // '+', '−', or '' (formatDollars adds '-' for negatives)
   final bool bold; // For balances and subtotals
+  final bool large; // For the headline balances: a bigger text size
   final double indent; // For items inside a group
   final Color? color; // For amounts with meaning, like income or savings
 
@@ -854,9 +937,13 @@ class StatementRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    final style = bold
-        ? textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)
-        : textTheme.bodyMedium;
+    final style = large
+        ? textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+          ) // Bigger and bold
+        : bold
+        ? textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600) // Bold
+        : textTheme.bodyMedium; // Regular
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
     return Padding(
@@ -864,14 +951,22 @@ class StatementRow extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text.rich(TextSpan(children: [
-              TextSpan(text: label, style: style),
-              if (note != null) TextSpan(text: '   $note', style: muted),
-            ])),
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: label, style: style),
+                  if (note != null) TextSpan(text: '   $note', style: muted),
+                ],
+              ),
+            ),
           ),
           SizedBox(
             width: 64, // [LAYOUT] Fixed width keeps the column aligned
-            child: Text(percent ?? '', textAlign: TextAlign.right, style: muted),
+            child: Text(
+              percent ?? '',
+              textAlign: TextAlign.right,
+              style: muted,
+            ),
           ),
           SizedBox(
             width: 120, // [LAYOUT] Fixed width keeps the amounts aligned
@@ -897,6 +992,7 @@ class StatementGroup extends StatelessWidget {
     this.gross,
     this.note,
     this.color,
+    this.indent = 0,
   });
 
   final String label;
@@ -905,6 +1001,8 @@ class StatementGroup extends StatelessWidget {
   final double? gross; // When given, each line shows its percent of gross pay
   final String? note;
   final Color? color;
+  final double
+  indent; // Space on the left: shows the group belongs under a heading
 
   String? _percentOf(double amount) {
     final g = gross;
@@ -916,7 +1014,9 @@ class StatementGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     return ExpansionTile(
       // [CONTENT] Click to show or hide the items
-      tilePadding: EdgeInsets.zero,
+      tilePadding: EdgeInsets.only(
+        left: indent,
+      ), // [LAYOUT] Indent the group row
       childrenPadding: EdgeInsets.zero,
       controlAffinity: ListTileControlAffinity.leading, // Arrow on the left
       shape: const Border(), // [STYLING] No lines when expanded
@@ -937,9 +1037,37 @@ class StatementGroup extends StatelessWidget {
             amount: item.amount,
             percent: _percentOf(item.amount),
             sign: '−',
-            indent: 24,
+            indent: indent + 24,
           ),
       ],
+    );
+  }
+}
+
+/// A small heading that introduces a group of statement lines.
+class StatementHeading extends StatelessWidget {
+  const StatementHeading(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+
+    return Padding(
+      padding: const EdgeInsets.only(
+        top: 12,
+        bottom: 2,
+      ), // [LAYOUT] Space above
+      child: Text(
+        text.toUpperCase(), // [CONTENT] "DEDUCTIONS"
+        style: textTheme.labelSmall?.copyWith(
+          color: colors.onSurfaceVariant, // [STYLING] Quiet gray
+          fontWeight: FontWeight.w600,
+          letterSpacing: 1.0, // [STYLING] Spaced-out capitals
+        ),
+      ),
     );
   }
 }
@@ -976,14 +1104,22 @@ class PageHeader extends StatelessWidget {
             Expanded(
               child: Text(
                 title,
-                style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+                style: textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
             if (data.isSample) ...[
-              Text('Sample data', style: muted?.copyWith(fontWeight: FontWeight.w600)),
+              Text(
+                'Sample data',
+                style: muted?.copyWith(fontWeight: FontWeight.w600),
+              ),
               const SizedBox(width: 12),
             ],
-            Text('Updated ${DateFormat('MMM d, yyyy').format(data.updatedOn)}', style: muted),
+            Text(
+              'Updated ${DateFormat('MMM d, yyyy').format(data.updatedOn)}',
+              style: muted,
+            ),
             IconButton(
               icon: const Icon(Icons.refresh, size: 20),
               tooltip: 'Reload data',
@@ -1028,8 +1164,10 @@ class DataNotices extends StatelessWidget {
               child: Text('• $notice', style: textTheme.bodySmall),
             ),
           if (notices.length > _maxShown)
-            Text('and ${notices.length - _maxShown} more',
-                style: textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
+            Text(
+              'and ${notices.length - _maxShown} more',
+              style: textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic),
+            ),
         ],
       ),
     );
@@ -1071,9 +1209,7 @@ class CardTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text,
-      style: Theme.of(context)
-          .textTheme
-          .titleMedium
+      style: Theme.of(context).textTheme.titleMedium
           ?.copyWith(fontWeight: FontWeight.w600),
     );
   }
@@ -1213,12 +1349,17 @@ class ChangeLine extends StatelessWidget {
 
     return Row(
       children: [
-        Icon(up ? Icons.trending_up : Icons.trending_down, size: 16, color: color),
+        Icon(
+          up ? Icons.trending_up : Icons.trending_down,
+          size: 16,
+          color: color,
+        ),
         const SizedBox(width: 4),
         Flexible(
           child: Text(
             text,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color),
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: color),
             overflow: TextOverflow.ellipsis,
           ),
         ),
@@ -1248,14 +1389,22 @@ class StatBlock extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+        Text(
+          label,
+          style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+        ),
         const SizedBox(height: 4),
-        Text(value, style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
+        Text(
+          value,
+          style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+        ),
         const SizedBox(height: 4),
         change ??
             Text(
               'No earlier data to compare',
-              style: textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+              style: textTheme.labelSmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
             ),
       ],
     );
@@ -1316,7 +1465,8 @@ class NetWorthSummary extends StatelessWidget {
   });
 
   final List<AccountBalance> accounts; // Current balances
-  final List<double> history; // Net worth at each earlier month-end, oldest first
+  final List<double>
+  history; // Net worth at each earlier month-end, oldest first
 
   @override
   Widget build(BuildContext context) {
@@ -1339,7 +1489,9 @@ class NetWorthSummary extends StatelessWidget {
             children: [
               Text(
                 formatDollars(netWorth),
-                style: textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w600),
+                style: textTheme.displaySmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               const SizedBox(height: 4),
               Text('Net worth', style: muted),
@@ -1351,31 +1503,45 @@ class NetWorthSummary extends StatelessWidget {
                   good: change >= 0,
                 ),
               const SizedBox(height: 12),
-              Text.rich(TextSpan(children: [
-                TextSpan(text: 'Assets ', style: muted),
-                TextSpan(text: formatDollars(totalAssets(accounts)), style: bold),
-              ])),
+              Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: 'Assets ', style: muted),
+                    TextSpan(
+                      text: formatDollars(totalAssets(accounts)),
+                      style: bold,
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 2),
-              Text.rich(TextSpan(children: [
-                TextSpan(text: 'Liabilities ', style: muted),
-                TextSpan(text: formatDollars(totalLiabilities(accounts)), style: bold),
-              ])),
+              Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: 'Liabilities ', style: muted),
+                    TextSpan(
+                      text: formatDollars(totalLiabilities(accounts)),
+                      style: bold,
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
         if (trend.length >= 2) ...[
-        const SizedBox(width: 16),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Sparkline(
-              values: trend,
-              color: yearUp ? AppColors.good : AppColors.bad, // [STYLING]
-            ),
-            const SizedBox(height: 4),
-            Text('Last 12 months', style: muted),
-          ],
-        ),
+          const SizedBox(width: 16),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Sparkline(
+                values: trend,
+                color: yearUp ? AppColors.good : AppColors.bad, // [STYLING]
+              ),
+              const SizedBox(height: 4),
+              Text('Last 12 months', style: muted),
+            ],
+          ),
         ], // A trend needs at least two points
       ],
     );
@@ -1452,8 +1618,9 @@ class _CashFlowCardState extends State<CashFlowCard> {
         final earlier = previousN(_source, shown.length);
         final now = RangeSummary(shown);
         final before = earlier.isEmpty ? null : RangeSummary(earlier);
-        final rangeLabel =
-            _daily ? 'Last 7 days' : 'Last ${shown.length} months';
+        final rangeLabel = _daily
+            ? 'Last 7 days'
+            : 'Last ${shown.length} months';
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1464,14 +1631,17 @@ class _CashFlowCardState extends State<CashFlowCard> {
                 const Expanded(child: CardTitle('Cash flow')),
                 Text(
                   rangeLabel,
-                  style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 AppDropdown<String>(
                   value: _range,
                   options: _ranges,
                   labelOf: (range) => range,
-                  onChanged: (range) => setState(() => _range = range), // [STATE]
+                  onChanged: (range) =>
+                      setState(() => _range = range), // [STATE]
                 ),
               ],
             ),
@@ -1499,8 +1669,11 @@ class _CashFlowCardState extends State<CashFlowCard> {
   Widget _figures(RangeSummary now, RangeSummary? before) {
     const vs = 'vs prior period';
 
-    ChangeLine? percentLine(double current, double? previous,
-        {bool higherIsBetter = true}) {
+    ChangeLine? percentLine(
+      double current,
+      double? previous, {
+      bool higherIsBetter = true,
+    }) {
       if (previous == null) return null;
       final change = percentChange(current, previous);
       if (change == null) return null;
@@ -1511,11 +1684,14 @@ class _CashFlowCardState extends State<CashFlowCard> {
       );
     }
 
-    final netChange = before == null ? null : now.netCashFlow - before.netCashFlow;
+    final netChange = before == null
+        ? null
+        : now.netCashFlow - before.netCashFlow;
     final rate = now.savingsRate;
     final previousRate = before?.savingsRate;
-    final rateChange =
-        (rate != null && previousRate != null) ? rate - previousRate : null;
+    final rateChange = (rate != null && previousRate != null)
+        ? rate - previousRate
+        : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1529,7 +1705,11 @@ class _CashFlowCardState extends State<CashFlowCard> {
         StatBlock(
           label: 'Total expenses',
           value: formatDollars(now.expense),
-          change: percentLine(now.expense, before?.expense, higherIsBetter: false),
+          change: percentLine(
+            now.expense,
+            before?.expense,
+            higherIsBetter: false,
+          ),
         ),
         const SizedBox(height: 20),
         StatBlock(
@@ -1641,7 +1821,9 @@ class CashFlowChart extends StatelessWidget {
       borderData: FlBorderData(show: false),
       titlesData: FlTitlesData(
         topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-        rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+        rightTitles: const AxisTitles(
+          sideTitles: SideTitles(showTitles: false),
+        ),
         leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
         bottomTitles: AxisTitles(
           sideTitles: SideTitles(
@@ -1656,7 +1838,9 @@ class CashFlowChart extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
                   _label(periods[index]),
-                  style: textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                  style: textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
               );
             },
@@ -1673,7 +1857,9 @@ class CashFlowChart extends StatelessWidget {
       ),
       barGroups: [
         for (var i = 0; i < periods.length; i++)
-          daily ? _dayGroup(i, periods[i], slot) : _monthGroup(i, periods[i], slot),
+          daily
+              ? _dayGroup(i, periods[i], slot)
+              : _monthGroup(i, periods[i], slot),
       ],
     );
   }
@@ -1692,11 +1878,19 @@ class CashFlowChart extends StatelessWidget {
           rodStackItems: surplus
               ? [
                   BarChartRodStackItem(0, period.expense, AppColors.expense),
-                  BarChartRodStackItem(period.expense, period.income, AppColors.savings),
+                  BarChartRodStackItem(
+                    period.expense,
+                    period.income,
+                    AppColors.savings,
+                  ),
                 ]
               : [
                   BarChartRodStackItem(0, period.income, AppColors.expense),
-                  BarChartRodStackItem(period.income, period.expense, AppColors.deficit),
+                  BarChartRodStackItem(
+                    period.income,
+                    period.expense,
+                    AppColors.deficit,
+                  ),
                 ],
         ),
       ],
@@ -1758,7 +1952,8 @@ class _ThisMonthSectionState extends State<ThisMonthSection> {
     final detail = widget.months[month]!;
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start, // [LAYOUT] Selector on the left
+      crossAxisAlignment:
+          CrossAxisAlignment.start, // [LAYOUT] Selector on the left
       children: [
         AppDropdown<DateTime>(
           value: month,
@@ -1770,10 +1965,14 @@ class _ThisMonthSectionState extends State<ThisMonthSection> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: AppCard(child: SpendingPlanView(detail: detail))),
+            Expanded(
+              child: AppCard(child: SpendingPlanView(detail: detail)),
+            ),
             const SizedBox(width: 24),
             Expanded(
-              child: AppCard(child: ExpensesOverview(categories: detail.allExpenses)),
+              child: AppCard(
+                child: ExpensesOverview(categories: detail.allExpenses),
+              ),
             ),
           ],
         ),
@@ -1785,7 +1984,6 @@ class _ThisMonthSectionState extends State<ThisMonthSection> {
 /// The month's take-home income, divided into Planned, Spent, Savings goal,
 /// and Available (left to spend).
 class SpendingPlanView extends StatelessWidget {
-  
   const SpendingPlanView({super.key, required this.detail});
 
   final MonthDetail detail;
@@ -1799,7 +1997,8 @@ class SpendingPlanView extends StatelessWidget {
     final over = available < 0; // Spending went past the plan
 
     final pieces = <PieChartSectionData>[
-      if (detail.plannedTotal > 0) _piece(detail.plannedTotal, AppColors.expense),
+      if (detail.plannedTotal > 0)
+        _piece(detail.plannedTotal, AppColors.expense),
       if (detail.spentTotal > 0) _piece(detail.spentTotal, AppColors.spent),
       if (detail.savingsGoal > 0) _piece(detail.savingsGoal, AppColors.savings),
       if (available > 0) _piece(available, AppColors.available),
@@ -1845,7 +2044,9 @@ class SpendingPlanView extends StatelessWidget {
                     Text(
                       over ? 'over budget' : 'left to spend',
                       style: textTheme.labelSmall?.copyWith(
-                        color: over ? AppColors.deficit : colors.onSurfaceVariant,
+                        color: over
+                            ? AppColors.deficit
+                            : colors.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -1947,7 +2148,8 @@ class ExpensesOverview extends StatelessWidget {
                     Expanded(
                       flex: (items[i].amount * 100).round(), // In cents
                       child: Tooltip(
-                        message: '${items[i].name}: ${formatDollars(items[i].amount)}',
+                        message:
+                            '${items[i].name}: ${formatDollars(items[i].amount)}',
                         child: Container(color: _colorFor(i, items[i])),
                       ),
                     ),
@@ -1973,17 +2175,23 @@ class ExpensesOverview extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Expanded(child: Text(items[i].name, style: textTheme.bodyMedium)),
+                  Expanded(
+                    child: Text(items[i].name, style: textTheme.bodyMedium),
+                  ),
                   Text(
                     formatDollars(items[i].amount),
-                    style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                    style: textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   SizedBox(
                     width: 56,
                     child: Text(
                       '${(items[i].amount / total * 100).round()}%',
                       textAlign: TextAlign.right,
-                      style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ],

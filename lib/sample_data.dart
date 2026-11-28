@@ -39,8 +39,8 @@ const _sampleDeductions = [
   PayItem('MA state income tax', 256.88, PayGroup.taxes),
   PayItem('Medical', 45.94, PayGroup.insurance),
   PayItem('Dental', 7.89, PayGroup.insurance),
-  PayItem('HSA', 462.50, PayGroup.savings), // Your own account: builds net worth
-  PayItem('401(k)', 0, PayGroup.savings),
+  PayItem('HSA', 462.50, PayGroup.hsa), // Your own account: builds net worth
+  PayItem('401(k)', 0, PayGroup.retirement),
 ];
 
 /// November's real paychecks, from the earnings statements (paid every two weeks).
@@ -156,5 +156,5 @@ FinanceSnapshot sampleSnapshot({String? notice}) => FinanceSnapshot(
       projection: sampleProjection,
       updatedOn: sampleUpdatedOn,
       isSample: true,
-      notices: [if (notice != null) notice],
+      notices: [?notice],
     );
