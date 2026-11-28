@@ -1,0 +1,267 @@
+// ============================================================
+// DATA MODEL: plain Dart classes and calculations, with no widgets.
+// Screens display these; the data layer (finance_data.dart) builds them.
+// ============================================================
+
+/// The last [count] items of a list, at least one: lastN([1,2,3,4], 2) → [3, 4].
+List<T> lastN<T>(List<T> items, int count) {
+  if (items.isEmpty) return [];
+  final n = count.clamp(1, items.length).toInt();
+  return items.sublist(items.length - n);
+}
+
+/// The [count] items just before the last [count] items, for comparisons:
+/// previousN([1,2,3,4,5,6], 2) → [3, 4]. Empty if there aren't enough.
+List<T> previousN<T>(List<T> items, int count) {
+  final end = items.length - count;
+  if (count <= 0 || end < count) return [];
+  return items.sublist(end - count, end);
+}
+
+
+/// Income and expense totals for one period: a day or a month.
+class PeriodTotals {
+  const PeriodTotals({
+    required this.start,
+    required this.income,
+    required this.expense,
+  });
+
+  final DateTime start; // First day of the period
+  final double income;
+  final double expense;
+
+  /// What was left: income − expenses. Negative means a deficit.
+  double get netCashFlow => income - expense;
+}
+
+/// Totals for a group of periods, such as the months shown in the chart.
+class RangeSummary {
+  RangeSummary(List<PeriodTotals> periods)
+      : income = periods.fold(0.0, (sum, p) => sum + p.income),
+        expense = periods.fold(0.0, (sum, p) => sum + p.expense);
+
+  final double income;
+  final double expense;
+
+  double get netCashFlow => income - expense;
+
+  /// Share of income kept, in percent. Null when there's no income.
+  double? get savingsRate => income == 0 ? null : netCashFlow / income * 100;
+}
+
+/// Total expenses for one category.
+class CategoryTotal {
+  const CategoryTotal(this.name, this.amount);
+
+  final String name;
+  final double amount;
+}
+
+/// Adds up a list of category totals.
+double sumOf(List<CategoryTotal> items) =>
+    items.fold(0.0, (sum, c) => sum + c.amount);
+
+/// Orders categories for display: largest first, ties alphabetical, at most
+/// [maxNamed] named categories, and everything else combined into "Other",
+/// which is always last.
+List<CategoryTotal> categoriesForDisplay(
+  List<CategoryTotal> categories, {
+  int maxNamed = 5,
+}) {
+  final withAmounts = categories.where((c) => c.amount > 0);
+
+  final named = withAmounts.where((c) => c.name != 'Other').toList()
+    ..sort((a, b) {
+      final byAmount = b.amount.compareTo(a.amount); // Largest first
+      return byAmount != 0 ? byAmount : a.name.compareTo(b.name); // Ties: A–Z
+    });
+
+  final shown = named.take(maxNamed).toList();
+
+  final otherAmount = [
+    ...withAmounts.where((c) => c.name == 'Other'),
+    ...named.skip(maxNamed),
+  ].fold(0.0, (sum, c) => sum + c.amount);
+
+  if (otherAmount > 0) shown.add(CategoryTotal('Other', otherAmount));
+  return shown;
+}
+
+/// Groups of pay stub deductions.
+enum PayGroup { taxes, insurance, savings }
+
+/// One deduction on a pay stub, such as "Federal income tax".
+class PayItem {
+  const PayItem(this.name, this.amount, this.group);
+
+  final String name;
+  final double amount; // Per paycheck, in dollars
+  final PayGroup group;
+}
+
+/// One paycheck: pay date, gross pay, and its deductions.
+class Paycheck {
+  const Paycheck({
+    required this.payDate,
+    required this.gross,
+    required this.deductions,
+  });
+
+  final DateTime payDate;
+  final double gross; // Total pay before deductions
+  final List<PayItem> deductions;
+
+  /// Deductions in one group, skipping $0 items.
+  List<PayItem> itemsIn(PayGroup group) =>
+      deductions.where((d) => d.group == group && d.amount > 0).toList();
+
+  double totalFor(PayGroup group) =>
+      itemsIn(group).fold(0.0, (sum, d) => sum + d.amount);
+
+  double get totalDeductions => deductions.fold(0.0, (sum, d) => sum + d.amount);
+
+  /// Take-home pay: gross minus all deductions.
+  double get netPay => gross - totalDeductions;
+}
+
+/// One month's paychecks, plan, and spending.
+class MonthDetail {
+  const MonthDetail({
+    required this.paychecks,
+    required this.startingBalance,
+    required this.fixedExpenses,
+    required this.variableExpenses,
+    this.extraDebtPayment = 0,
+    this.savingsGoal = 500,
+    this.fixedDetail = const [],
+    this.variableDetail = const [],
+  });
+
+  final List<Paycheck> paychecks; // Each paycheck paid this month (usually 2)
+  final double startingBalance; // Bank balance at the start
+  final List<CategoryTotal> fixedExpenses; // Known in advance: rent, loan, bills
+  final List<CategoryTotal> variableExpenses; // Change during the month
+  final double extraDebtPayment; // Extra principal: uses cash, isn't an expense
+  final double savingsGoal; // Set aside before spending
+
+  /// The same expenses by full category path ("Food > Coffee"), for the
+  /// statement's detail. Empty when only top-level totals are known.
+  final List<CategoryTotal> fixedDetail;
+  final List<CategoryTotal> variableDetail;
+
+  /// Gross pay for the month: the sum of every paycheck.
+  double get grossIncome => paychecks.fold(0.0, (sum, p) => sum + p.gross);
+
+  /// Take-home pay for the month: the sum of every paycheck's net pay.
+  double get income => paychecks.fold(0.0, (sum, p) => sum + p.netPay);
+
+  /// One group of deductions for the month.
+  double deductionsFor(PayGroup group) =>
+      paychecks.fold(0.0, (sum, p) => sum + p.totalFor(group));
+
+  /// The items in one deduction group, added up across all paychecks.
+  List<CategoryTotal> deductionItems(PayGroup group) {
+    final totals = <String, double>{}; // Item name → monthly amount
+    for (final check in paychecks) {
+      for (final item in check.itemsIn(group)) {
+        totals[item.name] = (totals[item.name] ?? 0) + item.amount;
+      }
+    }
+    return [
+      for (final entry in totals.entries) CategoryTotal(entry.key, entry.value),
+    ];
+  }
+
+  /// Bank balance at month's end: start + take-home − planned − spent.
+  double get endingBalance =>
+      startingBalance + income - plannedTotal - spentTotal;
+
+  double get fixedTotal => sumOf(fixedExpenses);
+  double get spentTotal => sumOf(variableExpenses);
+
+  /// Planned: fixed expenses plus the extra debt payment.
+  double get plannedTotal => fixedTotal + extraDebtPayment;
+
+  /// Expenses: fixed plus variable. The extra principal isn't an expense.
+  double get expensesTotal => fixedTotal + spentTotal;
+
+  List<CategoryTotal> get allExpenses => [...fixedExpenses, ...variableExpenses];
+
+  /// Left to spend: income − planned − spent − savings goal.
+  double get available => income - plannedTotal - spentTotal - savingsGoal;
+}
+
+/// One account's balance. Liabilities (loans, credit cards) are amounts owed.
+class AccountBalance {
+  const AccountBalance(this.name, this.amount, {this.isLiability = false});
+
+  final String name;
+  final double amount; // Always positive: what you have, or what you owe
+  final bool isLiability;
+}
+
+/// Everything owned: the sum of all asset balances.
+double totalAssets(List<AccountBalance> accounts) => accounts
+    .where((a) => !a.isLiability)
+    .fold(0.0, (sum, a) => sum + a.amount);
+
+/// Everything owed: the sum of all liability balances.
+double totalLiabilities(List<AccountBalance> accounts) => accounts
+    .where((a) => a.isLiability)
+    .fold(0.0, (sum, a) => sum + a.amount);
+
+/// Net worth: assets − liabilities.
+double netWorthOf(List<AccountBalance> accounts) =>
+    totalAssets(accounts) - totalLiabilities(accounts);
+
+/// Average spending per category across several months. A category missing
+/// from a month counts as $0 for that month.
+List<CategoryTotal> averageCategories(List<List<CategoryTotal>> months) {
+  if (months.isEmpty) return [];
+  final totals = <String, double>{}; // Category name → total across months
+  for (final month in months) {
+    for (final category in month) {
+      totals[category.name] = (totals[category.name] ?? 0) + category.amount;
+    }
+  }
+  return [
+    for (final entry in totals.entries)
+      CategoryTotal(entry.key, entry.value / months.length),
+  ];
+}
+
+/// A copy of a paycheck with a new pay date, for projecting future pay.
+Paycheck repeatPaycheck(Paycheck paycheck, DateTime payDate) => Paycheck(
+      payDate: payDate,
+      gross: paycheck.gross,
+      deductions: paycheck.deductions,
+    );
+
+/// Everything the screens need, built once from the data files (or from the
+/// sample data). Screens only read it; they never change it.
+class FinanceSnapshot {
+  const FinanceSnapshot({
+    required this.accounts,
+    required this.netWorthHistory,
+    required this.months,
+    required this.monthlyTotals,
+    required this.days,
+    required this.projectionMonth,
+    required this.projection,
+    required this.updatedOn,
+    this.isSample = false,
+    this.notices = const [],
+  });
+
+  final List<AccountBalance> accounts; // Latest balance of each account
+  final List<double> netWorthHistory; // Earlier month-ends, oldest first
+  final Map<DateTime, MonthDetail> months; // Actual months, newest first
+  final List<PeriodTotals> monthlyTotals; // Actual months, oldest first
+  final List<PeriodTotals> days; // The last 7 days, oldest first
+  final DateTime projectionMonth; // The month being projected
+  final MonthDetail projection; // Its projection, starting from today
+  final DateTime updatedOn; // Date of the newest record
+  final bool isSample; // true = sample data, not your files
+  final List<String> notices; // Problems found while reading the files
+}

@@ -1,0 +1,1996 @@
+// ============================================================
+// STUDY LEGEND
+// [SETUP]     App-wide settings
+// [STATE]     Memory and behavior (what the app remembers, how it reacts)
+// [STRUCTURE] The page skeleton
+// [LAYOUT]    How space is divided and arranged
+// [CONTENT]   What the user actually sees
+// [STYLING]   How it looks (colors, fonts, sizes)
+// ============================================================
+
+// Material widgets (Material Design 3), a separate package since Flutter 3.47
+import 'package:material_ui/material_ui.dart';
+import 'package:fl_chart/fl_chart.dart'; // Charts
+import 'package:intl/intl.dart' show NumberFormat, DateFormat; // Formatting
+import 'package:material_symbols_icons/symbols.dart'; // Material Symbols icons
+
+import 'finance_data.dart'; // Data layer: reads your CSV files
+import 'models.dart'; // Data model: accounts, paychecks, months...
+import 'sample_data.dart'; // Sample data, when no files are found
+
+// Program entry point: creates the app object and starts drawing it.
+void main() {
+  runApp(const LifeDevApp(loadFromDisk: true));
+}
+
+// ============================================================
+// DESIGN TOKENS: values defined once and shared across the app
+// ============================================================
+
+/// Corner radius used across the app, for a consistent look.
+const appRadius = 8.0;
+
+/// Semantic colors: each meaning has one color everywhere in the app.
+abstract final class AppColors {
+  static final income = Colors.green.shade600;
+  static final expense = Colors.orange.shade700; // Also "Planned" (fixed expenses)
+  static final spent = Colors.orange.shade300; // Variable expenses
+  static final savings = Colors.amber.shade600; // Net cash flow, savings goal
+  static final available = Colors.teal.shade400; // Left to spend
+  static final deficit = Colors.red.shade400; // Deficit, over budget
+  static final balance = Colors.blueGrey.shade400; // Account balances
+  static final good = Colors.green.shade700; // A change in the right direction
+  static final bad = Colors.red.shade700; // A change in the wrong direction
+
+  /// Expense categories: distinct hues that don't clash with the colors above.
+  static final categories = [
+    Colors.indigo.shade400,
+    Colors.blue.shade400,
+    Colors.purple.shade300,
+    Colors.pink.shade300,
+    Colors.cyan.shade600,
+  ];
+  static final otherCategory = Colors.grey.shade400;
+}
+
+// ============================================================
+// HELPER FUNCTIONS
+// ============================================================
+
+/// Up to two capitalized initials: "User Name" → "UN".
+String initialsOf(String name) {
+  final words = name.trim().split(' ').where((word) => word.isNotEmpty);
+  if (words.isEmpty) return '?';
+  return words.take(2).map((word) => word[0].toUpperCase()).join();
+}
+
+/// A dollar amount with cents: 12000 → "$12,000.00".
+String formatDollars(double amount) {
+  return NumberFormat.simpleCurrency(locale: 'en_US', decimalDigits: 2)
+      .format(amount);
+}
+
+/// A dollar change with a sign: 929.8 → "+$929.80", -750 → "-$750.00".
+String formatSignedDollars(double amount) {
+  return '${amount >= 0 ? '+' : '-'}${formatDollars(amount.abs())}';
+}
+
+/// Percent change from a previous value: (8000, 7611) → 5.11.
+/// Returns null when there's no previous amount to compare with.
+double? percentChange(double current, double previous) {
+  if (previous == 0) return null;
+  return (current - previous) / previous * 100;
+}
+
+/// A percent change with a sign: 5.11 → "+5.1%", -22.74 → "-22.7%".
+String formatChange(double change) {
+  final sign = change >= 0 ? '+' : '';
+  return '$sign${change.toStringAsFixed(1)}%';
+}
+
+/// A percentage: 22.53 → "22.5%".
+String formatPercent(double value) => '${value.toStringAsFixed(1)}%';
+
+/// A change in percentage points: 2.14 → "+2.1 pts".
+String formatPoints(double points) {
+  final sign = points >= 0 ? '+' : '';
+  return '$sign${points.toStringAsFixed(1)} pts';
+}
+
+/// Month name, adding the year only when it isn't the current year:
+/// "November" (this year), "December 2025" (another year).
+String formatMonthLabel(DateTime month, {DateTime? now}) {
+  final today = now ?? DateTime.now();
+  return month.year == today.year
+      ? DateFormat('MMMM').format(month)
+      : DateFormat('MMMM yyyy').format(month);
+}
+
+// ============================================================
+// APP AND FRAME
+// ============================================================
+
+/// The root of the app: app-wide setup and theme.
+class LifeDevApp extends StatelessWidget {
+  const LifeDevApp({super.key, this.loadFromDisk = false});
+
+  /// true = read your CSV files; false = sample data (used by the tests).
+  final bool loadFromDisk;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'LifeDev Dashboard', // [SETUP] Name shown in the Windows title bar
+      debugShowCheckedModeBanner: false, // [SETUP] Hide the "DEBUG" ribbon
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: Colors.teal,
+          surface: Colors.white, // [STYLING] White backgrounds
+          dynamicSchemeVariant: DynamicSchemeVariant.monochrome, // [STYLING] Gray accents
+        ),
+      ),
+      home: HomeShell(loadFromDisk: loadFromDisk), // The app frame
+    );
+  }
+}
+
+/// The app frame. A StatefulWidget comes in two parts:
+/// this class only creates its State (below), where the work happens.
+class HomeShell extends StatefulWidget {
+  const HomeShell({super.key, this.loadFromDisk = false});
+
+  final bool loadFromDisk;
+
+  @override
+  State<HomeShell> createState() => _HomeShellState();
+}
+
+/// The frame's memory and layout.
+class _HomeShellState extends State<HomeShell> {
+  int _selectedIndex = 0; // [STATE] 0 = Dashboard, 1 = Cash Flow
+  bool _sidebarOpen = false; // [STATE] The sidebar starts hidden
+  bool _menuOpen = false; // [STATE] The menu items start hidden
+  String _userName = 'User Name'; // [STATE] Shown in the profile
+  String _userEmail = 'user.name@example.com'; // [STATE]
+  FinanceSnapshot? _data; // [STATE] Everything the screens show; null while loading
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.loadFromDisk) {
+      _reload(); // Read the CSV files
+    } else {
+      _data = sampleSnapshot();
+    }
+  }
+
+  /// Reads the CSV files again. Falls back to sample data if there are none.
+  Future<void> _reload() async {
+    final folder = defaultDataFolder();
+    FinanceSnapshot? loaded;
+    String? error;
+    try {
+      loaded = await loadFinanceData(folder);
+    } catch (e) {
+      error = 'Could not read the data files: $e';
+    }
+    if (!mounted) return; // The app closed while reading
+    setState(() {
+      _data = loaded ??
+          sampleSnapshot(
+            notice: error ?? 'Showing sample data: no CSV files found in $folder',
+          );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _data;
+    if (data == null) {
+      // Still reading the files
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    final screens = [
+      DashboardScreen(data: data, onReload: _reload),
+      CashFlowScreen(data: data, onReload: _reload),
+    ];
+
+    return Scaffold(
+      // [STRUCTURE] The page skeleton
+      body: Row(
+        // [LAYOUT] Splits the window: sidebar | line | main area
+        children: [
+          Sidebar(
+            selectedIndex: _selectedIndex,
+            open: _sidebarOpen,
+            menuOpen: _menuOpen,
+            userName: _userName,
+            userEmail: _userEmail,
+            // [STATE] What to do when the sidebar reports a click:
+            onToggleSidebar: () => setState(() {
+              _sidebarOpen = !_sidebarOpen;
+              if (!_sidebarOpen) _menuOpen = false; // Closing also folds the menu
+            }),
+            onToggleMenu: () => setState(() => _menuOpen = !_menuOpen),
+            onItemSelected: (index) => setState(() => _selectedIndex = index),
+          ),
+          AnimatedOpacity(
+            // [STYLING] The line fades in and out with the sidebar
+            opacity: _sidebarOpen ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 250),
+            child: VerticalDivider(
+              width: 1,
+              thickness: 1,
+              indent: 24, // [STYLING] Stops short of the top
+              endIndent: 24, // [STYLING] ...and of the bottom
+              color: Theme.of(context).colorScheme.outlineVariant,
+            ),
+          ),
+          Expanded(child: screens[_selectedIndex]), // [LAYOUT] Main area
+        ],
+      ),
+    );
+  }
+}
+
+/// The left sidebar. Closed: only the sidebar icon. Open: brand, menu icon
+/// (which reveals the menu items), and user profile.
+class Sidebar extends StatelessWidget {
+  const Sidebar({
+    super.key,
+    required this.selectedIndex,
+    required this.open,
+    required this.menuOpen,
+    required this.userName,
+    required this.userEmail,
+    required this.onToggleSidebar,
+    required this.onToggleMenu,
+    required this.onItemSelected,
+  });
+
+  static const closedWidth = 64.0; // [LAYOUT] Just wide enough for the icon
+  static const openWidth = 240.0; // [LAYOUT] Full sidebar
+
+  final int selectedIndex; // Which menu item is highlighted
+  final bool open; // Whether the sidebar is open
+  final bool menuOpen; // Whether the menu items are visible
+  final String userName; // Name shown in the profile
+  final String userEmail; // Email shown in the profile
+  final VoidCallback onToggleSidebar; // Runs when the sidebar icon is clicked
+  final VoidCallback onToggleMenu; // Runs when the menu icon is clicked
+  final ValueChanged<int> onItemSelected; // Runs when a menu item is clicked
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      // [STYLING] Animates any change in width
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOutCubic,
+      width: open ? openWidth : closedWidth,
+      clipBehavior: Clip.hardEdge, // [LAYOUT] Hides content outside the width
+      decoration: const BoxDecoration(), // Required when clipping a container
+      child: open ? _openContent(context) : _closedContent(),
+    );
+  }
+
+  /// The panel icon that opens and closes the sidebar.
+  Widget _sidebarButton() {
+    return IconButton(
+      icon: Icon(
+        // [STYLING] The icon shows what clicking will do
+        open ? Symbols.left_panel_close_rounded : Symbols.left_panel_open_rounded,
+      ),
+      iconSize: 20,
+      tooltip: open ? 'Close sidebar' : 'Open sidebar',
+      onPressed: onToggleSidebar, // [STATE] Report the click to HomeShell
+    );
+  }
+
+  /// Closed: only the sidebar icon, at the top.
+  Widget _closedContent() {
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: Align(alignment: Alignment.topCenter, child: _sidebarButton()),
+    );
+  }
+
+  /// Open: brand, menu icon, menu items (if open), and user profile.
+  Widget _openContent(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+
+    return OverflowBox(
+      // [LAYOUT] Lays out at full width while the sidebar slides
+      alignment: Alignment.topLeft,
+      minWidth: openWidth,
+      maxWidth: openWidth,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // BRAND + SIDEBAR ICON
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'ROMN',
+                    style: textTheme.headlineSmall?.copyWith(
+                      fontFamily: 'Michroma',
+                      letterSpacing: 4,
+                    ),
+                  ),
+                ),
+                _sidebarButton(),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            // TWO-LINE MENU ICON
+            IconButton(
+              icon: const Icon(Icons.drag_handle),
+              tooltip: 'Menu',
+              onPressed: onToggleMenu, // [STATE] Report the click to HomeShell
+            ),
+
+            // MENU ITEMS (only when the menu is open)
+            if (menuOpen) ...[
+              ListTile(
+                leading: const Icon(Icons.home_outlined),
+                title: const Text('Dashboard'),
+                selected: selectedIndex == 0,
+                onTap: () => onItemSelected(0),
+              ),
+              ListTile(
+                leading: const Icon(Icons.waterfall_chart),
+                title: const Text('Cash Flow'),
+                selected: selectedIndex == 1,
+                onTap: () => onItemSelected(1),
+              ),
+            ],
+
+            const Spacer(), // [LAYOUT] Pushes the profile to the bottom
+            const Divider(),
+
+            // USER PROFILE
+            Row(
+              children: [
+                CircleAvatar(child: Text(initialsOf(userName))),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(userName, style: textTheme.titleSmall),
+                      Text(
+                        userEmail,
+                        style: textTheme.bodySmall,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.expand_more),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================
+// SCREENS
+// ============================================================
+
+/// The main Dashboard, from overview to detail:
+/// where I stand → how I'm trending → this month.
+class DashboardScreen extends StatelessWidget {
+  const DashboardScreen({super.key, required this.data, required this.onReload});
+
+  final FinanceSnapshot data; // Everything to display
+  final VoidCallback onReload; // Reads the CSV files again
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      // [LAYOUT] Scrolls if the window is too short
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PageHeader(title: 'Dashboard', data: data, onReload: onReload),
+          const SizedBox(height: 24),
+
+          // SECTION 1: Where I stand
+          const SectionHeader('Where I stand'),
+          IntrinsicHeight(
+            // [LAYOUT] Both cards get the same height
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: AppCard(
+                    child: NetWorthSummary(
+                      accounts: data.accounts,
+                      history: data.netWorthHistory,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 24),
+                const Expanded(
+                  flex: 1,
+                  child: AppCard(child: AccountsPlaceholder()),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 32),
+
+          // SECTION 2: How I'm trending
+          const SectionHeader("How I'm trending"),
+          AppCard(
+            child: CashFlowCard(months: data.monthlyTotals, days: data.days),
+          ),
+          const SizedBox(height: 32),
+
+          // SECTION 3: This month
+          const SectionHeader('This month'),
+          ThisMonthSection(months: data.months),
+        ],
+      ),
+    );
+  }
+}
+
+/// Where the money came from, where it went, and what's left:
+/// a waterfall chart and the statement table for one month.
+class CashFlowScreen extends StatefulWidget {
+  const CashFlowScreen({super.key, required this.data, required this.onReload});
+
+  final FinanceSnapshot data; // Everything to display
+  final VoidCallback onReload; // Reads the CSV files again
+
+  @override
+  State<CashFlowScreen> createState() => _CashFlowScreenState();
+}
+
+class _CashFlowScreenState extends State<CashFlowScreen> {
+  late DateTime _month; // [STATE] Selected month
+
+  @override
+  void initState() {
+    super.initState();
+    _month = widget.data.projectionMonth; // Start on the projection
+  }
+
+  bool get _projected => _month == widget.data.projectionMonth;
+
+  /// Dropdown label: "December · projected", or a past month's name.
+  String _labelOf(DateTime month) => month == widget.data.projectionMonth
+      ? '${formatMonthLabel(month)} · projected'
+      : formatMonthLabel(month);
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final data = widget.data;
+
+    // After a reload, the selected month may no longer exist.
+    if (!_projected && !data.months.containsKey(_month)) {
+      _month = data.projectionMonth;
+    }
+    final detail = _projected ? data.projection : data.months[_month]!;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PageHeader(title: 'Cash Flow', data: data, onReload: widget.onReload),
+          const SizedBox(height: 4),
+          Text(
+            "Where the money came from, where it went, and what's left.",
+            style: textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 24),
+
+          // MONTH SELECTOR (left)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: AppDropdown<DateTime>(
+              value: _month,
+              options: [data.projectionMonth, ...data.months.keys],
+              labelOf: _labelOf,
+              onChanged: (month) => setState(() => _month = month), // [STATE]
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          AppCard(
+            child: WaterfallChart(
+              steps: cashFlowSteps(detail, projected: _projected),
+            ),
+          ),
+          const SizedBox(height: 24),
+          AppCard(
+            child: CashFlowStatement(
+              detail: detail,
+              monthStart: _month,
+              projected: _projected,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// What a waterfall step represents, which decides its color and direction.
+enum FlowKind { total, inflow, outflow, saving }
+
+/// One step of the waterfall: a balance, money in, or money out.
+class FlowStep {
+  const FlowStep(this.label, this.amount, this.kind);
+
+  final String label;
+  final double amount; // Always positive; the kind says which direction
+  final FlowKind kind;
+}
+
+/// A month's waterfall, from the starting balance to the ending balance.
+/// A projection starts from today's available balance and uses expected
+/// spending.
+List<FlowStep> cashFlowSteps(MonthDetail month, {bool projected = false}) => [
+      FlowStep(projected ? 'Available' : 'Start', month.startingBalance, FlowKind.total),
+      FlowStep('Gross Income', month.grossIncome, FlowKind.inflow),
+      FlowStep('Taxes', month.deductionsFor(PayGroup.taxes), FlowKind.outflow),
+      FlowStep('Insurance', month.deductionsFor(PayGroup.insurance), FlowKind.outflow),
+      FlowStep('Savings', month.deductionsFor(PayGroup.savings), FlowKind.saving),
+      FlowStep('Planned', month.plannedTotal, FlowKind.outflow),
+      FlowStep(projected ? 'Expected' : 'Spent', month.spentTotal, FlowKind.outflow),
+      FlowStep(projected ? 'Projected' : 'End', month.endingBalance, FlowKind.total),
+    ];
+
+/// Waterfall chart: each bar starts where the previous step ended.
+/// Balances (Start, End) are full bars; money in rises; money out falls.
+class WaterfallChart extends StatelessWidget {
+  const WaterfallChart({super.key, required this.steps});
+
+  final List<FlowStep> steps;
+
+  Color _colorFor(FlowKind kind) {
+    return switch (kind) {
+      FlowKind.total => AppColors.balance,
+      FlowKind.inflow => AppColors.income,
+      FlowKind.outflow => AppColors.expense,
+      FlowKind.saving => AppColors.savings,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+
+    // Walk through the steps, tracking the running balance.
+    final starts = <double?>[]; // null = a balance bar, drawn from the bottom
+    final ends = <double>[];
+    var running = 0.0;
+    for (final step in steps) {
+      if (step.kind == FlowKind.total) {
+        starts.add(null);
+        running = step.amount;
+      } else {
+        starts.add(running);
+        running += step.kind == FlowKind.inflow ? step.amount : -step.amount;
+      }
+      ends.add(running);
+    }
+
+    // Zoom the vertical axis to where the action is, in round thousands.
+    final values = [...ends, ...starts.whereType<double>()];
+    final low = values.reduce((a, b) => a < b ? a : b);
+    final high = values.reduce((a, b) => a > b ? a : b);
+    final minY = (low * 0.95 / 1000).floorToDouble() * 1000;
+    final maxY = (high * 1.03 / 1000).ceilToDouble() * 1000;
+    final interval = ((maxY - minY) / 4 / 1000).ceilToDouble() * 1000;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const CardTitle('Money flow'),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          children: [
+            LegendItem(color: AppColors.balance, label: 'Balance'),
+            LegendItem(color: AppColors.income, label: 'Money in'),
+            LegendItem(color: AppColors.expense, label: 'Money out'),
+            LegendItem(color: AppColors.savings, label: 'Savings'),
+          ],
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          height: 260,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final slot = constraints.maxWidth / steps.length;
+              return BarChart(
+                BarChartData(
+                  minY: minY,
+                  maxY: maxY,
+                  alignment: BarChartAlignment.spaceAround,
+                  gridData: FlGridData(
+                    drawVerticalLine: false,
+                    horizontalInterval: interval,
+                  ),
+                  borderData: FlBorderData(show: false),
+                  titlesData: FlTitlesData(
+                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    leftTitles: AxisTitles(
+                      // [CONTENT] Dollar labels on the vertical axis
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 48,
+                        interval: interval,
+                        getTitlesWidget: (value, meta) => Text(
+                          '\$${(value / 1000).toStringAsFixed(0)}k',
+                          style: textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 24,
+                        getTitlesWidget: (value, meta) {
+                          final index = value.toInt();
+                          if (index < 0 || index >= steps.length) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(
+                              steps[index].label,
+                              style: textTheme.labelSmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  barTouchData: BarTouchData(
+                    touchTooltipData: BarTouchTooltipData(
+                      getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                        final step = steps[group.x];
+                        final sign = switch (step.kind) {
+                          FlowKind.total => '',
+                          FlowKind.inflow => '+',
+                          _ => '−',
+                        };
+                        return BarTooltipItem(
+                          '${step.label}\n$sign${formatDollars(step.amount)}',
+                          const TextStyle(color: Colors.white, fontSize: 11),
+                        );
+                      },
+                    ),
+                  ),
+                  barGroups: [
+                    for (var i = 0; i < steps.length; i++)
+                      BarChartGroupData(
+                        x: i,
+                        barRods: [
+                          BarChartRodData(
+                            fromY: starts[i] == null
+                                ? minY
+                                : (starts[i]! < ends[i] ? starts[i]! : ends[i]),
+                            toY: starts[i] == null
+                                ? ends[i]
+                                : (starts[i]! > ends[i] ? starts[i]! : ends[i]),
+                            color: _colorFor(steps[i].kind),
+                            width: (slot * 0.55).clamp(8.0, 48.0).toDouble(),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The statement table: every line of the month's cash flow, with groups
+/// that expand to show their items.
+class CashFlowStatement extends StatelessWidget {
+  // Constructor
+  const CashFlowStatement({
+    super.key,
+    required this.detail,
+    required this.monthStart,
+    this.projected = false,
+  });
+
+  // Member variables (fields)
+  final MonthDetail detail; // The numbers
+  final DateTime monthStart; // Which month they belong to (its 1st day)
+  final bool projected; // true = a forecast starting from today
+
+  // Member function (method), inherited from StatelessWidget and replaced
+  @override
+  Widget build(BuildContext context) {
+    final month = detail;
+    final gross = month.grossIncome;
+    final change = month.endingBalance - month.startingBalance;
+    // Day 0 of next month = the last day of this month
+    final lastDay = DateTime(monthStart.year, monthStart.month + 1, 0);
+    final payDates = month.paychecks
+        .map((p) => DateFormat('MMM d').format(p.payDate))
+        .join(' and ');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CardTitle(projected ? 'Statement · projected' : 'Statement'),
+        const SizedBox(height: 12),
+
+        // WHERE IT STARTS
+        StatementRow(
+          label: projected ? 'Available balance' : 'Starting balance',
+          note: projected ? 'Chase checking, today' : 'Chase checking, 1st of the month',
+          amount: month.startingBalance,
+          bold: true,
+        ),
+        StatementRow(
+          label: 'Gross Income',
+          note: projected ? 'Expected: $payDates' : 'Paid $payDates',
+          amount: gross,
+          sign: '+',
+          color: AppColors.income,
+        ),
+
+        // PAYCHECK DEDUCTIONS
+        StatementGroup(
+          label: 'Taxes',
+          total: month.deductionsFor(PayGroup.taxes),
+          items: month.deductionItems(PayGroup.taxes),
+          gross: gross,
+        ),
+        StatementGroup(
+          label: 'Insurance',
+          total: month.deductionsFor(PayGroup.insurance),
+          items: month.deductionItems(PayGroup.insurance),
+          gross: gross,
+        ),
+        StatementGroup(
+          label: 'Savings',
+          note: 'Builds net worth',
+          total: month.deductionsFor(PayGroup.savings),
+          items: month.deductionItems(PayGroup.savings),
+          gross: gross,
+          color: AppColors.savings,
+        ),
+        const Divider(),
+        StatementRow(label: 'Take-home pay', amount: month.income, bold: true),
+
+        // WHERE IT WENT
+        StatementGroup(
+          label: 'Planned',
+          note: 'Fixed',
+          total: month.plannedTotal,
+          items: [
+            ...(month.fixedDetail.isNotEmpty ? month.fixedDetail : month.fixedExpenses),
+            if (month.extraDebtPayment > 0)
+              CategoryTotal('Extra loan principal', month.extraDebtPayment),
+          ],
+        ),
+        StatementGroup(
+          label: projected ? 'Expected spending' : 'Spent',
+          note: projected ? 'Average of the last 3 months' : 'Variable',
+          total: month.spentTotal,
+          items: month.variableDetail.isNotEmpty
+              ? month.variableDetail
+              : month.variableExpenses,
+        ),
+        const Divider(),
+
+        // WHAT'S LEFT
+        StatementRow(
+          label: 'Change in bank balance',
+          amount: change,
+          bold: true,
+          color: change >= 0 ? AppColors.good : AppColors.bad,
+        ),
+        StatementRow(
+          label: projected
+              ? 'Projected balance, ${DateFormat('MMM d').format(lastDay)}'
+              : 'Ending balance',
+          amount: month.endingBalance,
+          bold: true,
+        ),
+      ],
+    );
+  }
+}
+
+/// One line of the statement: label (and note), percent of gross, amount.
+class StatementRow extends StatelessWidget {
+  const StatementRow({
+    super.key,
+    required this.label,
+    required this.amount,
+    this.note,
+    this.percent,
+    this.sign = '',
+    this.bold = false,
+    this.indent = 0,
+    this.color,
+  });
+
+  final String label;
+  final double amount;
+  final String? note; // Small gray text after the label
+  final String? percent; // Share of gross pay, for paycheck lines
+  final String sign; // '+', '−', or '' (formatDollars adds '-' for negatives)
+  final bool bold; // For balances and subtotals
+  final double indent; // For items inside a group
+  final Color? color; // For amounts with meaning, like income or savings
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final style = bold
+        ? textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)
+        : textTheme.bodyMedium;
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(indent, 6, 0, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text.rich(TextSpan(children: [
+              TextSpan(text: label, style: style),
+              if (note != null) TextSpan(text: '   $note', style: muted),
+            ])),
+          ),
+          SizedBox(
+            width: 64, // [LAYOUT] Fixed width keeps the column aligned
+            child: Text(percent ?? '', textAlign: TextAlign.right, style: muted),
+          ),
+          SizedBox(
+            width: 120, // [LAYOUT] Fixed width keeps the amounts aligned
+            child: Text(
+              '$sign${formatDollars(amount)}',
+              textAlign: TextAlign.right,
+              style: style?.copyWith(color: color),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A statement line that expands to show the items inside it.
+class StatementGroup extends StatelessWidget {
+  const StatementGroup({
+    super.key,
+    required this.label,
+    required this.total,
+    required this.items,
+    this.gross,
+    this.note,
+    this.color,
+  });
+
+  final String label;
+  final double total;
+  final List<CategoryTotal> items;
+  final double? gross; // When given, each line shows its percent of gross pay
+  final String? note;
+  final Color? color;
+
+  String? _percentOf(double amount) {
+    final g = gross;
+    if (g == null || g == 0) return null;
+    return formatPercent(amount / g * 100);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ExpansionTile(
+      // [CONTENT] Click to show or hide the items
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: EdgeInsets.zero,
+      controlAffinity: ListTileControlAffinity.leading, // Arrow on the left
+      shape: const Border(), // [STYLING] No lines when expanded
+      collapsedShape: const Border(),
+      dense: true,
+      title: StatementRow(
+        label: label,
+        note: note,
+        amount: total,
+        percent: _percentOf(total),
+        sign: '−',
+        color: color,
+      ),
+      children: [
+        for (final item in items)
+          StatementRow(
+            label: item.name,
+            amount: item.amount,
+            percent: _percentOf(item.amount),
+            sign: '−',
+            indent: 24,
+          ),
+      ],
+    );
+  }
+}
+
+// ============================================================
+// SHARED BUILDING BLOCKS
+// ============================================================
+
+/// The top of each screen: title, data freshness, a reload button, and any
+/// notices about the data (sample data, or rows that couldn't be read).
+class PageHeader extends StatelessWidget {
+  const PageHeader({
+    super.key,
+    required this.title,
+    required this.data,
+    required this.onReload,
+  });
+
+  final String title;
+  final FinanceSnapshot data;
+  final VoidCallback onReload;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ),
+            if (data.isSample) ...[
+              Text('Sample data', style: muted?.copyWith(fontWeight: FontWeight.w600)),
+              const SizedBox(width: 12),
+            ],
+            Text('Updated ${DateFormat('MMM d, yyyy').format(data.updatedOn)}', style: muted),
+            IconButton(
+              icon: const Icon(Icons.refresh, size: 20),
+              tooltip: 'Reload data',
+              onPressed: onReload, // [STATE] Read the CSV files again
+            ),
+          ],
+        ),
+        if (data.notices.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          DataNotices(notices: data.notices),
+        ],
+      ],
+    );
+  }
+}
+
+/// A soft box listing problems found in the data files.
+class DataNotices extends StatelessWidget {
+  const DataNotices({super.key, required this.notices});
+
+  final List<String> notices;
+
+  static const _maxShown = 5;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.amber.shade50, // [STYLING] Gentle, not alarming
+        borderRadius: BorderRadius.circular(appRadius),
+        border: Border.all(color: Colors.amber.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final notice in notices.take(_maxShown))
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Text('• $notice', style: textTheme.bodySmall),
+            ),
+          if (notices.length > _maxShown)
+            Text('and ${notices.length - _maxShown} more',
+                style: textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
+        ],
+      ),
+    );
+  }
+}
+
+/// A small, quiet header above each Dashboard section.
+class SectionHeader extends StatelessWidget {
+  const SectionHeader(this.title, {super.key});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Text(
+        title.toUpperCase(),
+        style: textTheme.labelMedium?.copyWith(
+          color: colors.onSurfaceVariant,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 1.2, // [STYLING] Spaced-out capitals
+        ),
+      ),
+    );
+  }
+}
+
+/// The title at the top of a card.
+class CardTitle extends StatelessWidget {
+  const CardTitle(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: Theme.of(context)
+          .textTheme
+          .titleMedium
+          ?.copyWith(fontWeight: FontWeight.w600),
+    );
+  }
+}
+
+/// A white, rounded card with a soft shadow: the standard container
+/// for every Dashboard widget.
+class AppCard extends StatelessWidget {
+  const AppCard({super.key, required this.child});
+
+  final Widget child; // The widget shown inside the card
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(appRadius),
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.5)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.06),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+/// A small, rounded dropdown, used for every dropdown in the app.
+class AppDropdown<T> extends StatelessWidget {
+  const AppDropdown({
+    super.key,
+    required this.value,
+    required this.options,
+    required this.labelOf,
+    required this.onChanged,
+  });
+
+  final T value; // The selected option
+  final List<T> options; // All options
+  final String Function(T option) labelOf; // How to display each option
+  final ValueChanged<T> onChanged; // Runs when a new option is chosen
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(appRadius),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          value: value,
+          isDense: true,
+          icon: Icon(
+            Icons.keyboard_arrow_down_rounded,
+            size: 18,
+            color: colors.onSurfaceVariant,
+          ),
+          style: textTheme.labelMedium?.copyWith(color: colors.onSurface),
+          borderRadius: BorderRadius.circular(appRadius),
+          dropdownColor: colors.surfaceContainer,
+          focusColor: Colors.transparent,
+          items: [
+            for (final option in options)
+              DropdownMenuItem(value: option, child: Text(labelOf(option))),
+          ],
+          onChanged: (option) {
+            if (option != null) onChanged(option);
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// A colored dot with a label, used in chart legends.
+class LegendItem extends StatelessWidget {
+  const LegendItem({
+    super.key,
+    required this.color,
+    required this.label,
+    this.enabled = true,
+  });
+
+  final Color color;
+  final String label;
+  final bool enabled; // false = dimmed, for series that don't apply
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.35,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(label, style: Theme.of(context).textTheme.labelSmall),
+        ],
+      ),
+    );
+  }
+}
+
+/// An arrow and a short text showing a change, colored good or bad.
+class ChangeLine extends StatelessWidget {
+  const ChangeLine({
+    super.key,
+    required this.text,
+    required this.up,
+    required this.good,
+  });
+
+  final String text; // Such as "+5.1% vs prior period"
+  final bool up; // Arrow direction
+  final bool good; // Green when true, red when false
+
+  @override
+  Widget build(BuildContext context) {
+    final color = good ? AppColors.good : AppColors.bad; // [STYLING]
+
+    return Row(
+      children: [
+        Icon(up ? Icons.trending_up : Icons.trending_down, size: 16, color: color),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            text,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A summary figure: label, value, and an optional change line.
+class StatBlock extends StatelessWidget {
+  const StatBlock({
+    super.key,
+    required this.label,
+    required this.value,
+    this.change,
+  });
+
+  final String label;
+  final String value; // Already formatted
+  final ChangeLine? change; // Null when there's nothing to compare with
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+        const SizedBox(height: 4),
+        Text(value, style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 4),
+        change ??
+            Text(
+              'No earlier data to compare',
+              style: textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+            ),
+      ],
+    );
+  }
+}
+
+/// A tiny line chart without axes, showing a trend at a glance.
+class Sparkline extends StatelessWidget {
+  const Sparkline({super.key, required this.values, required this.color});
+
+  final List<double> values; // Oldest first
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 160,
+      height: 56,
+      child: LineChart(
+        LineChartData(
+          gridData: const FlGridData(show: false),
+          titlesData: FlTitlesData(show: false),
+          borderData: FlBorderData(show: false),
+          lineTouchData: LineTouchData(enabled: false),
+          lineBarsData: [
+            LineChartBarData(
+              spots: [
+                for (var i = 0; i < values.length; i++)
+                  FlSpot(i.toDouble(), values[i]),
+              ],
+              isCurved: true,
+              preventCurveOverShooting: true,
+              color: color,
+              barWidth: 2,
+              dotData: const FlDotData(show: false),
+              belowBarData: BarAreaData(
+                show: true,
+                color: color.withValues(alpha: 0.12), // [STYLING] Soft fill
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================
+// SECTION 1: WHERE I STAND
+// ============================================================
+
+/// Net worth: headline number, change, breakdown, and 12-month trend.
+class NetWorthSummary extends StatelessWidget {
+  const NetWorthSummary({
+    super.key,
+    required this.accounts,
+    required this.history,
+  });
+
+  final List<AccountBalance> accounts; // Current balances
+  final List<double> history; // Net worth at each earlier month-end, oldest first
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final bold = textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600);
+
+    final netWorth = netWorthOf(accounts);
+    final change = history.isEmpty ? null : netWorth - history.last;
+    final trend = [...history, netWorth];
+    final yearUp = trend.last >= trend.first;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                formatDollars(netWorth),
+                style: textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text('Net worth', style: muted),
+              const SizedBox(height: 8),
+              if (change != null)
+                ChangeLine(
+                  text: '${formatSignedDollars(change)} from last month',
+                  up: change >= 0,
+                  good: change >= 0,
+                ),
+              const SizedBox(height: 12),
+              Text.rich(TextSpan(children: [
+                TextSpan(text: 'Assets ', style: muted),
+                TextSpan(text: formatDollars(totalAssets(accounts)), style: bold),
+              ])),
+              const SizedBox(height: 2),
+              Text.rich(TextSpan(children: [
+                TextSpan(text: 'Liabilities ', style: muted),
+                TextSpan(text: formatDollars(totalLiabilities(accounts)), style: bold),
+              ])),
+            ],
+          ),
+        ),
+        if (trend.length >= 2) ...[
+        const SizedBox(width: 16),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Sparkline(
+              values: trend,
+              color: yearUp ? AppColors.good : AppColors.bad, // [STYLING]
+            ),
+            const SizedBox(height: 4),
+            Text('Last 12 months', style: muted),
+          ],
+        ),
+        ], // A trend needs at least two points
+      ],
+    );
+  }
+}
+
+/// Placeholder: account balances and loan payoff progress will go here.
+class AccountsPlaceholder extends StatelessWidget {
+  const AccountsPlaceholder({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const CardTitle('Accounts'),
+        const SizedBox(height: 8),
+        Text(
+          'Each account balance and the Subaru loan payoff progress '
+          'will appear here.',
+          style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
+}
+
+// ============================================================
+// SECTION 2: HOW I'M TRENDING
+// ============================================================
+
+/// Cash flow over a selectable range: four figures for that range,
+/// and a bar chart of the same periods.
+class CashFlowCard extends StatefulWidget {
+  const CashFlowCard({super.key, required this.months, required this.days});
+
+  final List<PeriodTotals> months; // Oldest first
+  final List<PeriodTotals> days; // Oldest first
+
+  @override
+  State<CashFlowCard> createState() => _CashFlowCardState();
+}
+
+class _CashFlowCardState extends State<CashFlowCard> {
+  static const _ranges = ['7d', 'Months', 'Year', '3 Years'];
+  String _range = 'Months'; // [STATE] Selected range
+
+  bool get _daily => _range == '7d';
+  List<PeriodTotals> get _source => _daily ? widget.days : widget.months;
+
+  /// How many periods to show. "Months" shows as many as fit.
+  int _countFor(double chartWidth) {
+    return switch (_range) {
+      '7d' => 7,
+      'Year' => 12,
+      '3 Years' => 36,
+      _ => (chartWidth / 36).floor(),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      // [LAYOUT] The width decides how many months fit
+      builder: (context, constraints) {
+        final textTheme = Theme.of(context).textTheme; // [STYLING]
+        final colors = Theme.of(context).colorScheme; // [STYLING]
+
+        final chartWidth = (constraints.maxWidth - 32) * 2 / 3;
+        final shown = lastN(_source, _countFor(chartWidth));
+        final earlier = previousN(_source, shown.length);
+        final now = RangeSummary(shown);
+        final before = earlier.isEmpty ? null : RangeSummary(earlier);
+        final rangeLabel =
+            _daily ? 'Last 7 days' : 'Last ${shown.length} months';
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // HEADER: title, range description, range dropdown
+            Row(
+              children: [
+                const Expanded(child: CardTitle('Cash flow')),
+                Text(
+                  rangeLabel,
+                  style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                ),
+                const SizedBox(width: 12),
+                AppDropdown<String>(
+                  value: _range,
+                  options: _ranges,
+                  labelOf: (range) => range,
+                  onChanged: (range) => setState(() => _range = range), // [STATE]
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // FIGURES | CHART
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(flex: 1, child: _figures(now, before)),
+                const SizedBox(width: 32),
+                Expanded(
+                  flex: 2,
+                  child: CashFlowChart(periods: shown, daily: _daily),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// The four figures for the shown range, compared with the range before it.
+  Widget _figures(RangeSummary now, RangeSummary? before) {
+    const vs = 'vs prior period';
+
+    ChangeLine? percentLine(double current, double? previous,
+        {bool higherIsBetter = true}) {
+      if (previous == null) return null;
+      final change = percentChange(current, previous);
+      if (change == null) return null;
+      return ChangeLine(
+        text: '${formatChange(change)} $vs',
+        up: change >= 0,
+        good: (change >= 0) == higherIsBetter,
+      );
+    }
+
+    final netChange = before == null ? null : now.netCashFlow - before.netCashFlow;
+    final rate = now.savingsRate;
+    final previousRate = before?.savingsRate;
+    final rateChange =
+        (rate != null && previousRate != null) ? rate - previousRate : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        StatBlock(
+          label: 'Total income',
+          value: formatDollars(now.income),
+          change: percentLine(now.income, before?.income),
+        ),
+        const SizedBox(height: 20),
+        StatBlock(
+          label: 'Total expenses',
+          value: formatDollars(now.expense),
+          change: percentLine(now.expense, before?.expense, higherIsBetter: false),
+        ),
+        const SizedBox(height: 20),
+        StatBlock(
+          label: 'Net Cash Flow',
+          value: formatDollars(now.netCashFlow),
+          change: netChange == null
+              ? null
+              : ChangeLine(
+                  text: '${formatSignedDollars(netChange)} $vs',
+                  up: netChange >= 0,
+                  good: netChange >= 0,
+                ),
+        ),
+        const SizedBox(height: 20),
+        StatBlock(
+          label: 'Savings rate',
+          value: rate == null ? '–' : formatPercent(rate),
+          change: rateChange == null
+              ? null
+              : ChangeLine(
+                  text: '${formatPoints(rateChange)} $vs',
+                  up: rateChange >= 0,
+                  good: rateChange >= 0,
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Bar chart of the given periods. Monthly: one stacked bar per month,
+/// as tall as income. Daily: income and expense bars side by side.
+class CashFlowChart extends StatelessWidget {
+  const CashFlowChart({super.key, required this.periods, required this.daily});
+
+  final List<PeriodTotals> periods; // Oldest first
+  final bool daily;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // LEGEND
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          children: daily
+              ? [
+                  LegendItem(color: AppColors.income, label: 'Income'),
+                  LegendItem(color: AppColors.expense, label: 'Expenses'),
+                  LegendItem(
+                    color: AppColors.savings,
+                    label: 'Net Cash Flow',
+                    enabled: false, // Not meaningful per day
+                  ),
+                ]
+              : [
+                  LegendItem(color: AppColors.expense, label: 'Expenses'),
+                  LegendItem(color: AppColors.savings, label: 'Net Cash Flow'),
+                  LegendItem(color: AppColors.deficit, label: 'Deficit'),
+                ],
+        ),
+        const SizedBox(height: 16),
+
+        // CHART
+        SizedBox(
+          height: 220,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final slot = constraints.maxWidth / periods.length; // Per bar
+              return BarChart(_chartData(context, slot));
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The label under each bar. Long ranges label only each January.
+  String _label(PeriodTotals period) {
+    if (daily) return DateFormat('EEE').format(period.start); // Thu
+    if (periods.length > 18) {
+      return period.start.month == 1 ? '${period.start.year}' : '';
+    }
+    return DateFormat('MMM').format(period.start); // Jan
+  }
+
+  /// The text shown when hovering over a bar.
+  String _tooltip(PeriodTotals period) {
+    final title = daily
+        ? DateFormat('EEE, MMM d').format(period.start)
+        : DateFormat('MMM yyyy').format(period.start);
+    return [
+      title,
+      'Income ${formatDollars(period.income)}',
+      'Expenses ${formatDollars(period.expense)}',
+      if (!daily) 'Net Cash Flow ${formatDollars(period.netCashFlow)}',
+    ].join('\n');
+  }
+
+  BarChartData _chartData(BuildContext context, double slot) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+
+    return BarChartData(
+      alignment: BarChartAlignment.spaceAround,
+      gridData: const FlGridData(drawVerticalLine: false),
+      borderData: FlBorderData(show: false),
+      titlesData: FlTitlesData(
+        topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+        rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+        leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+        bottomTitles: AxisTitles(
+          sideTitles: SideTitles(
+            showTitles: true,
+            reservedSize: 24,
+            getTitlesWidget: (value, meta) {
+              final index = value.toInt();
+              if (index < 0 || index >= periods.length) {
+                return const SizedBox.shrink();
+              }
+              return Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  _label(periods[index]),
+                  style: textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+      barTouchData: BarTouchData(
+        touchTooltipData: BarTouchTooltipData(
+          getTooltipItem: (group, groupIndex, rod, rodIndex) => BarTooltipItem(
+            _tooltip(periods[group.x]),
+            const TextStyle(color: Colors.white, fontSize: 11),
+          ),
+        ),
+      ),
+      barGroups: [
+        for (var i = 0; i < periods.length; i++)
+          daily ? _dayGroup(i, periods[i], slot) : _monthGroup(i, periods[i], slot),
+      ],
+    );
+  }
+
+  /// One month: a single bar, as tall as income, split into expenses and net.
+  BarChartGroupData _monthGroup(int x, PeriodTotals period, double slot) {
+    final surplus = period.income >= period.expense;
+    return BarChartGroupData(
+      x: x,
+      barRods: [
+        BarChartRodData(
+          toY: surplus ? period.income : period.expense,
+          width: (slot * 0.6).clamp(3.0, 28.0).toDouble(),
+          color: AppColors.expense,
+          borderRadius: BorderRadius.circular(2),
+          rodStackItems: surplus
+              ? [
+                  BarChartRodStackItem(0, period.expense, AppColors.expense),
+                  BarChartRodStackItem(period.expense, period.income, AppColors.savings),
+                ]
+              : [
+                  BarChartRodStackItem(0, period.income, AppColors.expense),
+                  BarChartRodStackItem(period.income, period.expense, AppColors.deficit),
+                ],
+        ),
+      ],
+    );
+  }
+
+  /// One day: income and expense bars side by side.
+  BarChartGroupData _dayGroup(int x, PeriodTotals period, double slot) {
+    final width = (slot * 0.3).clamp(3.0, 16.0).toDouble();
+    return BarChartGroupData(
+      x: x,
+      barsSpace: 3,
+      barRods: [
+        BarChartRodData(
+          toY: period.income,
+          color: AppColors.income,
+          width: width,
+          borderRadius: BorderRadius.circular(2),
+        ),
+        BarChartRodData(
+          toY: period.expense,
+          color: AppColors.expense,
+          width: width,
+          borderRadius: BorderRadius.circular(2),
+        ),
+      ],
+    );
+  }
+}
+
+// ============================================================
+// SECTION 3: THIS MONTH
+// ============================================================
+
+/// One month selector controlling both cards: Spending Plan and
+/// Expenses Overview always show the same month.
+class ThisMonthSection extends StatefulWidget {
+  const ThisMonthSection({super.key, required this.months});
+
+  final Map<DateTime, MonthDetail> months; // Newest first
+
+  @override
+  State<ThisMonthSection> createState() => _ThisMonthSectionState();
+}
+
+class _ThisMonthSectionState extends State<ThisMonthSection> {
+  DateTime? _month; // [STATE] Selected month (null until there's data)
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.months.isEmpty) {
+      return const AppCard(child: Text('No transactions or paychecks yet.'));
+    }
+    // Start on the newest month, or reset if a reload removed the selection.
+    if (_month == null || !widget.months.containsKey(_month)) {
+      _month = widget.months.keys.first;
+    }
+    final month = _month!;
+    final detail = widget.months[month]!;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start, // [LAYOUT] Selector on the left
+      children: [
+        AppDropdown<DateTime>(
+          value: month,
+          options: widget.months.keys.toList(),
+          labelOf: formatMonthLabel, // "November", or "December 2025"
+          onChanged: (month) => setState(() => _month = month), // [STATE]
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: AppCard(child: SpendingPlanView(detail: detail))),
+            const SizedBox(width: 24),
+            Expanded(
+              child: AppCard(child: ExpensesOverview(categories: detail.allExpenses)),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// The month's take-home income, divided into Planned, Spent, Savings goal,
+/// and Available (left to spend).
+class SpendingPlanView extends StatelessWidget {
+  
+  const SpendingPlanView({super.key, required this.detail});
+
+  final MonthDetail detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+
+    final available = detail.available;
+    final over = available < 0; // Spending went past the plan
+
+    final pieces = <PieChartSectionData>[
+      if (detail.plannedTotal > 0) _piece(detail.plannedTotal, AppColors.expense),
+      if (detail.spentTotal > 0) _piece(detail.spentTotal, AppColors.spent),
+      if (detail.savingsGoal > 0) _piece(detail.savingsGoal, AppColors.savings),
+      if (available > 0) _piece(available, AppColors.available),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const CardTitle('Spending Plan'),
+        const SizedBox(height: 4),
+        Text(
+          'Take-home income ${formatDollars(detail.income)}',
+          style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+        ),
+        const SizedBox(height: 16),
+
+        // RING with the amount left in the center
+        Center(
+          child: SizedBox(
+            width: 160,
+            height: 160,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                PieChart(
+                  PieChartData(
+                    startDegreeOffset: -90,
+                    sectionsSpace: 2,
+                    centerSpaceRadius: 58,
+                    sections: pieces,
+                  ),
+                ),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      formatDollars(available.abs()),
+                      style: textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: over ? AppColors.deficit : null,
+                      ),
+                    ),
+                    Text(
+                      over ? 'over budget' : 'left to spend',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: over ? AppColors.deficit : colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // BREAKDOWN: also serves as the legend
+        _row(textTheme, 'Planned', detail.plannedTotal, AppColors.expense),
+        _row(textTheme, 'Spent', detail.spentTotal, AppColors.spent),
+        _row(textTheme, 'Savings goal', detail.savingsGoal, AppColors.savings),
+        _row(
+          textTheme,
+          'Available',
+          available,
+          over ? AppColors.deficit : AppColors.available,
+        ),
+      ],
+    );
+  }
+
+  /// One section of the ring.
+  PieChartSectionData _piece(double value, Color color) {
+    return PieChartSectionData(
+      value: value,
+      color: color,
+      radius: 14,
+      showTitle: false,
+    );
+  }
+
+  /// One line of the breakdown: dot, label, amount.
+  Widget _row(TextTheme textTheme, String label, double amount, Color color) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Text(label, style: textTheme.bodyMedium)),
+          Text(
+            formatDollars(amount),
+            style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A month's expenses: total, a proportional bar, and the category list.
+class ExpensesOverview extends StatelessWidget {
+  const ExpensesOverview({super.key, required this.categories});
+
+  final List<CategoryTotal> categories;
+
+  Color _colorFor(int index, CategoryTotal category) {
+    if (category.name == 'Other') return AppColors.otherCategory;
+    return AppColors.categories[index % AppColors.categories.length];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+
+    final items = categoriesForDisplay(categories);
+    final total = items.fold(0.0, (sum, c) => sum + c.amount);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const CardTitle('Expenses Overview'),
+        const SizedBox(height: 8),
+        Text(
+          formatDollars(total),
+          style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 16),
+        if (items.isEmpty)
+          Text('No expenses this month', style: textTheme.bodyMedium)
+        else ...[
+          // PROPORTIONAL BAR
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: SizedBox(
+              height: 14,
+              child: Row(
+                children: [
+                  for (var i = 0; i < items.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 2),
+                    Expanded(
+                      flex: (items[i].amount * 100).round(), // In cents
+                      child: Tooltip(
+                        message: '${items[i].name}: ${formatDollars(items[i].amount)}',
+                        child: Container(color: _colorFor(i, items[i])),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // CATEGORY LIST
+          for (var i = 0; i < items.length; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Container(
+                    width: 12,
+                    height: 12,
+                    decoration: BoxDecoration(
+                      color: _colorFor(i, items[i]),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(items[i].name, style: textTheme.bodyMedium)),
+                  Text(
+                    formatDollars(items[i].amount),
+                    style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  SizedBox(
+                    width: 56,
+                    child: Text(
+                      '${(items[i].amount / total * 100).round()}%',
+                      textAlign: TextAlign.right,
+                      style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}

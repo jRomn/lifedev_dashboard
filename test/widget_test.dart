@@ -1,0 +1,384 @@
+import 'dart:ui' show Size;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lifedev_dashboard/finance_data.dart';
+import 'package:lifedev_dashboard/main.dart';
+import 'package:lifedev_dashboard/models.dart';
+
+/// Builds the app in a desktop-sized test window (the default is only 800×600).
+Future<void> pumpApp(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1280, 800);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset); // Restore the default size after each test
+  await tester.pumpWidget(const LifeDevApp());
+}
+
+/// Opens the sidebar and the menu, then chooses Cash Flow.
+Future<void> openCashFlow(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Open sidebar'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byTooltip('Menu'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Cash Flow'));
+  await tester.pumpAndSettle();
+}
+
+// ============================================================
+// FIXED TEST DATA: never changes when your real data changes
+// ============================================================
+
+const _testDeductions = [
+  PayItem('Federal income tax', 799.70, PayGroup.taxes),
+  PayItem('Social Security', 318.78, PayGroup.taxes),
+  PayItem('Medicare', 74.55, PayGroup.taxes),
+  PayItem('MA state income tax', 256.88, PayGroup.taxes),
+  PayItem('Medical', 45.94, PayGroup.insurance),
+  PayItem('Dental', 7.89, PayGroup.insurance),
+  PayItem('HSA', 462.50, PayGroup.savings),
+  PayItem('401(k)', 0, PayGroup.savings),
+];
+
+/// Two paychecks one cent apart, like real pay statements can be.
+final testPaychecks = [
+  Paycheck(payDate: DateTime(2026, 11, 12), gross: 5653.84, deductions: _testDeductions),
+  Paycheck(payDate: DateTime(2026, 11, 25), gross: 5653.85, deductions: _testDeductions),
+];
+
+/// A test month: the paychecks above, fixed plan, and variable spending.
+final testMonth = MonthDetail(
+  paychecks: testPaychecks,
+  startingBalance: 12097.53,
+  fixedExpenses: const [
+    CategoryTotal('Housing', 2463.90),
+    CategoryTotal('Auto loan', 464.90),
+    CategoryTotal('Bills', 86.95),
+  ],
+  extraDebtPayment: 464.90,
+  variableExpenses: const [
+    CategoryTotal('Food', 1008.40),
+    CategoryTotal('Shopping', 697.58),
+    CategoryTotal('Transportation', 248.74),
+    CategoryTotal('Personal care', 160.40),
+    CategoryTotal('Utilities', 62.79),
+  ],
+  savingsGoal: 500,
+);
+
+void main() {
+  // ============================================================
+  // WIDGET TESTS: build the app and check what appears
+  // ============================================================
+
+  testWidgets('Dashboard shows every section and card', (tester) async {
+    await pumpApp(tester);
+
+    expect(find.text('Dashboard'), findsOneWidget);
+    expect(find.textContaining('Updated'), findsOneWidget);
+
+    expect(find.text('WHERE I STAND'), findsOneWidget);
+    expect(find.text("HOW I'M TRENDING"), findsOneWidget);
+    expect(find.text('THIS MONTH'), findsOneWidget);
+
+    expect(find.text('Net worth'), findsOneWidget);
+    expect(find.text('Last 12 months'), findsOneWidget);
+    expect(find.text('Accounts'), findsOneWidget);
+    expect(find.text('Cash flow'), findsOneWidget);
+    expect(find.text('Savings rate'), findsOneWidget);
+    expect(find.text('Spending Plan'), findsOneWidget);
+    expect(find.text('Expenses Overview'), findsOneWidget);
+  });
+
+  testWidgets('Sidebar opens, menu reveals items, and both close',
+      (tester) async {
+    await pumpApp(tester);
+
+    // The sidebar starts closed: no brand, no menu items.
+    expect(find.text('ROMN'), findsNothing);
+
+    // Open the sidebar: the brand appears, the menu items stay hidden.
+    await tester.tap(find.byTooltip('Open sidebar'));
+    await tester.pumpAndSettle();
+    expect(find.text('ROMN'), findsOneWidget);
+    expect(find.text('Cash Flow'), findsNothing);
+
+    // Click the two-line menu icon, then choose Cash Flow.
+    await tester.tap(find.byTooltip('Menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cash Flow'));
+    await tester.pumpAndSettle();
+    expect(find.text('Money flow'), findsOneWidget);
+
+    // Close the sidebar: the menu hides, and the Dashboard isn't showing.
+    await tester.tap(find.byTooltip('Close sidebar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Dashboard'), findsNothing);
+  });
+
+  testWidgets('Cash Flow opens on the projection, and past months use actual labels',
+      (tester) async {
+    await pumpApp(tester);
+    await openCashFlow(tester);
+
+    // The projection: starts from today's available balance.
+    expect(find.text('Statement · projected'), findsOneWidget);
+    expect(find.text('Available balance'), findsOneWidget);
+    expect(find.text('Expected spending'), findsOneWidget);
+    expect(find.textContaining('Projected balance,'), findsOneWidget);
+
+    // Switch to November: an actual month, with actual labels.
+    final december = '${formatMonthLabel(DateTime(2026, 12))} · projected';
+    final november = formatMonthLabel(DateTime(2026, 11));
+    await tester.tap(find.text(december));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(november).last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Statement'), findsOneWidget);
+    expect(find.text('Starting balance'), findsOneWidget);
+    expect(find.text('Ending balance'), findsOneWidget);
+  });
+
+  testWidgets('Cash flow range switches figures and chart to daily',
+      (tester) async {
+    await pumpApp(tester);
+
+    expect(find.text('Deficit'), findsOneWidget);
+
+    await tester.tap(find.text('Months'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('7d').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Last 7 days'), findsOneWidget);
+    expect(find.text('Deficit'), findsNothing);
+    expect(find.text('Income'), findsOneWidget);
+  });
+
+  testWidgets('One month selector changes both cards in This month',
+      (tester) async {
+    await pumpApp(tester);
+
+    final november = formatMonthLabel(DateTime(2026, 11));
+    final october = formatMonthLabel(DateTime(2026, 10));
+
+    await tester.ensureVisible(find.text(november));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(november));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(october).last);
+    await tester.pumpAndSettle();
+
+    // October's sample spending: Spent $1,786.65; all expenses $4,802.40.
+    expect(find.text('\$1,786.65'), findsOneWidget);
+    expect(find.text('\$4,802.40'), findsOneWidget);
+  });
+
+  // ============================================================
+  // UNIT TESTS: check calculations with fixed inputs
+  // ============================================================
+
+  test('initialsOf returns up to two capitalized initials', () {
+    expect(initialsOf('User Name'), 'UN');
+    expect(initialsOf('maria lopez'), 'ML');
+    expect(initialsOf('Juan Carlos Perez'), 'JC');
+    expect(initialsOf('  '), '?');
+  });
+
+  test('formatDollars and formatSignedDollars', () {
+    expect(formatDollars(2000), '\$2,000.00');
+    expect(formatDollars(-250.75), '-\$250.75');
+    expect(formatSignedDollars(929.8), '+\$929.80');
+    expect(formatSignedDollars(-750), '-\$750.00');
+  });
+
+  test('percentChange, formatChange, formatPercent, formatPoints', () {
+    expect(percentChange(8000, 7611), closeTo(5.11, 0.01));
+    expect(percentChange(500, 0), isNull);
+    expect(formatChange(-22.743), '-22.7%');
+    expect(formatPercent(22.53), '22.5%');
+    expect(formatPoints(-1), '-1.0 pts');
+  });
+
+  test('formatMonthLabel adds the year only for other years', () {
+    final today = DateTime(2026, 11, 25);
+    expect(formatMonthLabel(DateTime(2026, 11), now: today), 'November');
+    expect(formatMonthLabel(DateTime(2025, 12), now: today), 'December 2025');
+  });
+
+  test('lastN and previousN pick the shown and comparison ranges', () {
+    expect(lastN([1, 2, 3, 4, 5, 6], 2), [5, 6]);
+    expect(lastN([1, 2, 3], 0), [3]);
+    expect(previousN([1, 2, 3, 4, 5, 6], 2), [3, 4]);
+    expect(previousN([1, 2, 3], 2), isEmpty);
+  });
+
+  test('RangeSummary totals a range and its savings rate', () {
+    final summary = RangeSummary([
+      PeriodTotals(start: DateTime(2026, 1), income: 1000, expense: 800),
+      PeriodTotals(start: DateTime(2026, 2), income: 1000, expense: 700),
+    ]);
+    expect(summary.netCashFlow, 500);
+    expect(summary.savingsRate, 25);
+  });
+
+  test('categoriesForDisplay: largest first, at most 5 named, Other last', () {
+    final result = categoriesForDisplay(const [
+      CategoryTotal('Other', 100),
+      CategoryTotal('Food', 300),
+      CategoryTotal('Housing', 900),
+      CategoryTotal('Auto', 300),
+      CategoryTotal('Gym', 50),
+      CategoryTotal('Pets', 40),
+      CategoryTotal('Books', 20),
+    ]);
+    expect(
+      result.map((c) => c.name).toList(),
+      ['Housing', 'Auto', 'Food', 'Gym', 'Pets', 'Other'],
+    );
+    expect(result.last.amount, 120);
+  });
+
+  test('Net worth is assets minus liabilities', () {
+    const accounts = [
+      AccountBalance('Checking', 12097.53),
+      AccountBalance('Cash', 145.00),
+      AccountBalance('Car loan', 22815.10, isLiability: true),
+      AccountBalance('Credit card', 0, isLiability: true),
+    ];
+    expect(netWorthOf(accounts), closeTo(-10572.57, 0.001));
+  });
+
+  test('Paycheck: take-home is gross minus all deductions', () {
+    final check = testPaychecks.last;
+    expect(check.totalFor(PayGroup.taxes), closeTo(1449.91, 0.001));
+    expect(check.totalFor(PayGroup.insurance), closeTo(53.83, 0.001));
+    expect(check.totalFor(PayGroup.savings), closeTo(462.50, 0.001));
+    expect(check.netPay, closeTo(3687.61, 0.001));
+    expect(check.itemsIn(PayGroup.savings).length, 1); // $0 401(k) skipped
+  });
+
+  test('Each paycheck is stored separately, so totals match to the cent', () {
+    expect(testMonth.grossIncome, closeTo(11307.69, 0.001));
+    expect(testMonth.income, closeTo(7375.21, 0.001));
+
+    // Deduction items are added up across both paychecks.
+    final taxes = testMonth.deductionItems(PayGroup.taxes);
+    expect(taxes.first.name, 'Federal income tax');
+    expect(taxes.first.amount, closeTo(1599.40, 0.001));
+  });
+
+  test('Spending plan and ending balance', () {
+    expect(testMonth.plannedTotal, closeTo(3480.65, 0.001));
+    expect(testMonth.spentTotal, closeTo(2177.91, 0.001));
+    expect(testMonth.available, closeTo(1216.65, 0.001));
+    expect(testMonth.endingBalance, closeTo(13814.18, 0.001));
+
+    // The waterfall starts and ends at the same balances.
+    final steps = cashFlowSteps(testMonth, projected: true);
+    expect(steps.first.label, 'Available');
+    expect(steps.first.amount, closeTo(12097.53, 0.001));
+    expect(steps.last.amount, closeTo(13814.18, 0.001));
+  });
+
+  test('averageCategories: missing categories count as \$0', () {
+    final average = averageCategories([
+      const [CategoryTotal('Food', 100), CategoryTotal('Gym', 50)],
+      const [CategoryTotal('Food', 200)],
+    ]);
+    expect(average.first.name, 'Food');
+    expect(average.first.amount, 150);
+    expect(average.last.amount, 25); // Gym: (50 + 0) / 2
+  });
+
+  test('repeatPaycheck copies a paycheck with a new pay date', () {
+    final next = repeatPaycheck(testPaychecks.last, DateTime(2026, 12, 10));
+    expect(next.payDate, DateTime(2026, 12, 10));
+    expect(next.netPay, closeTo(3687.61, 0.001));
+  });
+
+  // ============================================================
+  // DATA LAYER TESTS: reading CSV text and building the snapshot
+  // ============================================================
+
+  test('parseCsv handles quotes, commas inside quotes, and line endings', () {
+    final rows = parseCsv('a,"b, c","d ""q"""\r\n1,2,3\n');
+    expect(rows, [
+      ['a', 'b, c', 'd "q"'],
+      ['1', '2', '3'],
+    ]);
+  });
+
+  test('parseAmount and parseDate accept common spreadsheet formats', () {
+    expect(parseAmount('2463.90'), 2463.90);
+    expect(parseAmount('\$2,463.90'), 2463.90);
+    expect(parseAmount('(25.00)'), -25.0);
+    expect(parseAmount('abc'), isNull);
+    expect(parseDate('2026-11-27'), DateTime(2026, 11, 27));
+    expect(parseDate('11/27/2026'), DateTime(2026, 11, 27));
+    expect(parseDate('27.11.2026'), isNull);
+  });
+
+  test('buildSnapshot turns the six tabs into what the screens need', () {
+    final tables = {
+      'Accounts': tableFrom('Account,Institution,Kind,Type\n'
+          'Chase Checking,Chase Bank,checking,asset\n'
+          'Chase Sapphire,Chase Bank,credit card,liability\n'
+          'Car Loan,Chase Bank,loan,liability\n'),
+      'Categories': tableFrom('Category,Type\n'
+          'Housing > Rent,fixed\n'
+          'Food > Groceries,variable\n'
+          'Food > Coffee,variable\n'
+          'Loans > Auto loan,loan\n'
+          'Loans > Extra principal,loan\n'
+          'Transfers > Credit card payment,transfer\n'),
+      'Transactions': tableFrom('Date,Amount,Category,Description,Account,Tags\n'
+          '2026-11-01,"\$2,000.00",Housing > Rent,Rent,Chase Checking,\n'
+          '11/05/2026,100.50,Food > Groceries,Market,Chase Sapphire,"friends, family"\n'
+          '2026-11-06,4.50,Food > Coffee,Cafe,Chase Sapphire,\n'
+          '2026-11-15,400,Loans > Auto loan,Payment,Chase Checking,\n'
+          '2026-11-15,400,Loans > Extra principal,Extra,Chase Checking,\n'
+          '2026-11-20,105.00,Transfers > Credit card payment,Pay card,Chase Checking,\n'
+          '2026-11-21,9.99,Food > Snacks,Not a category yet,Chase Sapphire,\n'),
+      'Paychecks': tableFrom('Pay date,Item,Group,Amount\n'
+          '2026-11-12,Gross pay,gross,3000\n'
+          '2026-11-12,Federal income tax,taxes,500\n'
+          '2026-11-12,HSA,savings,100\n'),
+      'Balances': tableFrom('Date,Account,Balance\n'
+          '2026-10-31,Chase Checking,5000\n'
+          '2026-11-27,Chase Checking,6000\n'
+          '2026-11-27,Chase Sapphire,0\n'
+          '2026-11-27,Car Loan,10000\n'),
+      'Settings': tableFrom('Name,Value\nsavings_goal,300\n'),
+    };
+
+    final data = buildSnapshot(tables, today: DateTime(2026, 11, 27));
+
+    // Problems are reported, not hidden.
+    expect(data.notices.any((n) => n.contains('Food > Snacks')), isTrue);
+
+    // One actual month: November.
+    expect(data.months.keys, [DateTime(2026, 11)]);
+    final november = data.months[DateTime(2026, 11)]!;
+    expect(november.income, 2400); // 3000 − 500 − 100
+    expect(november.fixedTotal, 2400); // Rent 2000 + Auto loan 400
+    expect(november.extraDebtPayment, 400); // Not an expense
+    expect(november.spentTotal, 105); // Groceries + Coffee; transfer excluded
+    expect(november.startingBalance, 5000); // Checking on Oct 31
+    expect(november.savingsGoal, 300);
+
+    // Net worth from the latest balances: 6000 − 0 − 10000.
+    expect(netWorthOf(data.accounts), -4000);
+    expect(data.netWorthHistory, [5000]); // Oct 31: only checking known
+
+    // Projection: December, from today's checking balance, two paychecks.
+    expect(data.projectionMonth, DateTime(2026, 12));
+    expect(data.projection.startingBalance, 6000);
+    expect(data.projection.paychecks.map((p) => p.payDate), [
+      DateTime(2026, 12, 10),
+      DateTime(2026, 12, 24),
+    ]);
+
+    expect(data.days.length, 7);
+    expect(data.updatedOn, DateTime(2026, 11, 27));
+  });
+}

@@ -1,0 +1,539 @@
+// ============================================================
+// DATA LAYER: reads the CSV files downloaded from Google Sheets,
+// checks them, and builds the FinanceSnapshot the screens display.
+// ============================================================
+
+import 'dart:io';
+
+import 'models.dart';
+
+/// The six tabs of the Google Sheet, as the app expects them.
+const financeTabs = [
+  'Transactions',
+  'Paychecks',
+  'Balances',
+  'Accounts',
+  'Categories',
+  'Settings',
+];
+
+/// Where the app looks for the CSV files:
+/// C:\Users\<you>\Documents\LifeDev\data
+String defaultDataFolder() {
+  final home = Platform.environment['USERPROFILE'] ??
+      Platform.environment['HOME'] ??
+      '.';
+  return [home, 'Documents', 'LifeDev', 'data'].join(Platform.pathSeparator);
+}
+
+/// Reads the newest CSV file for each tab in [folder] and builds a snapshot.
+/// Returns null when the folder doesn't exist or holds no transactions
+/// or paychecks.
+Future<FinanceSnapshot?> loadFinanceData(String folder, {DateTime? today}) async {
+  final directory = Directory(folder);
+  if (!await directory.exists()) return null;
+
+  final files = await directory.list().where((e) => e is File).cast<File>().toList();
+  final tables = <String, List<Map<String, String>>>{};
+  final missing = <String>[];
+
+  for (final tab in financeTabs) {
+    // Google Sheets names downloads like "LifeDev Finance - Transactions.csv".
+    // If there are several (repeated downloads), use the newest.
+    final matches = files.where((file) {
+      final name = file.path.split(Platform.pathSeparator).last.toLowerCase();
+      return name.endsWith('.csv') && name.contains(tab.toLowerCase());
+    }).toList()
+      ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+
+    if (matches.isEmpty) {
+      missing.add(tab);
+      tables[tab] = [];
+    } else {
+      tables[tab] = tableFrom(await matches.first.readAsString());
+    }
+  }
+
+  if (tables['Transactions']!.isEmpty && tables['Paychecks']!.isEmpty) {
+    return null;
+  }
+
+  return buildSnapshot(
+    tables,
+    today: today,
+    notices: [if (missing.isNotEmpty) 'Missing files: ${missing.join(', ')}'],
+  );
+}
+
+// ============================================================
+// READING CSV TEXT
+// ============================================================
+
+/// Splits CSV text into rows of cells. Handles quoted cells, which may
+/// contain commas, line breaks, and doubled quotes ("").
+List<List<String>> parseCsv(String text) {
+  if (text.startsWith('\uFEFF')) text = text.substring(1); // Byte-order mark
+
+  final rows = <List<String>>[];
+  var row = <String>[];
+  final cell = StringBuffer();
+  var inQuotes = false;
+
+  for (var i = 0; i < text.length; i++) {
+    final char = text[i];
+    if (inQuotes) {
+      if (char == '"') {
+        if (i + 1 < text.length && text[i + 1] == '"') {
+          cell.write('"'); // "" inside quotes means one quote
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell.write(char);
+      }
+    } else if (char == '"') {
+      inQuotes = true;
+    } else if (char == ',') {
+      row.add(cell.toString());
+      cell.clear();
+    } else if (char == '\n' || char == '\r') {
+      if (char == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++;
+      row.add(cell.toString());
+      cell.clear();
+      rows.add(row);
+      row = <String>[];
+    } else {
+      cell.write(char);
+    }
+  }
+  if (cell.isNotEmpty || row.isNotEmpty) {
+    row.add(cell.toString());
+    rows.add(row);
+  }
+  return rows;
+}
+
+/// Turns CSV text into a list of rows, each a map from column name
+/// (lowercase) to cell text. Blank rows are skipped. Each row also gets
+/// '_row', its row number in the sheet, for error messages.
+List<Map<String, String>> tableFrom(String csv) {
+  final rows = parseCsv(csv);
+  if (rows.isEmpty) return [];
+
+  final headers = [for (final h in rows.first) h.trim().toLowerCase()];
+  final table = <Map<String, String>>[];
+  for (var i = 1; i < rows.length; i++) {
+    final row = rows[i];
+    if (row.every((cell) => cell.trim().isEmpty)) continue;
+    table.add({
+      for (var c = 0; c < headers.length; c++)
+        headers[c]: c < row.length ? row[c].trim() : '',
+      '_row': '${i + 1}', // Row 1 is the header
+    });
+  }
+  return table;
+}
+
+/// An amount from a cell: "2463.90", "$2,463.90", or "(25.00)" for negative.
+double? parseAmount(String text) {
+  var t = text.replaceAll(RegExp(r'[\$,\s]'), '');
+  var negative = false;
+  if (t.startsWith('(') && t.endsWith(')')) {
+    negative = true;
+    t = t.substring(1, t.length - 1);
+  }
+  final value = double.tryParse(t);
+  if (value == null) return null;
+  return negative ? -value : value;
+}
+
+/// A date from a cell: "2026-11-27" or "11/27/2026".
+DateTime? parseDate(String text) {
+  final t = text.trim();
+  final iso = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})$').firstMatch(t);
+  if (iso != null) {
+    return DateTime(int.parse(iso[1]!), int.parse(iso[2]!), int.parse(iso[3]!));
+  }
+  final us = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$').firstMatch(t);
+  if (us != null) {
+    return DateTime(int.parse(us[3]!), int.parse(us[1]!), int.parse(us[2]!));
+  }
+  return null;
+}
+
+/// "Food >Coffee " → "Food > Coffee": the same spacing everywhere.
+String normalizePath(String path) => path
+    .split('>')
+    .map((part) => part.trim())
+    .where((part) => part.isNotEmpty)
+    .join(' > ');
+
+// ============================================================
+// RECORDS: one row of a tab, checked and typed
+// ============================================================
+
+/// How a category's money counts (the Type column of the Categories tab).
+enum CategoryType { fixed, variable, loan, transfer, business }
+
+/// One row of the Transactions tab.
+class Transaction {
+  const Transaction({
+    required this.date,
+    required this.amount,
+    required this.path,
+    required this.type,
+    required this.description,
+    required this.account,
+    required this.tags,
+  });
+
+  final DateTime date;
+  final double amount;
+  final List<String> path; // ["Transportation", "Auto", "Fuel"]
+  final CategoryType type;
+  final String description;
+  final String account;
+  final List<String> tags; // Lowercase, such as ["friends"]
+
+  String get top => path.first; // "Transportation"
+  String get leaf => path.last; // "Fuel"
+  String get pathLabel => path.join(' > ');
+
+  /// Extra loan principal: uses cash, but isn't an expense.
+  bool get isExtraPrincipal =>
+      type == CategoryType.loan && leaf.toLowerCase() == 'extra principal';
+}
+
+/// One row of the Balances tab.
+class _BalanceRecord {
+  const _BalanceRecord(this.date, this.account, this.balance);
+
+  final DateTime date;
+  final String account;
+  final double balance;
+}
+
+// ============================================================
+// BUILDING THE SNAPSHOT
+// ============================================================
+
+/// Builds everything the screens need from the tabs' rows.
+/// Rows with problems are skipped and reported in [FinanceSnapshot.notices].
+FinanceSnapshot buildSnapshot(
+  Map<String, List<Map<String, String>>> tables, {
+  DateTime? today,
+  List<String> notices = const [],
+}) {
+  final problems = <String>[...notices];
+  List<Map<String, String>> rowsOf(String tab) => tables[tab] ?? const [];
+
+  // ACCOUNTS: name → liability?, and name → kind
+  final isLiability = <String, bool>{};
+  final kindOf = <String, String>{};
+  for (final r in rowsOf('Accounts')) {
+    final name = r['account'] ?? '';
+    final type = (r['type'] ?? '').toLowerCase();
+    if (name.isEmpty) continue;
+    if (type != 'asset' && type != 'liability') {
+      problems.add('Accounts row ${r['_row']}: "$name" has type "$type" '
+          '(use asset or liability)');
+      continue;
+    }
+    isLiability[name] = type == 'liability';
+    kindOf[name] = (r['kind'] ?? '').toLowerCase();
+  }
+
+  // CATEGORIES: path → type
+  final typeOf = <String, CategoryType>{};
+  for (final r in rowsOf('Categories')) {
+    final path = normalizePath(r['category'] ?? '');
+    final type = CategoryType.values.asNameMap()[(r['type'] ?? '').toLowerCase()];
+    if (path.isEmpty) continue;
+    if (type == null) {
+      problems.add('Categories row ${r['_row']}: "$path" has an unknown type');
+      continue;
+    }
+    typeOf[path] = type;
+  }
+
+  // TRANSACTIONS
+  final transactions = <Transaction>[];
+  for (final r in rowsOf('Transactions')) {
+    final where = 'Transactions row ${r['_row']}';
+    final date = parseDate(r['date'] ?? '');
+    final amount = parseAmount(r['amount'] ?? '');
+    final path = normalizePath(r['category'] ?? '');
+    final type = typeOf[path];
+    final account = r['account'] ?? '';
+
+    if (date == null) {
+      problems.add('$where: date "${r['date']}" not recognized');
+      continue;
+    }
+    if (amount == null) {
+      problems.add('$where: amount "${r['amount']}" not recognized');
+      continue;
+    }
+    if (type == null) {
+      problems.add('$where: unknown category "$path"');
+      continue;
+    }
+    if (account.isNotEmpty && !isLiability.containsKey(account)) {
+      problems.add('$where: unknown account "$account"');
+    }
+
+    transactions.add(Transaction(
+      date: date,
+      amount: amount,
+      path: path.split(' > '),
+      type: type,
+      description: r['description'] ?? '',
+      account: account,
+      tags: [
+        for (final tag in (r['tags'] ?? '').split(','))
+          if (tag.trim().isNotEmpty) tag.trim().toLowerCase(),
+      ],
+    ));
+  }
+
+  // PAYCHECKS: lines grouped by pay date
+  final grossOn = <DateTime, double>{};
+  final deductionsOn = <DateTime, List<PayItem>>{};
+  for (final r in rowsOf('Paychecks')) {
+    final where = 'Paychecks row ${r['_row']}';
+    final date = parseDate(r['pay date'] ?? '');
+    final amount = parseAmount(r['amount'] ?? '');
+    final group = (r['group'] ?? '').toLowerCase();
+    if (date == null || amount == null) {
+      problems.add('$where: date or amount not recognized');
+      continue;
+    }
+    if (group == 'gross') {
+      grossOn[date] = (grossOn[date] ?? 0) + amount;
+      continue;
+    }
+    final payGroup = PayGroup.values.asNameMap()[group];
+    if (payGroup == null) {
+      problems.add('$where: unknown group "$group"');
+      continue;
+    }
+    (deductionsOn[date] ??= []).add(PayItem(r['item'] ?? '', amount, payGroup));
+  }
+  final payDates = {...grossOn.keys, ...deductionsOn.keys}.toList()..sort();
+  final paychecks = [
+    for (final date in payDates)
+      Paycheck(
+        payDate: date,
+        gross: grossOn[date] ?? 0,
+        deductions: deductionsOn[date] ?? const [],
+      ),
+  ];
+
+  // BALANCES
+  final balances = <_BalanceRecord>[];
+  for (final r in rowsOf('Balances')) {
+    final date = parseDate(r['date'] ?? '');
+    final balance = parseAmount(r['balance'] ?? '');
+    final account = r['account'] ?? '';
+    if (date == null || balance == null) {
+      problems.add('Balances row ${r['_row']}: date or balance not recognized');
+      continue;
+    }
+    if (!isLiability.containsKey(account)) {
+      problems.add('Balances row ${r['_row']}: unknown account "$account"');
+      continue;
+    }
+    balances.add(_BalanceRecord(date, account, balance));
+  }
+
+  // SETTINGS
+  final settings = {
+    for (final r in rowsOf('Settings'))
+      (r['name'] ?? '').toLowerCase(): r['value'] ?? '',
+  };
+  final savingsGoal = parseAmount(settings['savings_goal'] ?? '') ?? 500;
+
+  // THE NEWEST DATE: "Updated ..." and the start of the projection
+  final allDates = [
+    ...transactions.map((t) => t.date),
+    ...paychecks.map((p) => p.payDate),
+    ...balances.map((b) => b.date),
+  ];
+  final updatedOn = allDates.isEmpty
+      ? (today ?? DateTime.now())
+      : allDates.reduce((a, b) => a.isAfter(b) ? a : b);
+
+  /// An account's latest balance on or before [date], or null if none.
+  double? balanceOn(String account, DateTime date) {
+    _BalanceRecord? latest;
+    for (final b in balances) {
+      if (b.account != account || b.date.isAfter(date)) continue;
+      if (latest == null || b.date.isAfter(latest.date)) latest = b;
+    }
+    return latest?.balance;
+  }
+
+  /// All checking accounts' balance on [date], or null if none recorded.
+  double? checkingOn(DateTime date) {
+    double? total;
+    for (final account in isLiability.keys) {
+      if (kindOf[account] != 'checking') continue;
+      final balance = balanceOn(account, date);
+      if (balance != null) total = (total ?? 0) + balance;
+    }
+    return total;
+  }
+
+  /// Net worth on [date] from the accounts with a balance by then.
+  double? netWorthOn(DateTime date) {
+    final known = [
+      for (final account in isLiability.keys)
+        if (balanceOn(account, date) case final balance?)
+          AccountBalance(account, balance, isLiability: isLiability[account]!),
+    ];
+    return known.isEmpty ? null : netWorthOf(known);
+  }
+
+  // ACCOUNTS NOW
+  final accounts = <AccountBalance>[];
+  final noBalance = <String>[];
+  for (final account in isLiability.keys) {
+    final balance = balanceOn(account, updatedOn);
+    if (balance == null) {
+      noBalance.add(account);
+    } else {
+      accounts.add(AccountBalance(account, balance, isLiability: isLiability[account]!));
+    }
+  }
+  if (noBalance.isNotEmpty) {
+    problems.add('No balance recorded yet for: ${noBalance.join(', ')}');
+  }
+
+  // MONTHS, newest first
+  DateTime monthOf(DateTime d) => DateTime(d.year, d.month);
+  final monthKeys = {
+    ...transactions.map((t) => monthOf(t.date)),
+    ...paychecks.map((p) => monthOf(p.payDate)),
+  }.toList()
+    ..sort((a, b) => b.compareTo(a));
+
+  List<CategoryTotal> totalsOf(Map<String, double> map) => [
+        for (final entry in map.entries) CategoryTotal(entry.key, entry.value),
+      ];
+
+  final months = <DateTime, MonthDetail>{};
+  for (final month in monthKeys) {
+    bool inMonth(DateTime d) => d.year == month.year && d.month == month.month;
+
+    final fixed = <String, double>{};
+    final fixedDetail = <String, double>{};
+    final variable = <String, double>{};
+    final variableDetail = <String, double>{};
+    var extra = 0.0;
+
+    for (final t in transactions.where((t) => inMonth(t.date))) {
+      if (t.type == CategoryType.transfer) continue; // Moving money, not spending
+      if (t.isExtraPrincipal) {
+        extra += t.amount;
+        continue;
+      }
+      final isFixed = t.type == CategoryType.fixed || t.type == CategoryType.loan;
+      final group = t.type == CategoryType.loan ? t.leaf : t.top; // "Auto loan" or "Food"
+      (isFixed ? fixed : variable).update(group, (v) => v + t.amount, ifAbsent: () => t.amount);
+      (isFixed ? fixedDetail : variableDetail)
+          .update(t.pathLabel, (v) => v + t.amount, ifAbsent: () => t.amount);
+    }
+
+    // The balance at the end of the day before the 1st (day 0 of the month).
+    final dayBefore = DateTime(month.year, month.month, 0);
+    final start = checkingOn(dayBefore);
+    if (start == null && month == monthKeys.first) {
+      final mm = dayBefore.month.toString().padLeft(2, '0');
+      final dd = dayBefore.day.toString().padLeft(2, '0');
+      problems.add('For a starting balance this month, add a Balances row for '
+          'your checking account dated ${dayBefore.year}-$mm-$dd');
+    }
+
+    months[month] = MonthDetail(
+      paychecks: [for (final p in paychecks) if (inMonth(p.payDate)) p],
+      startingBalance: start ?? 0,
+      fixedExpenses: totalsOf(fixed),
+      variableExpenses: totalsOf(variable),
+      fixedDetail: totalsOf(fixedDetail),
+      variableDetail: totalsOf(variableDetail),
+      extraDebtPayment: extra,
+      savingsGoal: savingsGoal,
+    );
+  }
+
+  // PROJECTION: next month, from today's checking balance
+  final projectionMonth = DateTime(updatedOn.year, updatedOn.month + 1);
+  final projectionEnd = DateTime(projectionMonth.year, projectionMonth.month + 1);
+  final expectedPay = <Paycheck>[];
+  if (paychecks.isNotEmpty) {
+    final last = paychecks.last;
+    var date = DateTime(last.payDate.year, last.payDate.month, last.payDate.day + 14);
+    while (date.isBefore(projectionEnd)) {
+      if (!date.isBefore(projectionMonth)) expectedPay.add(repeatPaycheck(last, date));
+      date = DateTime(date.year, date.month, date.day + 14); // Every two weeks
+    }
+  }
+  final latest = months.isEmpty ? null : months.values.first;
+  final recent = months.values.take(3).toList();
+  final projection = MonthDetail(
+    paychecks: expectedPay,
+    startingBalance: checkingOn(updatedOn) ?? 0,
+    fixedExpenses: latest?.fixedExpenses ?? const [],
+    fixedDetail: latest?.fixedDetail ?? const [],
+    extraDebtPayment: latest?.extraDebtPayment ?? 0,
+    variableExpenses: averageCategories([for (final m in recent) m.variableExpenses]),
+    variableDetail: averageCategories([for (final m in recent) m.variableDetail]),
+    savingsGoal: savingsGoal,
+  );
+
+  // NET WORTH at each of the previous 11 month-ends, oldest first
+  final history = <double>[
+    for (var k = 11; k >= 1; k--)
+      if (netWorthOn(DateTime(updatedOn.year, updatedOn.month - k + 1, 0))
+          case final value?)
+        value,
+  ];
+
+  // THE LAST 7 DAYS
+  final days = <PeriodTotals>[];
+  for (var i = 6; i >= 0; i--) {
+    final day = DateTime(updatedOn.year, updatedOn.month, updatedOn.day - i);
+    bool sameDay(DateTime d) =>
+        d.year == day.year && d.month == day.month && d.day == day.day;
+    days.add(PeriodTotals(
+      start: day,
+      income: paychecks
+          .where((p) => sameDay(p.payDate))
+          .fold(0.0, (sum, p) => sum + p.netPay),
+      expense: transactions
+          .where((t) =>
+              sameDay(t.date) && t.type != CategoryType.transfer && !t.isExtraPrincipal)
+          .fold(0.0, (sum, t) => sum + t.amount),
+    ));
+  }
+
+  return FinanceSnapshot(
+    accounts: accounts,
+    netWorthHistory: history,
+    months: months,
+    monthlyTotals: [
+      for (final entry in months.entries.toList().reversed)
+        PeriodTotals(
+          start: entry.key,
+          income: entry.value.income,
+          expense: entry.value.expensesTotal,
+        ),
+    ],
+    days: days,
+    projectionMonth: projectionMonth,
+    projection: projection,
+    updatedOn: updatedOn,
+    notices: problems,
+  );
+}
