@@ -133,6 +133,7 @@ void main() {
       expect(find.text('Statement · projected'), findsOneWidget);
       expect(find.textContaining('Available balance'), findsOneWidget);
       expect(find.text('Expected expenses'), findsOneWidget);
+      expect(find.text('Net Change in Cash'), findsOneWidget);     
       expect(find.textContaining('Auto loan'), findsOneWidget);
       expect(find.textContaining('\$22,815.10 owed on Nov 27'), findsOneWidget);
       expect(find.textContaining('Projected balance,'), findsOneWidget);

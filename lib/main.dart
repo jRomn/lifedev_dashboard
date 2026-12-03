@@ -903,13 +903,12 @@ class CashFlowStatement extends StatelessWidget {
               indent: 16,
             ),
         ],
-        const Divider(),
-
-        // WHAT'S LEFT
+        
+        // NET CHANGE IN CASH (take-home − loans − expenses)
         StatementRow(
-          label: 'Change in bank balance',
+          label: 'Net Change in Cash',
           amount: change,
-          bold: true,
+          sign: change >= 0 ? '+' : '',
           color: change >= 0 ? AppColors.good : AppColors.bad,
         ),
 
