@@ -31,6 +31,41 @@ const _fixedExpenses = [
   CategoryTotal('Bills', 86.95), // Mobile phone $78.95 + web domain $8.00
 ];
 
+/// The same fixed plan, by category path, for the statement.
+const _fixedSpends = [
+  CategorySpend(['Housing', 'Rent'], 2463.90, planned: true),
+  CategorySpend(['Bills', 'Mobile phone'], 78.95, planned: true),
+  CategorySpend(['Bills', 'Domain'], 8.00, planned: true),
+];
+
+/// The auto loan: regular payment plus the same amount in extra principal.
+final _sampleLoan = LoanPayment(
+  'Auto loan',
+  payment: 464.90,
+  extraPrincipal: 464.90,
+  balance: 22815.10,
+  balanceDate: sampleUpdatedOn,
+);
+
+/// A sample month: the fixed plan and loan above, plus the month's own
+/// paychecks, starting balance, and variable spending.
+MonthDetail _sampleMonth({
+  required List<Paycheck> paychecks,
+  required double startingBalance,
+  required List<CategoryTotal> spending,
+}) => MonthDetail(
+  paychecks: paychecks,
+  startingBalance: startingBalance,
+  fixedExpenses: _fixedExpenses,
+  extraDebtPayment: 464.90,
+  variableExpenses: spending,
+  categorySpends: [
+    ..._fixedSpends,
+    for (final c in spending) CategorySpend([c.name], c.amount),
+  ],
+  loans: [_sampleLoan],
+);
+
 /// Deductions on each real pay statement (identical on both November checks).
 const _sampleDeductions = [
   PayItem('Federal income tax', 799.70, PayGroup.taxes),
@@ -52,12 +87,10 @@ final _samplePaychecks = [
 /// Month details, newest first. November's paychecks and spending are real;
 /// October and September are samples. Starting balances are estimates.
 final sampleMonthDetails = {
-  DateTime(2026, 11): MonthDetail(
+  DateTime(2026, 11): _sampleMonth(
     paychecks: _samplePaychecks,
     startingBalance: 24596.45,
-    fixedExpenses: _fixedExpenses,
-    extraDebtPayment: 464.90,
-    variableExpenses: [
+    spending: [
       CategoryTotal('Food', 1008.40),
       CategoryTotal('Shopping', 697.58),
       CategoryTotal('Transportation', 248.74),
@@ -65,15 +98,13 @@ final sampleMonthDetails = {
       CategoryTotal('Utilities', 62.79),
     ],
   ),
-  DateTime(2026, 10): MonthDetail(
+  DateTime(2026, 10): _sampleMonth(
     paychecks: [
       repeatPaycheck(_samplePaychecks.last, DateTime(2026, 10, 15)),
       repeatPaycheck(_samplePaychecks.last, DateTime(2026, 10, 29)),
     ],
     startingBalance: 25053.43,
-    fixedExpenses: _fixedExpenses,
-    extraDebtPayment: 464.90,
-    variableExpenses: [
+    spending: [
       CategoryTotal('Food', 920.15),
       CategoryTotal('Shopping', 410.30),
       CategoryTotal('Transportation', 265.00),
@@ -81,15 +112,13 @@ final sampleMonthDetails = {
       CategoryTotal('Utilities', 71.20),
     ],
   ),
-  DateTime(2026, 9): MonthDetail(
+  DateTime(2026, 9): _sampleMonth(
     paychecks: [
       repeatPaycheck(_samplePaychecks.last, DateTime(2026, 9, 17)),
       repeatPaycheck(_samplePaychecks.last, DateTime(2026, 9, 30)),
     ],
     startingBalance: 25803.36,
-    fixedExpenses: _fixedExpenses,
-    extraDebtPayment: 464.90,
-    variableExpenses: [
+    spending: [
       CategoryTotal('Food', 1105.60),
       CategoryTotal('Shopping', 580.25),
       CategoryTotal('Transportation', 230.40),
@@ -104,15 +133,13 @@ final sampleMonthDetails = {
 /// expected spending (the average of the last three months).
 final sampleProjectionMonth = DateTime(2026, 12);
 
-final sampleProjection = MonthDetail(
+final sampleProjection = _sampleMonth(
   paychecks: [
     repeatPaycheck(_samplePaychecks.last, DateTime(2026, 12, 10)),
     repeatPaycheck(_samplePaychecks.last, DateTime(2026, 12, 23)),
   ],
   startingBalance: sampleAvailableBalance,
-  fixedExpenses: _fixedExpenses,
-  extraDebtPayment: 464.90,
-  variableExpenses: averageCategories([
+  spending: averageCategories([
     for (final month in sampleMonthDetails.values) month.variableExpenses,
   ]),
 );

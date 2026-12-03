@@ -52,10 +52,11 @@ class RangeSummary {
 
 /// Total expenses for one category.
 class CategoryTotal {
-  const CategoryTotal(this.name, this.amount);
+  const CategoryTotal(this.name, this.amount, {this.planned = false});
 
   final String name;
   final double amount;
+  final bool planned; // A fixed expense: known in advance
 }
 
 /// Adds up a list of category totals.
@@ -86,6 +87,97 @@ List<CategoryTotal> categoriesForDisplay(
 
   if (otherAmount > 0) shown.add(CategoryTotal('Other', otherAmount));
   return shown;
+}
+
+/// Money paid in one category in a month, such as "Food > Coffee".
+class CategorySpend {
+  const CategorySpend(this.path, this.amount, {this.planned = false});
+
+  final List<String> path; // ["Transportation", "Auto", "Fuel"]
+  final double amount;
+  final bool planned; // A fixed expense: known in advance
+
+  /// The statement's first level: "Transportation".
+  String get group => path.first;
+
+  /// The statement's second level: "Auto". Deeper levels roll up into it.
+  /// A one-level category ("Personal care") is its own item.
+  String get item => path.length > 1 ? path[1] : path.first;
+}
+
+/// One group of the statement's Expenses section, such as "Utilities",
+/// with its second-level items.
+class ExpenseGroup {
+  const ExpenseGroup(this.name, this.items);
+
+  final String name;
+  final List<CategoryTotal> items;
+
+  double get total => sumOf(items);
+
+  /// True when everything in the group is a fixed expense.
+  bool get allPlanned => items.isNotEmpty && items.every((i) => i.planned);
+}
+
+/// Groups expenses for the statement: one group per top-level category,
+/// items at the second level. Keeps the order of [spends], which the data
+/// layer sorts to match the Categories tab.
+List<ExpenseGroup> groupExpenses(List<CategorySpend> spends) {
+  final amounts = <String, Map<String, double>>{}; // Group → item → amount
+  final unplanned = <String>{}; // "Group > item" with any variable spending
+  for (final s in spends) {
+    final items = amounts.putIfAbsent(s.group, () => {});
+    items[s.item] = (items[s.item] ?? 0) + s.amount;
+    if (!s.planned) unplanned.add('${s.group} > ${s.item}');
+  }
+  return [
+    for (final group in amounts.entries)
+      ExpenseGroup(group.key, [
+        for (final item in group.value.entries)
+          CategoryTotal(
+            item.key,
+            item.value,
+            planned: !unplanned.contains('${group.key} > ${item.key}'),
+          ),
+      ]),
+  ];
+}
+
+/// Average spending per category path across several months. A category
+/// missing from a month counts as $0 for that month.
+List<CategorySpend> averageSpends(List<List<CategorySpend>> months) {
+  if (months.isEmpty) return [];
+  final totals = <String, CategorySpend>{}; // "Food > Coffee" → running total
+  for (final month in months) {
+    for (final s in month) {
+      final key = s.path.join(' > ');
+      final sum = (totals[key]?.amount ?? 0) + s.amount;
+      totals[key] = CategorySpend(s.path, sum, planned: s.planned);
+    }
+  }
+  return [
+    for (final s in totals.values)
+      CategorySpend(s.path, s.amount / months.length, planned: s.planned),
+  ];
+}
+
+/// One loan's payments in a month, and what's still owed.
+class LoanPayment {
+  const LoanPayment(
+    this.name, {
+    this.payment = 0,
+    this.extraPrincipal = 0,
+    this.balance,
+    this.balanceDate,
+  });
+
+  final String name; // "Auto loan"
+  final double payment; // The regular payment
+  final double extraPrincipal; // Paid on top, straight to the principal
+  final double? balance; // Still owed; null when the loan has no account yet
+  final DateTime? balanceDate; // When that balance was recorded
+
+  double get total => payment + extraPrincipal;
 }
 
 /// Groups of pay stub deductions.
@@ -136,6 +228,8 @@ class MonthDetail {
     this.savingsGoal = 500,
     this.fixedDetail = const [],
     this.variableDetail = const [],
+    this.categorySpends = const [],
+    this.loans = const [],
   });
 
   final List<Paycheck> paychecks; // Each paycheck paid this month (usually 2)
@@ -149,6 +243,19 @@ class MonthDetail {
   /// statement's detail. Empty when only top-level totals are known.
   final List<CategoryTotal> fixedDetail;
   final List<CategoryTotal> variableDetail;
+
+  /// Every expense by category path, in the Categories tab's order.
+  /// Loans aren't included; they're in [loans].
+  final List<CategorySpend> categorySpends;
+
+  /// Each loan paid this month.
+  final List<LoanPayment> loans;
+
+  double get categorySpendsTotal =>
+      categorySpends.fold(0.0, (sum, s) => sum + s.amount);
+
+  double get loansTotal => loans.fold(0.0, (sum, l) => sum + l.total);
+
 
   /// Gross pay for the month: the sum of every paycheck.
   double get grossIncome => paychecks.fold(0.0, (sum, p) => sum + p.gross);

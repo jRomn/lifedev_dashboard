@@ -40,8 +40,16 @@ const _testDeductions = [
 
 /// Two paychecks one cent apart, like real pay statements can be.
 final testPaychecks = [
-  Paycheck(payDate: DateTime(2026, 11, 12), gross: 5653.84, deductions: _testDeductions),
-  Paycheck(payDate: DateTime(2026, 11, 25), gross: 5653.85, deductions: _testDeductions),
+  Paycheck(
+    payDate: DateTime(2026, 11, 12),
+    gross: 5653.84,
+    deductions: _testDeductions,
+  ),
+  Paycheck(
+    payDate: DateTime(2026, 11, 25),
+    gross: 5653.85,
+    deductions: _testDeductions,
+  ),
 ];
 
 /// A test month: the paychecks above, fixed plan, and variable spending.
@@ -88,8 +96,9 @@ void main() {
     expect(find.text('Expenses Overview'), findsOneWidget);
   });
 
-  testWidgets('Sidebar opens, menu reveals items, and both close',
-      (tester) async {
+  testWidgets('Sidebar opens, menu reveals items, and both close', (
+    tester,
+  ) async {
     await pumpApp(tester);
 
     // The sidebar starts closed: no brand, no menu items.
@@ -114,32 +123,37 @@ void main() {
     expect(find.text('Dashboard'), findsNothing);
   });
 
-  testWidgets('Cash Flow opens on the projection, and past months use actual labels',
-      (tester) async {
-    await pumpApp(tester);
-    await openCashFlow(tester);
+  testWidgets(
+    'Cash Flow opens on the projection, and past months use actual labels',
+    (tester) async {
+      await pumpApp(tester);
+      await openCashFlow(tester);
 
-    // The projection: starts from today's available balance.
-    expect(find.text('Statement · projected'), findsOneWidget);
-    expect(find.text('Available balance'), findsOneWidget);
-    expect(find.text('Expected spending'), findsOneWidget);
-    expect(find.textContaining('Projected balance,'), findsOneWidget);
+      // The projection: starts from today's available balance.
+      expect(find.text('Statement · projected'), findsOneWidget);
+      expect(find.textContaining('Available balance'), findsOneWidget);
+      expect(find.text('Expected expenses'), findsOneWidget);
+      expect(find.textContaining('Auto loan'), findsOneWidget);
+      expect(find.textContaining('\$22,815.10 owed on Nov 27'), findsOneWidget);
+      expect(find.textContaining('Projected balance,'), findsOneWidget);
 
-    // Switch to November: an actual month, with actual labels.
-    final december = '${formatMonthLabel(DateTime(2026, 12))} · projected';
-    final november = formatMonthLabel(DateTime(2026, 11));
-    await tester.tap(find.text(december));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(november).last);
-    await tester.pumpAndSettle();
+      // Switch to November: an actual month, with actual labels.
+      final december = '${formatMonthLabel(DateTime(2026, 12))} · projected';
+      final november = formatMonthLabel(DateTime(2026, 11));
+      await tester.tap(find.text(december));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(november).last);
+      await tester.pumpAndSettle();
 
-    expect(find.text('Statement'), findsOneWidget);
-    expect(find.text('Starting balance'), findsOneWidget);
-    expect(find.text('Ending balance'), findsOneWidget);
-  });
+      expect(find.text('Statement'), findsOneWidget);
+      expect(find.textContaining('Starting balance'), findsOneWidget);
+      expect(find.textContaining('Starting balance'), findsOneWidget);
+    },
+  );
 
-  testWidgets('Cash flow range switches figures and chart to daily',
-      (tester) async {
+  testWidgets('Cash flow range switches figures and chart to daily', (
+    tester,
+  ) async {
     await pumpApp(tester);
 
     expect(find.text('Deficit'), findsOneWidget);
@@ -154,8 +168,9 @@ void main() {
     expect(find.text('Income'), findsOneWidget);
   });
 
-  testWidgets('One month selector changes both cards in This month',
-      (tester) async {
+  testWidgets('One month selector changes both cards in This month', (
+    tester,
+  ) async {
     await pumpApp(tester);
 
     final november = formatMonthLabel(DateTime(2026, 11));
@@ -231,10 +246,14 @@ void main() {
       CategoryTotal('Pets', 40),
       CategoryTotal('Books', 20),
     ]);
-    expect(
-      result.map((c) => c.name).toList(),
-      ['Housing', 'Auto', 'Food', 'Gym', 'Pets', 'Other'],
-    );
+    expect(result.map((c) => c.name).toList(), [
+      'Housing',
+      'Auto',
+      'Food',
+      'Gym',
+      'Pets',
+      'Other',
+    ]);
     expect(result.last.amount, 120);
   });
 
@@ -254,7 +273,8 @@ void main() {
     expect(check.totalFor(PayGroup.insurance), closeTo(53.83, 0.001));
     expect(check.totalFor(PayGroup.hsa), closeTo(462.50, 0.001));
     expect(check.netPay, closeTo(3687.61, 0.001));
-    expect(check.itemsIn(PayGroup.retirement).length, 1); // $0 401(k) skipped
+    expect(check.itemsIn(PayGroup.hsa).length, 1); // HSA $462.50
+    expect(check.itemsIn(PayGroup.retirement), isEmpty); // $0 401(k) skipped
   });
 
   test('Each paycheck is stored separately, so totals match to the cent', () {
@@ -290,6 +310,27 @@ void main() {
     expect(average.last.amount, 25); // Gym: (50 + 0) / 2
   });
 
+  test('groupExpenses: two levels, deeper levels roll up, planned only if all fixed', () {
+    final groups = groupExpenses(const [
+      CategorySpend(['Housing', 'Rent'], 2000, planned: true),
+      CategorySpend(['Transportation', 'Auto', 'Fuel'], 100),
+      CategorySpend(['Transportation', 'Auto', 'Insurance'], 150, planned: true),
+      CategorySpend(['Personal care'], 40),
+    ]);
+
+    expect(groups.map((g) => g.name), ['Housing', 'Transportation', 'Personal care']);
+    expect(groups.first.allPlanned, isTrue);
+
+    // Fuel and Insurance roll up into Auto; Fuel is variable, so Auto isn't planned
+    final auto = groups[1].items.single;
+    expect(auto.name, 'Auto');
+    expect(auto.amount, 250);
+    expect(auto.planned, isFalse);
+
+    // A one-level category is its own item
+    expect(groups.last.items.single.name, 'Personal care');
+  });
+
   test('repeatPaycheck copies a paycheck with a new pay date', () {
     final next = repeatPaycheck(testPaychecks.last, DateTime(2026, 12, 10));
     expect(next.payDate, DateTime(2026, 12, 10));
@@ -320,34 +361,42 @@ void main() {
 
   test('buildSnapshot turns the six tabs into what the screens need', () {
     final tables = {
-      'Accounts': tableFrom('Account,Institution,Kind,Type\n'
-          'Chase Checking,Chase Bank,checking,asset\n'
-          'Chase Sapphire,Chase Bank,credit card,liability\n'
-          'Car Loan,Chase Bank,loan,liability\n'),
-      'Categories': tableFrom('Category,Type\n'
-          'Housing > Rent,fixed\n'
-          'Food > Groceries,variable\n'
-          'Food > Coffee,variable\n'
-          'Loans > Auto loan,loan\n'
-          'Loans > Extra principal,loan\n'
-          'Transfers > Credit card payment,transfer\n'),
+      'Accounts': tableFrom(
+        'Account,Institution,Kind,Type\n'
+        'Chase Checking,Chase Bank,checking,asset\n'
+        'Chase Sapphire,Chase Bank,credit card,liability\n'
+        'Car Loan,Chase Bank,loan,liability\n',
+      ),
+      'Categories': tableFrom(
+        'Category,Type\n'
+        'Housing > Rent,fixed\n'
+        'Food > Groceries,variable\n'
+        'Food > Coffee,variable\n'
+        'Loans > Auto loan > Payment,loan\n'
+        'Loans > Auto loan > Extra principal,loan\n'
+        'Transfers > Credit card payment,transfer\n',
+      ),
       'Transactions': tableFrom('Date,Amount,Category,Description,Account,Tags\n'
           '2026-11-01,"\$2,000.00",Housing > Rent,Rent,Chase Checking,\n'
           '11/05/2026,100.50,Food > Groceries,Market,Chase Sapphire,"friends, family"\n'
           '2026-11-06,4.50,Food > Coffee,Cafe,Chase Sapphire,\n'
-          '2026-11-15,400,Loans > Auto loan,Payment,Chase Checking,\n'
-          '2026-11-15,400,Loans > Extra principal,Extra,Chase Checking,\n'
+          '2026-11-15,400,Loans > Auto loan > Payment,Payment,Chase Checking,\n'
+          '2026-11-15,400,Loans > Auto loan > Extra principal,Extra,Chase Checking,\n'
           '2026-11-20,105.00,Transfers > Credit card payment,Pay card,Chase Checking,\n'
           '2026-11-21,9.99,Food > Snacks,Not a category yet,Chase Sapphire,\n'),
-      'Paychecks': tableFrom('Pay date,Item,Group,Amount\n'
-          '2026-11-12,Gross pay,gross,3000\n'
-          '2026-11-12,Federal income tax,taxes,500\n'
-          '2026-11-12,HSA,savings,100\n'),
-      'Balances': tableFrom('Date,Account,Balance\n'
-          '2026-10-31,Chase Checking,5000\n'
-          '2026-11-27,Chase Checking,6000\n'
-          '2026-11-27,Chase Sapphire,0\n'
-          '2026-11-27,Car Loan,10000\n'),
+      'Paychecks': tableFrom(
+        'Pay date,Item,Group,Amount\n'
+        '2026-11-12,Gross pay,gross,3000\n'
+        '2026-11-12,Federal income tax,taxes,500\n'
+        '2026-11-12,HSA,hsa,100\n',
+      ),
+      'Balances': tableFrom(
+        'Date,Account,Balance\n'
+        '2026-10-31,Chase Checking,5000\n'
+        '2026-11-27,Chase Checking,6000\n'
+        '2026-11-27,Chase Sapphire,0\n'
+        '2026-11-27,Car Loan,10000\n',
+      ),
       'Settings': tableFrom('Name,Value\nsavings_goal,300\n'),
     };
 

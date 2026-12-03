@@ -18,33 +18,52 @@ const financeTabs = [
 ];
 
 /// Where the app looks for the CSV files:
-/// C:\Users\<you>\Documents\LifeDev\data
+/// C:\Users\<you>\Documents\PersonalDev\LifeDashboard\data
 String defaultDataFolder() {
-  final home = Platform.environment['USERPROFILE'] ??
+  final home =
+      Platform.environment['USERPROFILE'] ??
       Platform.environment['HOME'] ??
       '.';
-  return [home, 'Documents', 'LifeDev', 'data'].join(Platform.pathSeparator);
+  return [
+    home,
+    'Documents',
+    'PersonalDev',
+    'LifeDashboard',
+    'data',
+  ].join(Platform.pathSeparator);
 }
 
 /// Reads the newest CSV file for each tab in [folder] and builds a snapshot.
 /// Returns null when the folder doesn't exist or holds no transactions
 /// or paychecks.
-Future<FinanceSnapshot?> loadFinanceData(String folder, {DateTime? today}) async {
+Future<FinanceSnapshot?> loadFinanceData(
+  String folder, {
+  DateTime? today,
+}) async {
   final directory = Directory(folder);
   if (!await directory.exists()) return null;
 
-  final files = await directory.list().where((e) => e is File).cast<File>().toList();
+  final files = await directory
+      .list()
+      .where((e) => e is File)
+      .cast<File>()
+      .toList();
   final tables = <String, List<Map<String, String>>>{};
   final missing = <String>[];
 
   for (final tab in financeTabs) {
     // Google Sheets names downloads like "LifeDev Finance - Transactions.csv".
     // If there are several (repeated downloads), use the newest.
-    final matches = files.where((file) {
-      final name = file.path.split(Platform.pathSeparator).last.toLowerCase();
-      return name.endsWith('.csv') && name.contains(tab.toLowerCase());
-    }).toList()
-      ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+    final matches =
+        files.where((file) {
+          final name = file.path
+              .split(Platform.pathSeparator)
+              .last
+              .toLowerCase();
+          return name.endsWith('.csv') && name.contains(tab.toLowerCase());
+        }).toList()..sort(
+          (a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()),
+        );
 
     if (matches.isEmpty) {
       missing.add(tab);
@@ -200,6 +219,9 @@ class Transaction {
   String get leaf => path.last; // "Fuel"
   String get pathLabel => path.join(' > ');
 
+  /// For loans: the loan's name, the second level ("Auto loan").
+  String get loanName => path.length > 1 ? path[1] : leaf;
+
   /// Extra loan principal: uses cash, but isn't an expense.
   bool get isExtraPrincipal =>
       type == CategoryType.loan && leaf.toLowerCase() == 'extra principal';
@@ -236,25 +258,41 @@ FinanceSnapshot buildSnapshot(
     final type = (r['type'] ?? '').toLowerCase();
     if (name.isEmpty) continue;
     if (type != 'asset' && type != 'liability') {
-      problems.add('Accounts row ${r['_row']}: "$name" has type "$type" '
-          '(use asset or liability)');
+      problems.add(
+        'Accounts row ${r['_row']}: "$name" has type "$type" '
+        '(use asset or liability)',
+      );
       continue;
     }
     isLiability[name] = type == 'liability';
     kindOf[name] = (r['kind'] ?? '').toLowerCase();
   }
 
-  // CATEGORIES: path → type
+  // CATEGORIES: path → type, its position in the tab, and (loans) its account
   final typeOf = <String, CategoryType>{};
+  final orderOf = <String, int>{}; // Path → row position, for sorting
+  final loanAccountOf = <String, String>{}; // "Auto loan" → "Chase Auto Loan"
   for (final r in rowsOf('Categories')) {
     final path = normalizePath(r['category'] ?? '');
-    final type = CategoryType.values.asNameMap()[(r['type'] ?? '').toLowerCase()];
+    final type = CategoryType.values
+        .asNameMap()[(r['type'] ?? '').toLowerCase()];
     if (path.isEmpty) continue;
     if (type == null) {
       problems.add('Categories row ${r['_row']}: "$path" has an unknown type');
       continue;
     }
     typeOf[path] = type;
+    orderOf[path] = orderOf.length; // 0, 1, 2… in the order of the tab
+
+    final account = r['account'] ?? '';
+    final parts = path.split(' > ');
+    if (type == CategoryType.loan && account.isNotEmpty && parts.length > 1) {
+      if (!isLiability.containsKey(account)) {
+        problems.add('Categories row ${r['_row']}: unknown account "$account"');
+      } else {
+        loanAccountOf[parts[1]] = account;
+      }
+    }
   }
 
   // TRANSACTIONS
@@ -283,18 +321,20 @@ FinanceSnapshot buildSnapshot(
       problems.add('$where: unknown account "$account"');
     }
 
-    transactions.add(Transaction(
-      date: date,
-      amount: amount,
-      path: path.split(' > '),
-      type: type,
-      description: r['description'] ?? '',
-      account: account,
-      tags: [
-        for (final tag in (r['tags'] ?? '').split(','))
-          if (tag.trim().isNotEmpty) tag.trim().toLowerCase(),
-      ],
-    ));
+    transactions.add(
+      Transaction(
+        date: date,
+        amount: amount,
+        path: path.split(' > '),
+        type: type,
+        description: r['description'] ?? '',
+        account: account,
+        tags: [
+          for (final tag in (r['tags'] ?? '').split(','))
+            if (tag.trim().isNotEmpty) tag.trim().toLowerCase(),
+        ],
+      ),
+    );
   }
 
   // PAYCHECKS: lines grouped by pay date
@@ -364,15 +404,19 @@ FinanceSnapshot buildSnapshot(
       ? (today ?? DateTime.now())
       : allDates.reduce((a, b) => a.isAfter(b) ? a : b);
 
-  /// An account's latest balance on or before [date], or null if none.
-  double? balanceOn(String account, DateTime date) {
+  /// An account's latest balance record on or before [date], or null if none.
+  _BalanceRecord? latestBalance(String account, DateTime date) {
     _BalanceRecord? latest;
     for (final b in balances) {
       if (b.account != account || b.date.isAfter(date)) continue;
       if (latest == null || b.date.isAfter(latest.date)) latest = b;
     }
-    return latest?.balance;
+    return latest;
   }
+
+  /// An account's latest balance on or before [date], or null if none.
+  double? balanceOn(String account, DateTime date) =>
+      latestBalance(account, date)?.balance;
 
   /// All checking accounts' balance on [date], or null if none recorded.
   double? checkingOn(DateTime date) {
@@ -403,11 +447,39 @@ FinanceSnapshot buildSnapshot(
     if (balance == null) {
       noBalance.add(account);
     } else {
-      accounts.add(AccountBalance(account, balance, isLiability: isLiability[account]!));
+      accounts.add(
+        AccountBalance(account, balance, isLiability: isLiability[account]!),
+      );
     }
   }
   if (noBalance.isNotEmpty) {
     problems.add('No balance recorded yet for: ${noBalance.join(', ')}');
+  }
+
+  /// Expenses in the order of the Categories tab.
+  List<CategorySpend> inSheetOrder(Iterable<CategorySpend> spends) =>
+      spends.toList()..sort(
+        (a, b) => (orderOf[a.path.join(' > ')] ?? 0).compareTo(
+          orderOf[b.path.join(' > ')] ?? 0,
+        ),
+      );
+
+  /// A loan's payments, with what's owed on [date] from its linked account.
+  LoanPayment loanFor(
+    String name, {
+    double payment = 0,
+    double extra = 0,
+    required DateTime on,
+  }) {
+    final account = loanAccountOf[name];
+    final record = account == null ? null : latestBalance(account, on);
+    return LoanPayment(
+      name,
+      payment: payment,
+      extraPrincipal: extra,
+      balance: record?.balance,
+      balanceDate: record?.date,
+    );
   }
 
   // MONTHS, newest first
@@ -415,12 +487,11 @@ FinanceSnapshot buildSnapshot(
   final monthKeys = {
     ...transactions.map((t) => monthOf(t.date)),
     ...paychecks.map((p) => monthOf(p.payDate)),
-  }.toList()
-    ..sort((a, b) => b.compareTo(a));
+  }.toList()..sort((a, b) => b.compareTo(a));
 
   List<CategoryTotal> totalsOf(Map<String, double> map) => [
-        for (final entry in map.entries) CategoryTotal(entry.key, entry.value),
-      ];
+    for (final entry in map.entries) CategoryTotal(entry.key, entry.value),
+  ];
 
   final months = <DateTime, MonthDetail>{};
   for (final month in monthKeys) {
@@ -431,18 +502,44 @@ FinanceSnapshot buildSnapshot(
     final variable = <String, double>{};
     final variableDetail = <String, double>{};
     var extra = 0.0;
+    final spends = <String, CategorySpend>{}; // Path → this month's amount
+    final loanPaid = <String, double>{}; // Loan → regular payments
+    final loanExtra = <String, double>{}; // Loan → extra principal
 
     for (final t in transactions.where((t) => inMonth(t.date))) {
-      if (t.type == CategoryType.transfer) continue; // Moving money, not spending
+      if (t.type == CategoryType.transfer) {
+        continue; // Moving money, not spending
+      }
+      if (t.type == CategoryType.loan) {
+        final paid = t.isExtraPrincipal ? loanExtra : loanPaid;
+        paid[t.loanName] = (paid[t.loanName] ?? 0) + t.amount;
+      } else {
+        final before = spends[t.pathLabel]?.amount ?? 0;
+        spends[t.pathLabel] = CategorySpend(
+          t.path,
+          before + t.amount,
+          planned: t.type == CategoryType.fixed,
+        );
+      }
       if (t.isExtraPrincipal) {
         extra += t.amount;
         continue;
       }
-      final isFixed = t.type == CategoryType.fixed || t.type == CategoryType.loan;
-      final group = t.type == CategoryType.loan ? t.leaf : t.top; // "Auto loan" or "Food"
-      (isFixed ? fixed : variable).update(group, (v) => v + t.amount, ifAbsent: () => t.amount);
-      (isFixed ? fixedDetail : variableDetail)
-          .update(t.pathLabel, (v) => v + t.amount, ifAbsent: () => t.amount);
+      final isFixed =
+          t.type == CategoryType.fixed || t.type == CategoryType.loan;
+      final group = t.type == CategoryType.loan
+          ? t.loanName
+          : t.top; // "Auto loan" or "Food"
+      (isFixed ? fixed : variable).update(
+        group,
+        (v) => v + t.amount,
+        ifAbsent: () => t.amount,
+      );
+      (isFixed ? fixedDetail : variableDetail).update(
+        t.pathLabel,
+        (v) => v + t.amount,
+        ifAbsent: () => t.amount,
+      );
     }
 
     // The balance at the end of the day before the 1st (day 0 of the month).
@@ -451,12 +548,28 @@ FinanceSnapshot buildSnapshot(
     if (start == null && month == monthKeys.first) {
       final mm = dayBefore.month.toString().padLeft(2, '0');
       final dd = dayBefore.day.toString().padLeft(2, '0');
-      problems.add('For a starting balance this month, add a Balances row for '
-          'your checking account dated ${dayBefore.year}-$mm-$dd');
+      problems.add(
+        'For a starting balance this month, add a Balances row for '
+        'your checking account dated ${dayBefore.year}-$mm-$dd',
+      );
     }
 
+    final lastDay = DateTime(month.year, month.month + 1, 0);
+    final loans = [
+      for (final name in {...loanPaid.keys, ...loanExtra.keys})
+        loanFor(
+          name,
+          payment: loanPaid[name] ?? 0,
+          extra: loanExtra[name] ?? 0,
+          on: lastDay,
+        ),
+    ];
+
     months[month] = MonthDetail(
-      paychecks: [for (final p in paychecks) if (inMonth(p.payDate)) p],
+      paychecks: [
+        for (final p in paychecks)
+          if (inMonth(p.payDate)) p,
+      ],
       startingBalance: start ?? 0,
       fixedExpenses: totalsOf(fixed),
       variableExpenses: totalsOf(variable),
@@ -464,18 +577,29 @@ FinanceSnapshot buildSnapshot(
       variableDetail: totalsOf(variableDetail),
       extraDebtPayment: extra,
       savingsGoal: savingsGoal,
+      categorySpends: inSheetOrder(spends.values),
+      loans: loans,
     );
   }
 
   // PROJECTION: next month, from today's checking balance
   final projectionMonth = DateTime(updatedOn.year, updatedOn.month + 1);
-  final projectionEnd = DateTime(projectionMonth.year, projectionMonth.month + 1);
+  final projectionEnd = DateTime(
+    projectionMonth.year,
+    projectionMonth.month + 1,
+  );
   final expectedPay = <Paycheck>[];
   if (paychecks.isNotEmpty) {
     final last = paychecks.last;
-    var date = DateTime(last.payDate.year, last.payDate.month, last.payDate.day + 14);
+    var date = DateTime(
+      last.payDate.year,
+      last.payDate.month,
+      last.payDate.day + 14,
+    );
     while (date.isBefore(projectionEnd)) {
-      if (!date.isBefore(projectionMonth)) expectedPay.add(repeatPaycheck(last, date));
+      if (!date.isBefore(projectionMonth)) {
+        expectedPay.add(repeatPaycheck(last, date));
+      }
       date = DateTime(date.year, date.month, date.day + 14); // Every two weeks
     }
   }
@@ -487,9 +611,32 @@ FinanceSnapshot buildSnapshot(
     fixedExpenses: latest?.fixedExpenses ?? const [],
     fixedDetail: latest?.fixedDetail ?? const [],
     extraDebtPayment: latest?.extraDebtPayment ?? 0,
-    variableExpenses: averageCategories([for (final m in recent) m.variableExpenses]),
-    variableDetail: averageCategories([for (final m in recent) m.variableDetail]),
+    variableExpenses: averageCategories([
+      for (final m in recent) m.variableExpenses,
+    ]),
+    variableDetail: averageCategories([
+      for (final m in recent) m.variableDetail,
+    ]),
     savingsGoal: savingsGoal,
+    categorySpends: inSheetOrder([
+      ...?latest?.categorySpends.where((s) => s.planned),
+      ...averageSpends([
+        for (final m in recent)
+          [
+            for (final s in m.categorySpends)
+              if (!s.planned) s,
+          ],
+      ]),
+    ]),
+    loans: [
+      for (final l in latest?.loans ?? const <LoanPayment>[])
+        loanFor(
+          l.name,
+          payment: l.payment,
+          extra: l.extraPrincipal,
+          on: updatedOn,
+        ),
+    ],
   );
 
   // NET WORTH at each of the previous 11 month-ends, oldest first
@@ -504,16 +651,22 @@ FinanceSnapshot buildSnapshot(
     final day = DateTime(updatedOn.year, updatedOn.month, updatedOn.day - i);
     bool sameDay(DateTime d) =>
         d.year == day.year && d.month == day.month && d.day == day.day;
-    days.add(PeriodTotals(
-      start: day,
-      income: paychecks
-          .where((p) => sameDay(p.payDate))
-          .fold(0.0, (sum, p) => sum + p.netPay),
-      expense: transactions
-          .where((t) =>
-              sameDay(t.date) && t.type != CategoryType.transfer && !t.isExtraPrincipal)
-          .fold(0.0, (sum, t) => sum + t.amount),
-    ));
+    days.add(
+      PeriodTotals(
+        start: day,
+        income: paychecks
+            .where((p) => sameDay(p.payDate))
+            .fold(0.0, (sum, p) => sum + p.netPay),
+        expense: transactions
+            .where(
+              (t) =>
+                  sameDay(t.date) &&
+                  t.type != CategoryType.transfer &&
+                  !t.isExtraPrincipal,
+            )
+            .fold(0.0, (sum, t) => sum + t.amount),
+      ),
+    );
   }
 
   return FinanceSnapshot(

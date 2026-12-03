@@ -217,7 +217,7 @@ class _HomeShellState extends State<HomeShell> {
             // [STATE] What to do when the sidebar reports a click:
             onToggleSidebar: () => setState(() {
               _sidebarOpen = !_sidebarOpen;
-              if (!_sidebarOpen){
+              if (!_sidebarOpen) {
                 _menuOpen = false; // Closing also folds the menu
               }
             }),
@@ -580,12 +580,8 @@ List<FlowStep> cashFlowSteps(MonthDetail month, {bool projected = false}) => [
         month.deductionsFor(PayGroup.hsa),
     FlowKind.saving,
   ),
-  FlowStep('Planned', month.plannedTotal, FlowKind.outflow),
-  FlowStep(
-    projected ? 'Expected' : 'Spent',
-    month.spentTotal,
-    FlowKind.outflow,
-  ),
+  FlowStep('Loans', month.loansTotal, FlowKind.outflow),
+  FlowStep('Expenses', month.categorySpendsTotal, FlowKind.outflow),
   FlowStep(
     projected ? 'Projected' : 'End',
     month.endingBalance,
@@ -772,10 +768,21 @@ class CashFlowStatement extends StatelessWidget {
   final DateTime monthStart; // Which month they belong to (its 1st day)
   final bool projected; // true = a forecast starting from today
 
+  /// A loan's gray note: what's still owed. Null when the loan has no account.
+  String? _owedNote(LoanPayment loan) {
+    final balance = loan.balance;
+    final date = loan.balanceDate;
+    if (balance == null || date == null) return null;
+    return projected
+        ? '${formatDollars(balance)} owed on ${DateFormat('MMM d').format(date)}'
+        : '${formatDollars(balance)} left';
+  }
+
   // Member function (method), inherited from StatelessWidget and replaced
   @override
   Widget build(BuildContext context) {
     final month = detail;
+    final expenseGroups = groupExpenses(month.categorySpends);
     final gross = month.grossIncome;
     final change = month.endingBalance - month.startingBalance;
     // Day 0 of next month = the last day of this month
@@ -810,10 +817,11 @@ class CashFlowStatement extends StatelessWidget {
           color: AppColors.income,
         ),
 
-        // PAYCHECK DEDUCTIONS:
+        // DEDUCTIONS:
         const StatementHeading('Deductions'),
 
         // Taxes
+        if (month.deductionsFor(PayGroup.taxes) > 0)
         StatementGroup(
           label: 'Taxes',
           total: month.deductionsFor(PayGroup.taxes),
@@ -823,6 +831,7 @@ class CashFlowStatement extends StatelessWidget {
         ),
 
         // Health Insurance
+        if (month.deductionsFor(PayGroup.insurance) > 0)
         StatementGroup(
           label: 'Health Insurance',
           total: month.deductionsFor(PayGroup.insurance),
@@ -832,6 +841,7 @@ class CashFlowStatement extends StatelessWidget {
         ),
 
         // Retirement
+        if (month.deductionsFor(PayGroup.retirement) > 0)
         StatementGroup(
           label: 'Retirement Contributions',
           note: 'Builds net worth',
@@ -841,7 +851,9 @@ class CashFlowStatement extends StatelessWidget {
           color: AppColors.savings,
           indent: 16,
         ),
+
         // HSA
+        if (month.deductionsFor(PayGroup.hsa) > 0)
         StatementGroup(
           label: 'HSA Contributions',
           note: 'Builds net worth',
@@ -852,37 +864,45 @@ class CashFlowStatement extends StatelessWidget {
           indent: 16,
         ),
 
-        const Divider(),
-
         // TAKE-HOME PAY (gross minus deductions)
         StatementRow(
-          label: 'Take-home pay',
+          label: 'Take-home Pay',
+          // note: 'After deductions',
           amount: month.income,
-          bold: true,
+          // bold: true,
           color: AppColors.income,
         ),
 
         // WHERE IT WENT
-        StatementGroup(
-          label: 'Planned',
-          note: 'Fixed',
-          total: month.plannedTotal,
-          items: [
-            ...(month.fixedDetail.isNotEmpty
-                ? month.fixedDetail
-                : month.fixedExpenses),
-            if (month.extraDebtPayment > 0)
-              CategoryTotal('Extra loan principal', month.extraDebtPayment),
-          ],
-        ),
-        StatementGroup(
-          label: projected ? 'Expected spending' : 'Spent',
-          note: projected ? 'Average of the last 3 months' : 'Variable',
-          total: month.spentTotal,
-          items: month.variableDetail.isNotEmpty
-              ? month.variableDetail
-              : month.variableExpenses,
-        ),
+        // LOANS (only those paid this month)
+        if (month.loans.isNotEmpty) ...[
+          const StatementHeading('Loans'),
+          for (final loan in month.loans)
+            StatementGroup(
+              label: loan.name,
+              note: _owedNote(loan),
+              total: loan.total,
+              items: [
+                if (loan.payment > 0) CategoryTotal('Payment', loan.payment),
+                if (loan.extraPrincipal > 0)
+                  CategoryTotal('Extra principal', loan.extraPrincipal),
+              ],
+              indent: 16,
+            ),
+        ],
+
+        // EXPENSES (only categories with spending), in the Categories tab's order
+        if (expenseGroups.isNotEmpty) ...[
+          StatementHeading(projected ? 'Expected expenses' : 'Expenses'),
+          for (final group in expenseGroups)
+            StatementGroup(
+              label: group.name,
+              note: group.allPlanned ? 'Planned' : null,
+              total: group.total,
+              items: group.items,
+              indent: 16,
+            ),
+        ],
         const Divider(),
 
         // WHAT'S LEFT
@@ -1038,6 +1058,7 @@ class StatementGroup extends StatelessWidget {
             percent: _percentOf(item.amount),
             sign: '−',
             indent: indent + 24,
+            note: item.planned ? 'Planned' : null,
           ),
       ],
     );
@@ -1061,11 +1082,9 @@ class StatementHeading extends StatelessWidget {
         bottom: 2,
       ), // [LAYOUT] Space above
       child: Text(
-        text.toUpperCase(), // [CONTENT] "DEDUCTIONS"
-        style: textTheme.labelSmall?.copyWith(
+        text, // "DEDUCTIONS"
+        style: textTheme.bodySmall?.copyWith(
           color: colors.onSurfaceVariant, // [STYLING] Quiet gray
-          fontWeight: FontWeight.w600,
-          letterSpacing: 1.0, // [STYLING] Spaced-out capitals
         ),
       ),
     );
