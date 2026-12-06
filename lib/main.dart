@@ -483,9 +483,16 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
 
   bool get _projected => _month == widget.data.projectionMonth;
 
+  /// True when the projection is the current month (actual so far + expected),
+  /// not a future month.
+  bool get _inProgress {
+    final d = widget.data;
+    return d.projectionMonth == DateTime(d.updatedOn.year, d.updatedOn.month);
+  }
+
   /// Dropdown label: "December · projected", or a past month's name.
   String _labelOf(DateTime month) => month == widget.data.projectionMonth
-      ? '${formatMonthLabel(month)} · projected'
+      ? '${formatMonthLabel(month)} · ${_inProgress ? 'in progress' : 'projected'}'
       : formatMonthLabel(month);
 
   @override
@@ -520,7 +527,10 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             alignment: Alignment.centerLeft,
             child: AppDropdown<DateTime>(
               value: _month,
-              options: [data.projectionMonth, ...data.months.keys],
+              options: [
+                data.projectionMonth,
+                ...data.months.keys.where((m) => m != data.projectionMonth),
+              ],
               labelOf: _labelOf,
               onChanged: (month) => setState(() => _month = month), // [STATE]
             ),
@@ -529,7 +539,11 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
 
           AppCard(
             child: WaterfallChart(
-              steps: cashFlowSteps(detail, projected: _projected),
+              steps: cashFlowSteps(
+                detail,
+                projected: _projected,
+                inProgress: _projected && _inProgress,
+              ),
             ),
           ),
           const SizedBox(height: 24),
@@ -538,6 +552,8 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
               detail: detail,
               monthStart: _month,
               projected: _projected,
+              inProgress: _projected && _inProgress,
+              asOf: _projected && _inProgress ? data.updatedOn : null,
             ),
           ),
         ],
@@ -561,9 +577,13 @@ class FlowStep {
 /// A month's waterfall, from the starting balance to the ending balance.
 /// A projection starts from today's available balance and uses expected
 /// spending.
-List<FlowStep> cashFlowSteps(MonthDetail month, {bool projected = false}) => [
+List<FlowStep> cashFlowSteps(
+  MonthDetail month, {
+  bool projected = false,
+  bool inProgress = false,
+}) => [
   FlowStep(
-    projected ? 'Available' : 'Start',
+    projected && !inProgress ? 'Available' : 'Start',
     month.startingBalance,
     FlowKind.total,
   ),
@@ -761,12 +781,16 @@ class CashFlowStatement extends StatelessWidget {
     required this.detail,
     required this.monthStart,
     this.projected = false,
+    this.inProgress = false,
+    this.asOf,
   });
 
   // Member variables (fields)
   final MonthDetail detail; // The numbers
   final DateTime monthStart; // Which month they belong to (its 1st day)
   final bool projected; // true = a forecast starting from today
+  final bool inProgress; // true = the current month: actual so far + expected
+  final DateTime? asOf; // The newest record's date: paid on or before it
 
   /// A loan's gray note: what's still owed. Null when the loan has no account.
   String? _owedNote(LoanPayment loan) {
@@ -787,22 +811,47 @@ class CashFlowStatement extends StatelessWidget {
     final change = month.endingBalance - month.startingBalance;
     // Day 0 of next month = the last day of this month
     final lastDay = DateTime(monthStart.year, monthStart.month + 1, 0);
-    final payDates = month.paychecks
-        .map((p) => DateFormat('MMM d').format(p.payDate))
-        .join(' and ');
+    final asOf = this.asOf; // A local copy, so Dart knows it can't change
+    String datesOf(Iterable<Paycheck> checks) =>
+        checks.map((p) => DateFormat('MMM d').format(p.payDate)).join(' and ');
+    final paid = [
+      for (final p in month.paychecks)
+        if (asOf == null || !p.payDate.isAfter(asOf)) p,
+    ];
+    final coming = [
+      for (final p in month.paychecks)
+        if (asOf != null && p.payDate.isAfter(asOf)) p,
+    ];
+    final incomeNote = !projected
+        ? 'Paid ${datesOf(paid)}'
+        : !inProgress
+        ? 'Expected: ${datesOf(month.paychecks)}'
+        : [
+            if (paid.isNotEmpty) 'Paid ${datesOf(paid)}',
+            if (coming.isNotEmpty) 'Expected ${datesOf(coming)}',
+          ].join(' · ');
+    final dayBefore = DateTime(monthStart.year, monthStart.month, 0);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        CardTitle(projected ? 'Statement · projected' : 'Statement'),
+        CardTitle(
+          !projected
+              ? 'Statement'
+              : inProgress
+              ? 'Statement · in progress'
+              : 'Statement · projected',
+        ),
         const SizedBox(height: 12),
 
         // Available balance | Starting balance
         StatementRow(
-          label: projected ? 'Available balance' : 'Starting balance',
-          note: projected
+          label: projected && !inProgress
+              ? 'Available balance'
+              : 'Starting balance',
+          note: projected && !inProgress
               ? 'Chase checking, today'
-              : 'Chase checking, 1st of the month',
+              : 'Chase checking, ${DateFormat('MMM d').format(dayBefore)}',
           amount: month.startingBalance,
           bold: true,
           large: true,
@@ -811,7 +860,7 @@ class CashFlowStatement extends StatelessWidget {
         // GROSS INCOME
         StatementRow(
           label: 'Gross Income',
-          note: projected ? 'Expected: $payDates' : 'Paid $payDates',
+          note: incomeNote,
           amount: gross,
           sign: '+',
           color: AppColors.income,
@@ -822,47 +871,47 @@ class CashFlowStatement extends StatelessWidget {
 
         // Taxes
         if (month.deductionsFor(PayGroup.taxes) > 0)
-        StatementGroup(
-          label: 'Taxes',
-          total: month.deductionsFor(PayGroup.taxes),
-          items: month.deductionItems(PayGroup.taxes),
-          gross: gross,
-          indent: 16,
-        ),
+          StatementGroup(
+            label: 'Taxes',
+            total: month.deductionsFor(PayGroup.taxes),
+            items: month.deductionItems(PayGroup.taxes),
+            gross: gross,
+            indent: 16,
+          ),
 
         // Health Insurance
         if (month.deductionsFor(PayGroup.insurance) > 0)
-        StatementGroup(
-          label: 'Health Insurance',
-          total: month.deductionsFor(PayGroup.insurance),
-          items: month.deductionItems(PayGroup.insurance),
-          gross: gross,
-          indent: 16,
-        ),
+          StatementGroup(
+            label: 'Health Insurance',
+            total: month.deductionsFor(PayGroup.insurance),
+            items: month.deductionItems(PayGroup.insurance),
+            gross: gross,
+            indent: 16,
+          ),
 
         // Retirement
         if (month.deductionsFor(PayGroup.retirement) > 0)
-        StatementGroup(
-          label: 'Retirement Contributions',
-          note: 'Builds net worth',
-          total: month.deductionsFor(PayGroup.retirement),
-          items: month.deductionItems(PayGroup.retirement),
-          gross: gross,
-          color: AppColors.savings,
-          indent: 16,
-        ),
+          StatementGroup(
+            label: 'Retirement Contributions',
+            note: 'Builds net worth',
+            total: month.deductionsFor(PayGroup.retirement),
+            items: month.deductionItems(PayGroup.retirement),
+            gross: gross,
+            color: AppColors.savings,
+            indent: 16,
+          ),
 
         // HSA
         if (month.deductionsFor(PayGroup.hsa) > 0)
-        StatementGroup(
-          label: 'HSA Contributions',
-          note: 'Builds net worth',
-          total: month.deductionsFor(PayGroup.hsa),
-          items: month.deductionItems(PayGroup.hsa),
-          gross: gross,
-          color: AppColors.savings,
-          indent: 16,
-        ),
+          StatementGroup(
+            label: 'HSA Contributions',
+            note: 'Builds net worth',
+            total: month.deductionsFor(PayGroup.hsa),
+            items: month.deductionItems(PayGroup.hsa),
+            gross: gross,
+            color: AppColors.savings,
+            indent: 16,
+          ),
 
         // TAKE-HOME PAY (gross minus deductions)
         StatementRow(
@@ -893,7 +942,9 @@ class CashFlowStatement extends StatelessWidget {
 
         // EXPENSES (only categories with spending), in the Categories tab's order
         if (expenseGroups.isNotEmpty) ...[
-          StatementHeading(projected ? 'Expected expenses' : 'Expenses'),
+          StatementHeading(
+            projected && !inProgress ? 'Expected expenses' : 'Expenses',
+          ),
           for (final group in expenseGroups)
             StatementGroup(
               label: group.name,
@@ -903,7 +954,7 @@ class CashFlowStatement extends StatelessWidget {
               indent: 16,
             ),
         ],
-        
+
         // NET CHANGE IN CASH (take-home − loans − expenses)
         StatementRow(
           label: 'Net Change in Cash',

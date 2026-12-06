@@ -493,6 +493,47 @@ FinanceSnapshot buildSnapshot(
     for (final entry in map.entries) CategoryTotal(entry.key, entry.value),
   ];
 
+  /// A month built from its paychecks, expenses, and loans. Planned and Spent
+  /// are worked out from them, so every total (statement, waterfall, Spending
+  /// Plan, ending balance) agrees.
+  MonthDetail monthFrom({
+    required List<Paycheck> paychecks,
+    required double startingBalance,
+    required List<CategorySpend> spends,
+    required List<LoanPayment> loans,
+  }) {
+    final fixed = <String, double>{};
+    final variable = <String, double>{};
+    final fixedDetail = <String, double>{};
+    final variableDetail = <String, double>{};
+    void add(Map<String, double> map, String key, double amount) =>
+        map.update(key, (v) => v + amount, ifAbsent: () => amount);
+
+    for (final s in spends) {
+      add(s.planned ? fixed : variable, s.group, s.amount);
+      add(s.planned ? fixedDetail : variableDetail, s.path.join(' > '), s.amount);
+    }
+    for (final l in loans) {
+      if (l.payment > 0) {
+        add(fixed, l.name, l.payment); // Loan payments count as Planned
+        add(fixedDetail, 'Loans > ${l.name} > Payment', l.payment);
+      }
+    }
+
+    return MonthDetail(
+      paychecks: paychecks,
+      startingBalance: startingBalance,
+      fixedExpenses: totalsOf(fixed),
+      variableExpenses: totalsOf(variable),
+      fixedDetail: totalsOf(fixedDetail),
+      variableDetail: totalsOf(variableDetail),
+      extraDebtPayment: loans.fold(0.0, (sum, l) => sum + l.extraPrincipal),
+      savingsGoal: savingsGoal,
+      categorySpends: spends,
+      loans: loans,
+    );
+  }
+
   final months = <DateTime, MonthDetail>{};
   for (final month in monthKeys) {
     bool inMonth(DateTime d) => d.year == month.year && d.month == month.month;
@@ -582,61 +623,68 @@ FinanceSnapshot buildSnapshot(
     );
   }
 
-  // PROJECTION: next month, from today's checking balance
-  final projectionMonth = DateTime(updatedOn.year, updatedOn.month + 1);
-  final projectionEnd = DateTime(
-    projectionMonth.year,
-    projectionMonth.month + 1,
-  );
-  final expectedPay = <Paycheck>[];
+  // PROJECTION: the month in progress (the newest record's month):
+  // what has already happened, plus what's still expected by month-end.
+  final projectionMonth = DateTime(updatedOn.year, updatedOn.month);
+  final projectionEnd = DateTime(projectionMonth.year, projectionMonth.month + 1);
+  final current = months[projectionMonth]; // Actual so far (null if nothing yet)
+  final previous = [
+    for (final entry in months.entries)
+      if (entry.key.isBefore(projectionMonth)) entry.value,
+  ]; // Completed months, newest first
+  final lastMonth = previous.isEmpty ? null : previous.first;
+
+  // Paychecks: those already paid, then the expected ones every two weeks.
+  final pay = <Paycheck>[...?current?.paychecks];
   if (paychecks.isNotEmpty) {
     final last = paychecks.last;
-    var date = DateTime(
-      last.payDate.year,
-      last.payDate.month,
-      last.payDate.day + 14,
-    );
+    var date = DateTime(last.payDate.year, last.payDate.month, last.payDate.day + 14);
     while (date.isBefore(projectionEnd)) {
-      if (!date.isBefore(projectionMonth)) {
-        expectedPay.add(repeatPaycheck(last, date));
+      if (date.isAfter(updatedOn)) {
+        pay.add(repeatPaycheck(last, date)); // Still to come
       }
-      date = DateTime(date.year, date.month, date.day + 14); // Every two weeks
+      date = DateTime(date.year, date.month, date.day + 14);
     }
   }
-  final latest = months.isEmpty ? null : months.values.first;
-  final recent = months.values.take(3).toList();
-  final projection = MonthDetail(
-    paychecks: expectedPay,
-    startingBalance: checkingOn(updatedOn) ?? 0,
-    fixedExpenses: latest?.fixedExpenses ?? const [],
-    fixedDetail: latest?.fixedDetail ?? const [],
-    extraDebtPayment: latest?.extraDebtPayment ?? 0,
-    variableExpenses: averageCategories([
-      for (final m in recent) m.variableExpenses,
-    ]),
-    variableDetail: averageCategories([
-      for (final m in recent) m.variableDetail,
-    ]),
-    savingsGoal: savingsGoal,
-    categorySpends: inSheetOrder([
-      ...?latest?.categorySpends.where((s) => s.planned),
-      ...averageSpends([
-        for (final m in recent)
-          [
-            for (final s in m.categorySpends)
-              if (!s.planned) s,
-          ],
-      ]),
-    ]),
-    loans: [
-      for (final l in latest?.loans ?? const <LoanPayment>[])
-        loanFor(
-          l.name,
-          payment: l.payment,
-          extra: l.extraPrincipal,
-          on: updatedOn,
-        ),
-    ],
+
+  // Expenses: start from what's actually been spent this month...
+  final spends = <String, CategorySpend>{
+    for (final s in current?.categorySpends ?? const <CategorySpend>[])
+      s.path.join(' > '): s,
+  };
+  // ...add last month's planned items that haven't been paid yet...
+  for (final s in lastMonth?.categorySpends ?? const <CategorySpend>[]) {
+    if (s.planned) spends.putIfAbsent(s.path.join(' > '), () => s);
+  }
+  // ...and for variable items, the 3-month average, unless more was spent.
+  final averages = averageSpends([
+    for (final m in previous.take(3))
+      [
+        for (final s in m.categorySpends)
+          if (!s.planned) s,
+      ],
+  ]);
+  for (final a in averages) {
+    final key = a.path.join(' > ');
+    if (a.amount > (spends[key]?.amount ?? 0)) spends[key] = a;
+  }
+
+  // Loans: those already paid, plus last month's that are still to come.
+  final loans = <String, LoanPayment>{
+    for (final l in current?.loans ?? const <LoanPayment>[]) l.name: l,
+  };
+  for (final l in lastMonth?.loans ?? const <LoanPayment>[]) {
+    loans.putIfAbsent(
+      l.name,
+      () => loanFor(l.name, payment: l.payment, extra: l.extraPrincipal, on: updatedOn),
+    );
+  }
+
+  final projection = monthFrom(
+    paychecks: pay,
+    startingBalance: checkingOn(DateTime(projectionMonth.year, projectionMonth.month, 0)) ?? 0,
+    spends: inSheetOrder(spends.values),
+    loans: loans.values.toList(),
   );
 
   // NET WORTH at each of the previous 11 month-ends, oldest first

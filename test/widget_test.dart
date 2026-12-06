@@ -420,12 +420,11 @@ void main() {
     expect(netWorthOf(data.accounts), -4000);
     expect(data.netWorthHistory, [5000]); // Oct 31: only checking known
 
-    // Projection: December, from today's checking balance, two paychecks.
-    expect(data.projectionMonth, DateTime(2026, 12));
-    expect(data.projection.startingBalance, 6000);
+    // Projection: November is in progress (the newest record is Nov 27).
+    expect(data.projectionMonth, DateTime(2026, 11));
+    expect(data.projection.startingBalance, 5000); // Checking on Oct 31
     expect(data.projection.paychecks.map((p) => p.payDate), [
-      DateTime(2026, 12, 10),
-      DateTime(2026, 12, 24),
+      DateTime(2026, 11, 12), // Paid; the next one (Nov 26) is before Nov 27
     ]);
 
     expect(data.days.length, 7);
