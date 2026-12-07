@@ -151,9 +151,9 @@ class HomeShell extends StatefulWidget {
 
 /// The frame's memory and layout.
 class _HomeShellState extends State<HomeShell> {
-  int _selectedIndex = 0; // [STATE] 0 = Dashboard, 1 = Cash Flow
+  int _selectedIndex =
+      0; // [STATE] 0 = Dashboard, 1 = Cash Flow, 2 = Projection
   bool _sidebarOpen = false; // [STATE] The sidebar starts hidden
-  bool _menuOpen = false; // [STATE] The menu items start hidden
   final String _userName = 'User Name'; // [STATE] Shown in the profile
   final String _userEmail = 'user.name@example.com'; // [STATE]
   FinanceSnapshot?
@@ -201,6 +201,7 @@ class _HomeShellState extends State<HomeShell> {
     final screens = [
       DashboardScreen(data: data, onReload: _reload),
       CashFlowScreen(data: data, onReload: _reload),
+      ProjectionScreen(data: data, onReload: _reload),
     ];
 
     return Scaffold(
@@ -211,17 +212,10 @@ class _HomeShellState extends State<HomeShell> {
           Sidebar(
             selectedIndex: _selectedIndex,
             open: _sidebarOpen,
-            menuOpen: _menuOpen,
             userName: _userName,
             userEmail: _userEmail,
             // [STATE] What to do when the sidebar reports a click:
-            onToggleSidebar: () => setState(() {
-              _sidebarOpen = !_sidebarOpen;
-              if (!_sidebarOpen) {
-                _menuOpen = false; // Closing also folds the menu
-              }
-            }),
-            onToggleMenu: () => setState(() => _menuOpen = !_menuOpen),
+            onToggleSidebar: () => setState(() => _sidebarOpen = !_sidebarOpen),
             onItemSelected: (index) => setState(() => _selectedIndex = index),
           ),
           AnimatedOpacity(
@@ -243,18 +237,16 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
-/// The left sidebar. Closed: only the sidebar icon. Open: brand, menu icon
-/// (which reveals the menu items), and user profile.
+/// The left sidebar. Closed: only the sidebar icon. Open: brand, menu items,
+/// and user profile.
 class Sidebar extends StatelessWidget {
   const Sidebar({
     super.key,
     required this.selectedIndex,
     required this.open,
-    required this.menuOpen,
     required this.userName,
     required this.userEmail,
     required this.onToggleSidebar,
-    required this.onToggleMenu,
     required this.onItemSelected,
   });
 
@@ -263,11 +255,9 @@ class Sidebar extends StatelessWidget {
 
   final int selectedIndex; // Which menu item is highlighted
   final bool open; // Whether the sidebar is open
-  final bool menuOpen; // Whether the menu items are visible
   final String userName; // Name shown in the profile
   final String userEmail; // Email shown in the profile
   final VoidCallback onToggleSidebar; // Runs when the sidebar icon is clicked
-  final VoidCallback onToggleMenu; // Runs when the menu icon is clicked
   final ValueChanged<int> onItemSelected; // Runs when a menu item is clicked
 
   @override
@@ -337,28 +327,25 @@ class Sidebar extends StatelessWidget {
             ),
             const SizedBox(height: 8),
 
-            // TWO-LINE MENU ICON
-            IconButton(
-              icon: const Icon(Icons.drag_handle),
-              tooltip: 'Menu',
-              onPressed: onToggleMenu, // [STATE] Report the click to HomeShell
+            // MENU ITEMS (visible whenever the sidebar is open)
+            ListTile(
+              leading: const Icon(Icons.home_outlined),
+              title: const Text('Dashboard'),
+              selected: selectedIndex == 0,
+              onTap: () => onItemSelected(0),
             ),
-
-            // MENU ITEMS (only when the menu is open)
-            if (menuOpen) ...[
-              ListTile(
-                leading: const Icon(Icons.home_outlined),
-                title: const Text('Dashboard'),
-                selected: selectedIndex == 0,
-                onTap: () => onItemSelected(0),
-              ),
-              ListTile(
-                leading: const Icon(Icons.waterfall_chart),
-                title: const Text('Cash Flow'),
-                selected: selectedIndex == 1,
-                onTap: () => onItemSelected(1),
-              ),
-            ],
+            ListTile(
+              leading: const Icon(Icons.waterfall_chart),
+              title: const Text('Cash Flow'),
+              selected: selectedIndex == 1,
+              onTap: () => onItemSelected(1),
+            ),
+            ListTile(
+              leading: const Icon(Icons.trending_up),
+              title: const Text('Projection'),
+              selected: selectedIndex == 2,
+              onTap: () => onItemSelected(2),
+            ),
 
             const Spacer(), // [LAYOUT] Pushes the profile to the bottom
             const Divider(),
@@ -473,27 +460,7 @@ class CashFlowScreen extends StatefulWidget {
 }
 
 class _CashFlowScreenState extends State<CashFlowScreen> {
-  late DateTime _month; // [STATE] Selected month
-
-  @override
-  void initState() {
-    super.initState();
-    _month = widget.data.projectionMonth; // Start on the projection
-  }
-
-  bool get _projected => _month == widget.data.projectionMonth;
-
-  /// True when the projection is the current month (actual so far + expected),
-  /// not a future month.
-  bool get _inProgress {
-    final d = widget.data;
-    return d.projectionMonth == DateTime(d.updatedOn.year, d.updatedOn.month);
-  }
-
-  /// Dropdown label: "December · projected", or a past month's name.
-  String _labelOf(DateTime month) => month == widget.data.projectionMonth
-      ? '${formatMonthLabel(month)} · ${_inProgress ? 'in progress' : 'projected'}'
-      : formatMonthLabel(month);
+  DateTime? _month; // [STATE] Selected month (null until there's data)
 
   @override
   Widget build(BuildContext context) {
@@ -501,11 +468,15 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final data = widget.data;
 
-    // After a reload, the selected month may no longer exist.
-    if (!_projected && !data.months.containsKey(_month)) {
-      _month = data.projectionMonth;
+    // Start on the newest month, or reset if a reload removed the selection.
+    if (_month == null || !data.months.containsKey(_month)) {
+      _month = data.months.isEmpty ? null : data.months.keys.first;
     }
-    final detail = _projected ? data.projection : data.months[_month]!;
+    final month = _month;
+    final detail = month == null ? null : data.months[month];
+    // The newest month may still be under way: show it "so far".
+    final current =
+        month == DateTime(data.updatedOn.year, data.updatedOn.month);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
@@ -521,39 +492,89 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             ),
           ),
           const SizedBox(height: 24),
+          if (month == null || detail == null)
+            const AppCard(child: Text('No transactions or paychecks yet.'))
+          else ...[
+            // MONTH SELECTOR (left): actual months only
+            Align(
+              alignment: Alignment.centerLeft,
+              child: AppDropdown<DateTime>(
+                value: month,
+                options: data.months.keys.toList(),
+                labelOf: formatMonthLabel,
+                onChanged: (m) => setState(() => _month = m), // [STATE]
+              ),
+            ),
+            const SizedBox(height: 12),
+            AppCard(child: WaterfallChart(steps: cashFlowSteps(detail))),
+            const SizedBox(height: 24),
+            AppCard(
+              child: CashFlowStatement(
+                detail: detail,
+                monthStart: month,
+                asOf: current ? data.updatedOn : null,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
 
-          // MONTH SELECTOR (left)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: AppDropdown<DateTime>(
-              value: _month,
-              options: [
-                data.projectionMonth,
-                ...data.months.keys.where((m) => m != data.projectionMonth),
-              ],
-              labelOf: _labelOf,
-              onChanged: (month) => setState(() => _month = month), // [STATE]
+/// Where the month is heading: actual so far plus what's still expected,
+/// ending at the projected balance.
+class ProjectionScreen extends StatelessWidget {
+  const ProjectionScreen({
+    super.key,
+    required this.data,
+    required this.onReload,
+  });
+
+  final FinanceSnapshot data; // Everything to display
+  final VoidCallback onReload; // Reads the CSV files again
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final month = data.projectionMonth;
+    final inProgress =
+        month == DateTime(data.updatedOn.year, data.updatedOn.month);
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PageHeader(title: 'Projection', data: data, onReload: onReload),
+          const SizedBox(height: 4),
+          Text(
+            inProgress
+                ? "${formatMonthLabel(month)} so far, plus what's still expected by month-end."
+                : 'What ${formatMonthLabel(month)} is expected to look like.',
+            style: textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
             ),
           ),
-          const SizedBox(height: 12),
-
+          const SizedBox(height: 24),
           AppCard(
             child: WaterfallChart(
               steps: cashFlowSteps(
-                detail,
-                projected: _projected,
-                inProgress: _projected && _inProgress,
+                data.projection,
+                projected: true,
+                inProgress: inProgress,
               ),
             ),
           ),
           const SizedBox(height: 24),
           AppCard(
             child: CashFlowStatement(
-              detail: detail,
-              monthStart: _month,
-              projected: _projected,
-              inProgress: _projected && _inProgress,
-              asOf: _projected && _inProgress ? data.updatedOn : null,
+              detail: data.projection,
+              monthStart: month,
+              projected: true,
+              inProgress: inProgress,
+              asOf: inProgress ? data.updatedOn : null,
             ),
           ),
         ],
@@ -822,9 +843,9 @@ class CashFlowStatement extends StatelessWidget {
       for (final p in month.paychecks)
         if (asOf != null && p.payDate.isAfter(asOf)) p,
     ];
-    final incomeNote = !projected
-        ? 'Paid ${datesOf(paid)}'
-        : !inProgress
+    final incomeNote = month.paychecks.isEmpty
+        ? 'None yet'
+        : !projected
         ? 'Expected: ${datesOf(month.paychecks)}'
         : [
             if (paid.isNotEmpty) 'Paid ${datesOf(paid)}',
@@ -837,7 +858,7 @@ class CashFlowStatement extends StatelessWidget {
       children: [
         CardTitle(
           !projected
-              ? 'Statement'
+              ? (asOf != null ? 'Statement · so far' : 'Statement')
               : inProgress
               ? 'Statement · in progress'
               : 'Statement · projected',
@@ -964,9 +985,12 @@ class CashFlowStatement extends StatelessWidget {
         ),
 
         // NEXT MONTH'S PROJECTED BALANCE (or this month's ending balance)
+        // NEXT MONTH'S PROJECTED BALANCE (or this month's ending balance)
         StatementRow(
           label: projected
               ? 'Projected balance, ${DateFormat('MMM d').format(lastDay)}'
+              : asOf != null
+              ? 'Balance as of ${DateFormat('MMM d').format(asOf)}'
               : 'Ending balance',
           amount: month.endingBalance,
           bold: true,

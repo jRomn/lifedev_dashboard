@@ -13,13 +13,11 @@ Future<void> pumpApp(WidgetTester tester) async {
   await tester.pumpWidget(const LifeDevApp());
 }
 
-/// Opens the sidebar and the menu, then chooses Cash Flow.
-Future<void> openCashFlow(WidgetTester tester) async {
+/// Opens the sidebar, then chooses a screen by its name.
+Future<void> openScreen(WidgetTester tester, String name) async {
   await tester.tap(find.byTooltip('Open sidebar'));
   await tester.pumpAndSettle();
-  await tester.tap(find.byTooltip('Menu'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.text('Cash Flow'));
+  await tester.tap(find.text(name));
   await tester.pumpAndSettle();
 }
 
@@ -96,61 +94,67 @@ void main() {
     expect(find.text('Expenses Overview'), findsOneWidget);
   });
 
-  testWidgets('Sidebar opens, menu reveals items, and both close', (
-    tester,
-  ) async {
+  testWidgets('Sidebar opens with the menu, and closes', (tester) async {
     await pumpApp(tester);
 
     // The sidebar starts closed: no brand, no menu items.
     expect(find.text('ROMN'), findsNothing);
+    expect(find.text('Cash Flow'), findsNothing);
 
-    // Open the sidebar: the brand appears, the menu items stay hidden.
+    // Open the sidebar: the brand and the menu items appear together.
     await tester.tap(find.byTooltip('Open sidebar'));
     await tester.pumpAndSettle();
     expect(find.text('ROMN'), findsOneWidget);
-    expect(find.text('Cash Flow'), findsNothing);
+    expect(find.text('Projection'), findsOneWidget);
 
-    // Click the two-line menu icon, then choose Cash Flow.
-    await tester.tap(find.byTooltip('Menu'));
-    await tester.pumpAndSettle();
+    // Choose Cash Flow.
     await tester.tap(find.text('Cash Flow'));
     await tester.pumpAndSettle();
     expect(find.text('Money flow'), findsOneWidget);
 
-    // Close the sidebar: the menu hides, and the Dashboard isn't showing.
+    // Close the sidebar: the menu hides with it.
     await tester.tap(find.byTooltip('Close sidebar'));
     await tester.pumpAndSettle();
+    expect(find.text('ROMN'), findsNothing);
     expect(find.text('Dashboard'), findsNothing);
   });
 
-  testWidgets(
-    'Cash Flow opens on the projection, and past months use actual labels',
-    (tester) async {
-      await pumpApp(tester);
-      await openCashFlow(tester);
 
-      // The projection: starts from today's available balance.
-      expect(find.text('Statement · projected'), findsOneWidget);
-      expect(find.textContaining('Available balance'), findsOneWidget);
-      expect(find.text('Expected expenses'), findsOneWidget);
-      expect(find.text('Net Change in Cash'), findsOneWidget);     
-      expect(find.textContaining('Auto loan'), findsOneWidget);
-      expect(find.textContaining('\$22,815.10 owed on Nov 27'), findsOneWidget);
-      expect(find.textContaining('Projected balance,'), findsOneWidget);
+  testWidgets('Cash Flow shows actual months only', (tester) async {
+    await pumpApp(tester);
+    await openScreen(tester, 'Cash Flow');
 
-      // Switch to November: an actual month, with actual labels.
-      final december = '${formatMonthLabel(DateTime(2026, 12))} · projected';
-      final november = formatMonthLabel(DateTime(2026, 11));
-      await tester.tap(find.text(december));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(november).last);
-      await tester.pumpAndSettle();
+    // The newest month (November in the sample) is under way: "so far".
+    expect(find.text('Statement · so far'), findsOneWidget);
+    expect(find.textContaining('Starting balance'), findsOneWidget);
+    expect(find.text('Net Change in Cash'), findsOneWidget);
+    expect(find.textContaining('Balance as of Nov 27'), findsOneWidget);
+    expect(find.textContaining('projected'), findsNothing);
 
-      expect(find.text('Statement'), findsOneWidget);
-      expect(find.textContaining('Starting balance'), findsOneWidget);
-      expect(find.textContaining('Starting balance'), findsOneWidget);
-    },
-  );
+    // October: a finished month.
+    final november = formatMonthLabel(DateTime(2026, 11));
+    final october = formatMonthLabel(DateTime(2026, 10));
+    await tester.tap(find.text(november));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(october).last);
+    await tester.pumpAndSettle();
+    expect(find.text('Statement'), findsOneWidget);
+    expect(find.text('Ending balance'), findsOneWidget);
+  });
+
+  testWidgets('Projection has its own screen', (tester) async {
+    await pumpApp(tester);
+    await openScreen(tester, 'Projection');
+
+    // The sample projects the next month (December): "projected".
+    expect(find.text('Statement · projected'), findsOneWidget);
+    expect(find.textContaining('Available balance'), findsOneWidget);
+    expect(find.text('Expected expenses'), findsOneWidget);
+    expect(find.textContaining('Auto loan'), findsOneWidget);
+    expect(find.textContaining('\$22,815.10 owed on Nov 27'), findsOneWidget);
+    expect(find.textContaining('Projected balance,'), findsOneWidget);
+  });
+
 
   testWidgets('Cash flow range switches figures and chart to daily', (
     tester,
