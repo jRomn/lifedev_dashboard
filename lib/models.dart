@@ -230,10 +230,12 @@ class MonthDetail {
     this.variableDetail = const [],
     this.categorySpends = const [],
     this.loans = const [],
+    this.otherIncome = const [],
+    this.transfers = const [],
   });
 
   final List<Paycheck> paychecks; // Each paycheck paid this month (usually 2)
-  final double startingBalance; // Bank balance at the start
+  final double startingBalance; // Available balance at the start: checking + cash − cards
   final List<CategoryTotal> fixedExpenses; // Known in advance: rent, loan, bills
   final List<CategoryTotal> variableExpenses; // Change during the month
   final double extraDebtPayment; // Extra principal: uses cash, isn't an expense
@@ -251,11 +253,25 @@ class MonthDetail {
   /// Each loan paid this month.
   final List<LoanPayment> loans;
 
+  /// Money in that isn't a paycheck, such as a relocation payment.
+  final List<CategoryTotal> otherIncome;
+
+  /// Money moved to or from accounts outside the available balance, such as
+  /// savings or a business. Positive = moved out; negative = moved in.
+  final List<CategoryTotal> transfers;
+
   double get categorySpendsTotal =>
       categorySpends.fold(0.0, (sum, s) => sum + s.amount);
 
   double get loansTotal => loans.fold(0.0, (sum, l) => sum + l.total);
 
+  double get otherIncomeTotal => sumOf(otherIncome);
+
+  /// Net money moved out (negative when more came in than went out).
+  double get transfersTotal => sumOf(transfers);
+
+  /// Take-home pay plus other income.
+  double get totalIncome => income + otherIncomeTotal;
 
   /// Gross pay for the month: the sum of every paycheck.
   double get grossIncome => paychecks.fold(0.0, (sum, p) => sum + p.gross);
@@ -280,9 +296,14 @@ class MonthDetail {
     ];
   }
 
-  /// Bank balance at month's end: start + take-home − planned − spent.
+  /// Available balance at month's end:
+  /// start + take-home + other income − planned − spent − transfers out.
   double get endingBalance =>
-      startingBalance + income - plannedTotal - spentTotal;
+      startingBalance +
+      totalIncome -
+      plannedTotal -
+      spentTotal -
+      transfersTotal;
 
   double get fixedTotal => sumOf(fixedExpenses);
   double get spentTotal => sumOf(variableExpenses);

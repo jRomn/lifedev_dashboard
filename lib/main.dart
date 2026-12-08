@@ -595,9 +595,9 @@ class FlowStep {
   final FlowKind kind;
 }
 
-/// A month's waterfall, from the starting balance to the ending balance.
-/// A projection starts from today's available balance and uses expected
-/// spending.
+/// A month's waterfall, from the starting balance to the ending balance
+/// (both available balances: checking + cash − cards).
+/// A projection uses expected spending.
 List<FlowStep> cashFlowSteps(
   MonthDetail month, {
   bool projected = false,
@@ -621,8 +621,16 @@ List<FlowStep> cashFlowSteps(
         month.deductionsFor(PayGroup.hsa),
     FlowKind.saving,
   ),
+  if (month.otherIncomeTotal > 0)
+    FlowStep('Other Income', month.otherIncomeTotal, FlowKind.inflow),
   FlowStep('Loans', month.loansTotal, FlowKind.outflow),
   FlowStep('Expenses', month.categorySpendsTotal, FlowKind.outflow),
+  if (month.transfersTotal != 0)
+    FlowStep(
+      'Transfers',
+      month.transfersTotal.abs(),
+      month.transfersTotal > 0 ? FlowKind.outflow : FlowKind.inflow,
+    ),
   FlowStep(
     projected ? 'Projected' : 'End',
     month.endingBalance,
@@ -846,12 +854,13 @@ class CashFlowStatement extends StatelessWidget {
     final incomeNote = month.paychecks.isEmpty
         ? 'None yet'
         : !projected
-        ? 'Expected: ${datesOf(month.paychecks)}'
+        ? 'Paid ${datesOf(month.paychecks)}'
         : [
             if (paid.isNotEmpty) 'Paid ${datesOf(paid)}',
             if (coming.isNotEmpty) 'Expected ${datesOf(coming)}',
           ].join(' · ');
     final dayBefore = DateTime(monthStart.year, monthStart.month, 0);
+    String dayOf(DateTime d) => DateFormat('MMM d').format(d);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -865,14 +874,10 @@ class CashFlowStatement extends StatelessWidget {
         ),
         const SizedBox(height: 12),
 
-        // Available balance | Starting balance
+        // AVAILABLE BALANCE at the start: checking + cash − what's owed on cards
         StatementRow(
-          label: projected && !inProgress
-              ? 'Available balance'
-              : 'Starting balance',
-          note: projected && !inProgress
-              ? 'Chase checking, today'
-              : 'Chase checking, ${DateFormat('MMM d').format(dayBefore)}',
+          label: 'Available balance',
+          note: '${dayOf(dayBefore)} · checking + cash − card',
           amount: month.startingBalance,
           bold: true,
           large: true,
@@ -943,6 +948,16 @@ class CashFlowStatement extends StatelessWidget {
           color: AppColors.income,
         ),
 
+        // OTHER INCOME (money in that isn't a paycheck)
+        if (month.otherIncome.isNotEmpty)
+          StatementGroup(
+            label: 'Other Income',
+            total: month.otherIncomeTotal,
+            items: month.otherIncome,
+            sign: '+',
+            color: AppColors.income,
+          ),
+
         // WHERE IT WENT
         // LOANS (only those paid this month)
         if (month.loans.isNotEmpty) ...[
@@ -976,7 +991,24 @@ class CashFlowStatement extends StatelessWidget {
             ),
         ],
 
-        // NET CHANGE IN CASH (take-home − loans − expenses)
+        // TRANSFERS: money moved out to (or in from) other accounts,
+        // such as savings or a business. Paying the card or taking out cash
+        // isn't here: that money is still yours.
+        if (month.transfers.any((t) => t.amount != 0)) ...[
+          const StatementHeading('Transfers'),
+          for (final t in month.transfers)
+            if (t.amount != 0)
+              StatementRow(
+                label: t.name,
+                note: t.amount > 0 ? 'Moved out' : 'Moved in',
+                amount: t.amount.abs(),
+                sign: t.amount > 0 ? '−' : '+',
+                indent: 16,
+              ),
+        ],
+
+        // NET CHANGE IN CASH (take-home + other income − loans − expenses
+        // − transfers out)
         StatementRow(
           label: 'Net Change in Cash',
           amount: change,
@@ -984,14 +1016,14 @@ class CashFlowStatement extends StatelessWidget {
           color: change >= 0 ? AppColors.good : AppColors.bad,
         ),
 
-        // NEXT MONTH'S PROJECTED BALANCE (or this month's ending balance)
-        // NEXT MONTH'S PROJECTED BALANCE (or this month's ending balance)
+        // AVAILABLE BALANCE at the end (projected, as of today, or month-end)
         StatementRow(
-          label: projected
-              ? 'Projected balance, ${DateFormat('MMM d').format(lastDay)}'
+          label: 'Available balance',
+          note: projected
+              ? 'Projected, ${dayOf(lastDay)}'
               : asOf != null
-              ? 'Balance as of ${DateFormat('MMM d').format(asOf)}'
-              : 'Ending balance',
+              ? 'As of ${dayOf(asOf)}'
+              : dayOf(lastDay),
           amount: month.endingBalance,
           bold: true,
           large: true,
@@ -1086,6 +1118,7 @@ class StatementGroup extends StatelessWidget {
     this.gross,
     this.note,
     this.color,
+    this.sign = '−',
     this.indent = 0,
   });
 
@@ -1095,6 +1128,7 @@ class StatementGroup extends StatelessWidget {
   final double? gross; // When given, each line shows its percent of gross pay
   final String? note;
   final Color? color;
+  final String sign; // '−' for money out (the default), '+' for money in
   final double
   indent; // Space on the left: shows the group belongs under a heading
 
@@ -1121,7 +1155,7 @@ class StatementGroup extends StatelessWidget {
         note: note,
         amount: total,
         percent: _percentOf(total),
-        sign: '−',
+        sign: sign,
         color: color,
       ),
       children: [
@@ -1130,7 +1164,7 @@ class StatementGroup extends StatelessWidget {
             label: item.name,
             amount: item.amount,
             percent: _percentOf(item.amount),
-            sign: '−',
+            sign: sign,
             indent: indent + 24,
             note: item.planned ? 'Planned' : null,
           ),

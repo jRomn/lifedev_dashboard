@@ -126,9 +126,11 @@ void main() {
 
     // The newest month (November in the sample) is under way: "so far".
     expect(find.text('Statement · so far'), findsOneWidget);
-    expect(find.textContaining('Starting balance'), findsOneWidget);
+    // Starts and ends with the available balance: checking + cash − card.
+    expect(find.textContaining('Available balance'), findsNWidgets(2));
+    expect(find.textContaining('checking + cash − card'), findsOneWidget);
     expect(find.text('Net Change in Cash'), findsOneWidget);
-    expect(find.textContaining('Balance as of Nov 27'), findsOneWidget);
+    expect(find.textContaining('As of Nov 27'), findsOneWidget);
     expect(find.textContaining('projected'), findsNothing);
 
     // October: a finished month.
@@ -139,7 +141,9 @@ void main() {
     await tester.tap(find.text(october).last);
     await tester.pumpAndSettle();
     expect(find.text('Statement'), findsOneWidget);
-    expect(find.text('Ending balance'), findsOneWidget);
+    expect(find.textContaining('Sep 30 · checking + cash − card'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'Available balance\s+Oct 31$')), findsOneWidget);
+    expect(find.textContaining('As of'), findsNothing);
   });
 
   testWidgets('Projection has its own screen', (tester) async {
@@ -148,11 +152,11 @@ void main() {
 
     // The sample projects the next month (December): "projected".
     expect(find.text('Statement · projected'), findsOneWidget);
-    expect(find.textContaining('Available balance'), findsOneWidget);
+    expect(find.textContaining('Available balance'), findsNWidgets(2));
     expect(find.text('Expected expenses'), findsOneWidget);
     expect(find.textContaining('Auto loan'), findsOneWidget);
     expect(find.textContaining('\$22,815.10 owed on Nov 27'), findsOneWidget);
-    expect(find.textContaining('Projected balance,'), findsOneWidget);
+    expect(find.textContaining('Projected, Dec 31'), findsOneWidget);
   });
 
 
@@ -373,13 +377,13 @@ void main() {
         'Car Loan,Chase Bank,loan,liability\n',
       ),
       'Categories': tableFrom(
-        'Category,Type\n'
-        'Housing > Rent,fixed\n'
-        'Food > Groceries,variable\n'
-        'Food > Coffee,variable\n'
-        'Loans > Auto loan > Payment,loan\n'
-        'Loans > Auto loan > Extra principal,loan\n'
-        'Transfers > Credit card payment,transfer\n',
+        'Category,Type,Account\n'
+        'Housing > Rent,fixed,\n'
+        'Food > Groceries,variable,\n'
+        'Food > Coffee,variable,\n'
+        'Loans > Auto loan > Payment,loan,\n'
+        'Loans > Auto loan > Extra principal,loan,\n'
+        'Transfers > Credit card payment,transfer,Chase Sapphire\n',
       ),
       'Transactions': tableFrom('Date,Amount,Category,Description,Account,Tags\n'
           '2026-11-01,"\$2,000.00",Housing > Rent,Rent,Chase Checking,\n'
@@ -433,5 +437,71 @@ void main() {
 
     expect(data.days.length, 7);
     expect(data.updatedOn, DateTime(2026, 11, 27));
+  });
+
+  test('Available balance: checking + cash − card, followed day by day', () {
+    final tables = {
+      'Accounts': tableFrom(
+        'Account,Institution,Kind,Type\n'
+        'Chase Checking,Chase Bank,checking,asset\n'
+        'Chase Savings,Chase Bank,savings,asset\n'
+        'Chase Sapphire,Chase Bank,credit card,liability\n'
+        'Cash,,cash,asset\n',
+      ),
+      'Categories': tableFrom(
+        'Category,Type,Account\n'
+        'Food > Groceries,variable,\n'
+        'Transfers > Credit card payment,transfer,Chase Sapphire\n'
+        'Transfers > Cash withdrawal,transfer,Cash\n'
+        'Transfers > Savings,transfer,Chase Savings\n'
+        'Transfers > Other accounts,transfer,\n'
+        'Income > Relocation,income,\n',
+      ),
+      'Transactions': tableFrom(
+        'Date,Amount,Category,Description,Account,Tags\n'
+        '2026-10-02,100,Food > Groceries,Market,Chase Sapphire,\n'
+        '2026-10-05,300,Transfers > Credit card payment,Pay card,Chase Checking,\n'
+        '2026-10-06,60,Transfers > Cash withdrawal,ATM,Chase Checking,\n'
+        '2026-10-07,20,Food > Groceries,Farm stand,Cash,\n'
+        '2026-10-10,500,Income > Relocation,Cartus,Chase Checking,\n'
+        '2026-10-12,-250,Transfers > Other accounts,From First Tech,Chase Checking,\n'
+        '2026-10-15,150,Transfers > Savings,To savings,Chase Checking,\n'
+        '2026-11-02,10,Food > Groceries,Market,Cash,\n',
+      ),
+      'Paychecks': tableFrom(
+        'Pay date,Item,Group,Amount\n'
+        '2026-10-16,Gross pay,gross,1000\n'
+        '2026-10-16,Federal income tax,taxes,200\n',
+      ),
+      'Balances': tableFrom(
+        'Date,Account,Balance\n'
+        '2026-09-30,Chase Checking,1000\n'
+        '2026-09-30,Cash,50\n'
+        '2026-09-30,Chase Sapphire,200\n',
+      ),
+    };
+
+    final data = buildSnapshot(tables, today: DateTime(2026, 11, 2));
+    final october = data.months[DateTime(2026, 10)]!;
+    final november = data.months[DateTime(2026, 11)]!;
+
+    // Start: 1000 checking + 50 cash − 200 owed on the card.
+    expect(october.startingBalance, 850);
+
+    // Paying the card and taking out cash aren't on the statement;
+    // money to savings and from another bank are.
+    expect(october.spentTotal, 120); // Groceries on the card and in cash
+    expect(october.otherIncomeTotal, 500);
+    expect(october.transfers.map((t) => t.name), ['Other accounts', 'Savings']);
+    expect(october.transfersTotal, -100); // 250 in, 150 out
+
+    // 850 + 800 take-home + 500 − 120 + 100 = 2130, and November starts
+    // exactly there: 2040 checking + 90 cash − 0 owed.
+    expect(october.endingBalance, closeTo(2130, 0.001));
+    expect(november.startingBalance, closeTo(2130, 0.001));
+
+    // Today's balances follow the transactions since the last record.
+    final cash = data.accounts.firstWhere((a) => a.name == 'Cash');
+    expect(cash.amount, closeTo(80, 0.001)); // 50 + 60 − 20 − 10
   });
 }

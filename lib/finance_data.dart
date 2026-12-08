@@ -193,7 +193,11 @@ String normalizePath(String path) => path
 // ============================================================
 
 /// How a category's money counts (the Type column of the Categories tab).
-enum CategoryType { fixed, variable, loan, transfer, business }
+/// income: money in that isn't a paycheck (the amount is what came in).
+enum CategoryType { fixed, variable, loan, transfer, business, income }
+
+/// Account kinds that make up the available balance: what you actually have.
+const spendableKinds = {'checking', 'cash', 'credit card'};
 
 /// One row of the Transactions tab.
 class Transaction {
@@ -236,6 +240,16 @@ class _BalanceRecord {
   final double balance;
 }
 
+/// A change to one account's balance on one day: a purchase, a payment,
+/// a deposit. Positive = the balance grew (more cash, or more owed).
+class _Move {
+  const _Move(this.date, this.account, this.change);
+
+  final DateTime date;
+  final String account;
+  final double change;
+}
+
 // ============================================================
 // BUILDING THE SNAPSHOT
 // ============================================================
@@ -268,10 +282,12 @@ FinanceSnapshot buildSnapshot(
     kindOf[name] = (r['kind'] ?? '').toLowerCase();
   }
 
-  // CATEGORIES: path → type, its position in the tab, and (loans) its account
+  // CATEGORIES: path → type, its position in the tab, and its account:
+  // a loan's account, or where a transfer's money goes.
   final typeOf = <String, CategoryType>{};
   final orderOf = <String, int>{}; // Path → row position, for sorting
   final loanAccountOf = <String, String>{}; // "Auto loan" → "Chase Auto Loan"
+  final transferToOf = <String, String>{}; // "Transfers > Cash withdrawal" → "Cash"
   for (final r in rowsOf('Categories')) {
     final path = normalizePath(r['category'] ?? '');
     final type = CategoryType.values
@@ -286,12 +302,13 @@ FinanceSnapshot buildSnapshot(
 
     final account = r['account'] ?? '';
     final parts = path.split(' > ');
-    if (type == CategoryType.loan && account.isNotEmpty && parts.length > 1) {
-      if (!isLiability.containsKey(account)) {
-        problems.add('Categories row ${r['_row']}: unknown account "$account"');
-      } else {
-        loanAccountOf[parts[1]] = account;
-      }
+    if (account.isEmpty) continue;
+    if (!isLiability.containsKey(account)) {
+      problems.add('Categories row ${r['_row']}: unknown account "$account"');
+    } else if (type == CategoryType.loan && parts.length > 1) {
+      loanAccountOf[parts[1]] = account;
+    } else if (type == CategoryType.transfer) {
+      transferToOf[path] = account;
     }
   }
 
@@ -414,17 +431,72 @@ FinanceSnapshot buildSnapshot(
     return latest;
   }
 
-  /// An account's latest balance on or before [date], or null if none.
-  double? balanceOn(String account, DateTime date) =>
-      latestBalance(account, date)?.balance;
+  // MOVES: how each transaction and paycheck changes the balances of
+  // checking, cash, and credit cards, so they can be followed day by day.
+  bool isSpendable(String account) => spendableKinds.contains(kindOf[account]);
+  String? depositAccount; // Where paychecks go: the first checking account
+  for (final account in isLiability.keys) {
+    if (kindOf[account] == 'checking') {
+      depositAccount = account;
+      break;
+    }
+  }
+  final moves = <_Move>[];
+  void move(DateTime date, String account, double moneyIn) {
+    if (!isSpendable(account)) return;
+    // Money in: an asset grows; a credit card owes less.
+    moves.add(_Move(date, account, isLiability[account]! ? -moneyIn : moneyIn));
+  }
 
-  /// All checking accounts' balance on [date], or null if none recorded.
-  double? checkingOn(DateTime date) {
+  final deposit = depositAccount;
+  if (deposit != null) {
+    for (final p in paychecks) {
+      move(p.payDate, deposit, p.netPay);
+    }
+  }
+  for (final t in transactions) {
+    if (t.account.isEmpty) continue;
+    final moneyIn = t.type == CategoryType.income ? t.amount : -t.amount;
+    move(t.date, t.account, moneyIn);
+    final to = transferToOf[t.pathLabel]; // A card payment reaches the card
+    if (t.type == CategoryType.transfer && to != null) {
+      move(t.date, to, t.amount);
+    }
+  }
+
+  /// The total of [account]'s moves after [from] and up to [to] (inclusive).
+  double movesBetween(String account, DateTime from, DateTime to) => moves
+      .where(
+        (m) =>
+            m.account == account && m.date.isAfter(from) && !m.date.isAfter(to),
+      )
+      .fold(0.0, (sum, m) => sum + m.change);
+
+  /// A transfer between two accounts of the available balance (paying the
+  /// card, taking cash out) changes nothing: the money is still yours.
+  bool isInternal(Transaction t) {
+    final to = transferToOf[t.pathLabel];
+    return to != null && isSpendable(to) && isSpendable(t.account);
+  }
+
+  /// An account's balance at the end of [date], or null if none recorded yet.
+  /// Checking, cash, and credit cards start from their latest record and
+  /// follow the transactions since; other accounts use their latest record.
+  double? balanceOn(String account, DateTime date) {
+    final record = latestBalance(account, date);
+    if (record == null || !isSpendable(account)) return record?.balance;
+    return record.balance + movesBetween(account, record.date, date);
+  }
+
+  /// What you actually have at the end of [date]: checking + cash − what's
+  /// owed on credit cards. Null when none of them has a balance yet.
+  double? availableOn(DateTime date) {
     double? total;
     for (final account in isLiability.keys) {
-      if (kindOf[account] != 'checking') continue;
+      if (!isSpendable(account)) continue;
       final balance = balanceOn(account, date);
-      if (balance != null) total = (total ?? 0) + balance;
+      if (balance == null) continue;
+      total = (total ?? 0) + (isLiability[account]! ? -balance : balance);
     }
     return total;
   }
@@ -501,6 +573,8 @@ FinanceSnapshot buildSnapshot(
     required double startingBalance,
     required List<CategorySpend> spends,
     required List<LoanPayment> loans,
+    List<CategoryTotal> otherIncome = const [],
+    List<CategoryTotal> transfers = const [],
   }) {
     final fixed = <String, double>{};
     final variable = <String, double>{};
@@ -531,6 +605,8 @@ FinanceSnapshot buildSnapshot(
       savingsGoal: savingsGoal,
       categorySpends: spends,
       loans: loans,
+      otherIncome: otherIncome,
+      transfers: transfers,
     );
   }
 
@@ -546,10 +622,21 @@ FinanceSnapshot buildSnapshot(
     final spends = <String, CategorySpend>{}; // Path → this month's amount
     final loanPaid = <String, double>{}; // Loan → regular payments
     final loanExtra = <String, double>{}; // Loan → extra principal
+    final otherIncome = <String, double>{}; // "Relocation" → amount in
+    final transfers = <String, double>{}; // "Savings" → amount out
 
     for (final t in transactions.where((t) => inMonth(t.date))) {
+      if (t.type == CategoryType.income) {
+        otherIncome[t.leaf] = (otherIncome[t.leaf] ?? 0) + t.amount;
+        continue;
+      }
       if (t.type == CategoryType.transfer) {
-        continue; // Moving money, not spending
+        // Moving money, not spending. Only moves in or out of the available
+        // balance (to savings, from another bank) show on the statement.
+        if (!isInternal(t)) {
+          transfers[t.leaf] = (transfers[t.leaf] ?? 0) + t.amount;
+        }
+        continue;
       }
       if (t.type == CategoryType.loan) {
         final paid = t.isExtraPrincipal ? loanExtra : loanPaid;
@@ -583,9 +670,10 @@ FinanceSnapshot buildSnapshot(
       );
     }
 
-    // The balance at the end of the day before the 1st (day 0 of the month).
+    // The available balance at the end of the day before the 1st
+    // (day 0 of the month).
     final dayBefore = DateTime(month.year, month.month, 0);
-    final start = checkingOn(dayBefore);
+    final start = availableOn(dayBefore);
     if (start == null && month == monthKeys.first) {
       final mm = dayBefore.month.toString().padLeft(2, '0');
       final dd = dayBefore.day.toString().padLeft(2, '0');
@@ -620,6 +708,8 @@ FinanceSnapshot buildSnapshot(
       savingsGoal: savingsGoal,
       categorySpends: inSheetOrder(spends.values),
       loans: loans,
+      otherIncome: totalsOf(otherIncome),
+      transfers: totalsOf(transfers),
     );
   }
 
@@ -682,9 +772,14 @@ FinanceSnapshot buildSnapshot(
 
   final projection = monthFrom(
     paychecks: pay,
-    startingBalance: checkingOn(DateTime(projectionMonth.year, projectionMonth.month, 0)) ?? 0,
+    startingBalance:
+        availableOn(DateTime(projectionMonth.year, projectionMonth.month, 0)) ??
+        0,
     spends: inSheetOrder(spends.values),
     loans: loans.values.toList(),
+    // Other income and transfers: only what has already happened.
+    otherIncome: current?.otherIncome ?? const [],
+    transfers: current?.transfers ?? const [],
   );
 
   // NET WORTH at each of the previous 11 month-ends, oldest first
@@ -702,14 +797,19 @@ FinanceSnapshot buildSnapshot(
     days.add(
       PeriodTotals(
         start: day,
-        income: paychecks
-            .where((p) => sameDay(p.payDate))
-            .fold(0.0, (sum, p) => sum + p.netPay),
+        income:
+            paychecks
+                .where((p) => sameDay(p.payDate))
+                .fold(0.0, (sum, p) => sum + p.netPay) +
+            transactions
+                .where((t) => sameDay(t.date) && t.type == CategoryType.income)
+                .fold(0.0, (sum, t) => sum + t.amount),
         expense: transactions
             .where(
               (t) =>
                   sameDay(t.date) &&
                   t.type != CategoryType.transfer &&
+                  t.type != CategoryType.income &&
                   !t.isExtraPrincipal,
             )
             .fold(0.0, (sum, t) => sum + t.amount),
@@ -725,7 +825,7 @@ FinanceSnapshot buildSnapshot(
       for (final entry in months.entries.toList().reversed)
         PeriodTotals(
           start: entry.key,
-          income: entry.value.income,
+          income: entry.value.totalIncome,
           expense: entry.value.expensesTotal,
         ),
     ],
