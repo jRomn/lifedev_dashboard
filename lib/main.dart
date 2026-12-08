@@ -874,9 +874,9 @@ class CashFlowStatement extends StatelessWidget {
         ),
         const SizedBox(height: 12),
 
-        // AVAILABLE BALANCE at the start: checking + cash − what's owed on cards
+        // STARTING BALANCE: checking + cash − what's owed on cards
         StatementRow(
-          label: 'Available balance',
+          label: 'Starting balance',
           note: dayOf(dayBefore),
           amount: month.startingBalance,
           bold: true,

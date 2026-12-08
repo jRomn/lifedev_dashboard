@@ -126,8 +126,9 @@ void main() {
 
     // The newest month (November in the sample) is under way: "so far".
     expect(find.text('Statement · so far'), findsOneWidget);
-    // Starts and ends with the available balance: checking + cash − card.
-    expect(find.textContaining('Available balance'), findsNWidgets(2));
+    // Starts and ends with checking + cash − card.
+    expect(find.textContaining('Starting balance'), findsOneWidget);
+    expect(find.textContaining('Available balance'), findsOneWidget);
     expect(find.text('Net Change in Cash'), findsOneWidget);
     expect(find.textContaining('As of Nov 27'), findsOneWidget);
     expect(find.textContaining('projected'), findsNothing);
@@ -140,7 +141,7 @@ void main() {
     await tester.tap(find.text(october).last);
     await tester.pumpAndSettle();
     expect(find.text('Statement'), findsOneWidget);
-    expect(find.textContaining(RegExp(r'Available balance\s+Sep 30$')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'Starting balance\s+Sep 30$')), findsOneWidget);
     expect(find.textContaining(RegExp(r'Available balance\s+Oct 31$')), findsOneWidget);
     expect(find.textContaining('As of'), findsNothing);
   });
@@ -151,7 +152,8 @@ void main() {
 
     // The sample projects the next month (December): "projected".
     expect(find.text('Statement · projected'), findsOneWidget);
-    expect(find.textContaining('Available balance'), findsNWidgets(2));
+    expect(find.textContaining('Starting balance'), findsOneWidget);
+    expect(find.textContaining('Available balance'), findsOneWidget);
     expect(find.text('Expected expenses'), findsOneWidget);
     expect(find.textContaining('Auto loan'), findsOneWidget);
     expect(find.textContaining('\$22,815.10 owed on Nov 27'), findsOneWidget);
