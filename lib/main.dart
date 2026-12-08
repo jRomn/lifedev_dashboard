@@ -877,7 +877,7 @@ class CashFlowStatement extends StatelessWidget {
         // AVAILABLE BALANCE at the start: checking + cash − what's owed on cards
         StatementRow(
           label: 'Available balance',
-          note: '${dayOf(dayBefore)} · checking + cash − card',
+          note: dayOf(dayBefore),
           amount: month.startingBalance,
           bold: true,
           large: true,

@@ -128,7 +128,6 @@ void main() {
     expect(find.text('Statement · so far'), findsOneWidget);
     // Starts and ends with the available balance: checking + cash − card.
     expect(find.textContaining('Available balance'), findsNWidgets(2));
-    expect(find.textContaining('checking + cash − card'), findsOneWidget);
     expect(find.text('Net Change in Cash'), findsOneWidget);
     expect(find.textContaining('As of Nov 27'), findsOneWidget);
     expect(find.textContaining('projected'), findsNothing);
@@ -141,7 +140,7 @@ void main() {
     await tester.tap(find.text(october).last);
     await tester.pumpAndSettle();
     expect(find.text('Statement'), findsOneWidget);
-    expect(find.textContaining('Sep 30 · checking + cash − card'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'Available balance\s+Sep 30$')), findsOneWidget);
     expect(find.textContaining(RegExp(r'Available balance\s+Oct 31$')), findsOneWidget);
     expect(find.textContaining('As of'), findsNothing);
   });
@@ -455,7 +454,7 @@ void main() {
         'Transfers > Cash withdrawal,transfer,Cash\n'
         'Transfers > Savings,transfer,Chase Savings\n'
         'Transfers > Other accounts,transfer,\n'
-        'Income > Relocation,income,\n',
+        'Income > Other,income,\n',
       ),
       'Transactions': tableFrom(
         'Date,Amount,Category,Description,Account,Tags\n'
@@ -463,7 +462,7 @@ void main() {
         '2026-10-05,300,Transfers > Credit card payment,Pay card,Chase Checking,\n'
         '2026-10-06,60,Transfers > Cash withdrawal,ATM,Chase Checking,\n'
         '2026-10-07,20,Food > Groceries,Farm stand,Cash,\n'
-        '2026-10-10,500,Income > Relocation,Cartus,Chase Checking,\n'
+        '2026-10-10,500,Income > Other,Cartus,Chase Checking,\n'
         '2026-10-12,-250,Transfers > Other accounts,From First Tech,Chase Checking,\n'
         '2026-10-15,150,Transfers > Savings,To savings,Chase Checking,\n'
         '2026-11-02,10,Food > Groceries,Market,Cash,\n',
