@@ -860,6 +860,7 @@ class CashFlowStatement extends StatelessWidget {
             if (coming.isNotEmpty) 'Expected ${datesOf(coming)}',
           ].join(' · ');
     final dayBefore = DateTime(monthStart.year, monthStart.month, 0);
+    final hasDeductions = PayGroup.values.any((g) => month.deductionsFor(g) > 0);
     String dayOf(DateTime d) => DateFormat('MMM d').format(d);
 
     return Column(
@@ -883,152 +884,196 @@ class CashFlowStatement extends StatelessWidget {
           large: true,
         ),
 
-        // GROSS INCOME
-        StatementRow(
-          label: 'Gross Income',
-          note: incomeNote,
-          amount: gross,
-          sign: '+',
-          color: AppColors.income,
-        ),
-
-        // DEDUCTIONS:
-        const StatementHeading('Deductions'),
-
-        // Taxes
-        if (month.deductionsFor(PayGroup.taxes) > 0)
-          StatementGroup(
-            label: 'Taxes',
-            total: month.deductionsFor(PayGroup.taxes),
-            items: month.deductionItems(PayGroup.taxes),
-            gross: gross,
-            indent: 16,
-          ),
-
-        // Health Insurance
-        if (month.deductionsFor(PayGroup.insurance) > 0)
-          StatementGroup(
-            label: 'Health Insurance',
-            total: month.deductionsFor(PayGroup.insurance),
-            items: month.deductionItems(PayGroup.insurance),
-            gross: gross,
-            indent: 16,
-          ),
-
-        // Retirement
-        if (month.deductionsFor(PayGroup.retirement) > 0)
-          StatementGroup(
-            label: 'Retirement Contributions',
-            note: 'Builds net worth',
-            total: month.deductionsFor(PayGroup.retirement),
-            items: month.deductionItems(PayGroup.retirement),
-            gross: gross,
-            color: AppColors.savings,
-            indent: 16,
-          ),
-
-        // HSA
-        if (month.deductionsFor(PayGroup.hsa) > 0)
-          StatementGroup(
-            label: 'HSA Contributions',
-            note: 'Builds net worth',
-            total: month.deductionsFor(PayGroup.hsa),
-            items: month.deductionItems(PayGroup.hsa),
-            gross: gross,
-            color: AppColors.savings,
-            indent: 16,
-          ),
-
-        // TAKE-HOME PAY (gross minus deductions)
-        StatementRow(
-          label: 'Take-home Pay',
-          // note: 'After deductions',
-          amount: month.income,
-          // bold: true,
-          color: AppColors.income,
-        ),
-
-        // OTHER INCOME (money in that isn't a paycheck)
-        if (month.otherIncome.isNotEmpty)
-          StatementGroup(
-            label: 'Other Income',
-            total: month.otherIncomeTotal,
-            items: month.otherIncome,
-            sign: '+',
-            color: AppColors.income,
-          ),
-
-        // WHERE IT WENT
-        // LOANS (only those paid this month)
-        if (month.loans.isNotEmpty) ...[
-          const StatementHeading('Loans'),
-          for (final loan in month.loans)
-            StatementGroup(
-              label: loan.name,
-              note: _owedNote(loan),
-              total: loan.total,
-              items: [
-                if (loan.payment > 0) CategoryTotal('Payment', loan.payment),
-                if (loan.extraPrincipal > 0)
-                  CategoryTotal('Extra principal', loan.extraPrincipal),
-              ],
-              indent: 16,
+        // 1. PAY: what the paychecks earned, and what came out before payday
+        StatementSection(
+          children: [
+            // GROSS INCOME
+            StatementRow(
+              label: 'Gross Income',
+              note: incomeNote,
+              amount: gross,
+              sign: '+',
+              color: AppColors.income,
             ),
-        ],
 
-        // EXPENSES (only categories with spending), in the Categories tab's order
-        if (expenseGroups.isNotEmpty) ...[
-          StatementHeading(
-            projected && !inProgress ? 'Expected expenses' : 'Expenses',
-          ),
-          for (final group in expenseGroups)
-            StatementGroup(
-              label: group.name,
-              note: group.allPlanned ? 'Planned' : null,
-              total: group.total,
-              items: group.items,
-              indent: 16,
-            ),
-        ],
+            // DEDUCTIONS:
+            if (hasDeductions) const StatementHeading('Deductions'),
 
-        // TRANSFERS: money moved out to (or in from) other accounts,
-        // such as savings or a business. Paying the card or taking out cash
-        // isn't here: that money is still yours.
-        if (month.transfers.any((t) => t.amount != 0)) ...[
-          const StatementHeading('Transfers'),
-          for (final t in month.transfers)
-            if (t.amount != 0)
-              StatementRow(
-                label: t.name,
-                note: t.amount > 0 ? 'Moved out' : 'Moved in',
-                amount: t.amount.abs(),
-                sign: t.amount > 0 ? '−' : '+',
+            // Taxes
+            if (month.deductionsFor(PayGroup.taxes) > 0)
+              StatementGroup(
+                label: 'Taxes',
+                total: month.deductionsFor(PayGroup.taxes),
+                items: month.deductionItems(PayGroup.taxes),
+                gross: gross,
                 indent: 16,
               ),
-        ],
 
-        // NET CHANGE IN CASH (take-home + other income − loans − expenses
-        // − transfers out)
-        StatementRow(
-          label: 'Net Change in Cash',
-          amount: change,
-          sign: change >= 0 ? '+' : '',
-          color: change >= 0 ? AppColors.good : AppColors.bad,
+            // Health Insurance
+            if (month.deductionsFor(PayGroup.insurance) > 0)
+              StatementGroup(
+                label: 'Health Insurance',
+                total: month.deductionsFor(PayGroup.insurance),
+                items: month.deductionItems(PayGroup.insurance),
+                gross: gross,
+                indent: 16,
+              ),
+
+            // Retirement
+            if (month.deductionsFor(PayGroup.retirement) > 0)
+              StatementGroup(
+                label: 'Retirement Contributions',
+                note: 'Builds net worth',
+                total: month.deductionsFor(PayGroup.retirement),
+                items: month.deductionItems(PayGroup.retirement),
+                gross: gross,
+                color: AppColors.savings,
+                indent: 16,
+              ),
+
+            // HSA
+            if (month.deductionsFor(PayGroup.hsa) > 0)
+              StatementGroup(
+                label: 'HSA Contributions',
+                note: 'Builds net worth',
+                total: month.deductionsFor(PayGroup.hsa),
+                items: month.deductionItems(PayGroup.hsa),
+                gross: gross,
+                color: AppColors.savings,
+                indent: 16,
+              ),
+          ],
         ),
 
-        // AVAILABLE BALANCE at the end (projected, as of today, or month-end)
-        StatementRow(
-          label: 'Available balance',
-          note: projected
-              ? 'Projected, ${dayOf(lastDay)}'
-              : asOf != null
-              ? 'As of ${dayOf(asOf)}'
-              : dayOf(lastDay),
-          amount: month.endingBalance,
-          bold: true,
-          large: true,
+        // 2. SPENDING: where the take-home pay went
+        StatementSection(
+          children: [
+            // TAKE-HOME PAY (gross minus deductions)
+            StatementRow(
+              label: 'Take-home Pay',
+              // note: 'After deductions',
+              amount: month.income,
+              // bold: true,
+              color: AppColors.income,
+            ),
+
+            // OTHER INCOME (money in that isn't a paycheck)
+            if (month.otherIncome.isNotEmpty)
+              StatementGroup(
+                label: 'Other Income',
+                total: month.otherIncomeTotal,
+                items: month.otherIncome,
+                sign: '+',
+                color: AppColors.income,
+              ),
+
+            // WHERE IT WENT
+            // LOANS (only those paid this month)
+            if (month.loans.isNotEmpty) ...[
+              const StatementHeading('Loans'),
+              for (final loan in month.loans)
+                StatementGroup(
+                  label: loan.name,
+                  note: _owedNote(loan),
+                  total: loan.total,
+                  items: [
+                    if (loan.payment > 0) CategoryTotal('Payment', loan.payment),
+                    if (loan.extraPrincipal > 0)
+                      CategoryTotal('Extra principal', loan.extraPrincipal),
+                  ],
+                  indent: 16,
+                ),
+            ],
+
+            // EXPENSES (only categories with spending), in the Categories tab's order
+            if (expenseGroups.isNotEmpty) ...[
+              StatementHeading(
+                projected && !inProgress ? 'Expected expenses' : 'Expenses',
+              ),
+              for (final group in expenseGroups)
+                StatementGroup(
+                  label: group.name,
+                  note: group.allPlanned ? 'Planned' : null,
+                  total: group.total,
+                  items: group.items,
+                  indent: 16,
+                ),
+            ],
+
+            // TRANSFERS: money moved out to (or in from) other accounts,
+            // such as savings or a business. Paying the card or taking out cash
+            // isn't here: that money is still yours.
+            if (month.transfers.any((t) => t.amount != 0)) ...[
+              const StatementHeading('Transfers'),
+              for (final t in month.transfers)
+                if (t.amount != 0)
+                  StatementRow(
+                    label: t.name,
+                    note: t.amount > 0 ? 'Moved out' : 'Moved in',
+                    amount: t.amount.abs(),
+                    sign: t.amount > 0 ? '−' : '+',
+                    indent: 16,
+                  ),
+            ],
+          ],
+        ),
+
+        // 3. RESULT: what's left, and where it leaves the balance
+        StatementSection(
+          children: [
+            // NET CHANGE IN CASH (take-home + other income − loans − expenses
+            // − transfers out)
+            StatementRow(
+              label: 'Net Change in Cash',
+              amount: change,
+              sign: change >= 0 ? '+' : '',
+              color: change >= 0 ? AppColors.good : AppColors.bad,
+            ),
+
+            // AVAILABLE BALANCE at the end (projected, as of today, or month-end)
+            StatementRow(
+              label: 'Available balance',
+              note: projected
+                  ? 'Projected, ${dayOf(lastDay)}'
+                  : asOf != null
+                  ? 'As of ${dayOf(asOf)}'
+                  : dayOf(lastDay),
+              amount: month.endingBalance,
+              bold: true,
+              large: true,
+            ),
+          ],
         ),
       ],
+    );
+  }
+}
+
+/// A shaded block of the statement: one stage the money passes through
+/// (pay → spending → result).
+class StatementSection extends StatelessWidget {
+  const StatementSection({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    return Padding(
+      padding: const EdgeInsets.only(top: 12), // [LAYOUT] Space between blocks
+      // A Material (not a plain colored box) so the groups' hover and
+      // click effects still show on the shading.
+      child: Material(
+        color: colors.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      ),
     );
   }
 }
