@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
+import 'package:lifedev_dashboard/sheets_sync.dart';
 
 /// Builds the app in a desktop-sized test window (the default is only 800×600).
 Future<void> pumpApp(WidgetTester tester) async {
@@ -504,5 +505,17 @@ void main() {
     // Today's balances follow the transactions since the last record.
     final cash = data.accounts.firstWhere((a) => a.name == 'Cash');
     expect(cash.amount, closeTo(80, 0.001)); // 50 + 60 − 20 − 10
+  });
+
+  test('Synced tabs are saved as CSV that reads back the same', () {
+    final rows = [
+      ['Date', 'Amount', 'Category', 'Description'],
+      ['2026-12-09', '78.95', 'Bills > Mobile phone', 'AT&T'],
+      ['2026-12-09', '103.16', 'Food > Groceries', 'Whole Foods, "big" shop'],
+    ];
+    final table = tableFrom(csvFrom(rows));
+    expect(table.length, 2);
+    expect(table[1]['description'], 'Whole Foods, "big" shop');
+    expect(table[0]['amount'], '78.95');
   });
 }

@@ -1,5 +1,5 @@
 // ============================================================
-// DATA LAYER: reads the CSV files downloaded from Google Sheets,
+// DATA LAYER: reads the CSV files from Google Sheets (synced or downloaded),
 // checks them, and builds the FinanceSnapshot the screens display.
 // ============================================================
 
@@ -39,6 +39,7 @@ String defaultDataFolder() {
 Future<FinanceSnapshot?> loadFinanceData(
   String folder, {
   DateTime? today,
+  List<String> notices = const [], // Extra messages, such as a failed sync
 }) async {
   final directory = Directory(folder);
   if (!await directory.exists()) return null;
@@ -80,7 +81,10 @@ Future<FinanceSnapshot?> loadFinanceData(
   return buildSnapshot(
     tables,
     today: today,
-    notices: [if (missing.isNotEmpty) 'Missing files: ${missing.join(', ')}'],
+    notices: [
+      ...notices,
+      if (missing.isNotEmpty) 'Missing files: ${missing.join(', ')}',
+    ],
   );
 }
 

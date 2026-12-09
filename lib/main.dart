@@ -17,6 +17,7 @@ import 'package:material_symbols_icons/symbols.dart'; // Material Symbols icons
 import 'finance_data.dart'; // Data layer: reads your CSV files
 import 'models.dart'; // Data model: accounts, paychecks, months...
 import 'sample_data.dart'; // Sample data, when no files are found
+import 'sheets_sync.dart'; // Google Sheets sync: downloads the tabs on ↻
 
 // Program entry point: creates the app object and starts drawing it.
 void main() {
@@ -169,13 +170,18 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  /// Reads the CSV files again. Falls back to sample data if there are none.
+  /// Syncs from Google Sheets (when set up), then reads the CSV files again.
+  /// Falls back to sample data if there are none.
   Future<void> _reload() async {
     final folder = defaultDataFolder();
     FinanceSnapshot? loaded;
     String? error;
     try {
-      loaded = await loadFinanceData(folder);
+      final sync = await syncFromGoogleSheets(folder);
+      loaded = await loadFinanceData(
+        folder,
+        notices: [if (sync != null && !sync.ok) sync.message],
+      );
     } catch (e) {
       error = 'Could not read the data files: $e';
     }

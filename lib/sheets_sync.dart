@@ -1,0 +1,109 @@
+// ============================================================
+// GOOGLE SHEETS SYNC: downloads the six tabs straight from the Sheet and
+// saves them as CSV files in the data folder, where the data layer already
+// reads them. Refresh (↻) does it; no more manual downloads.
+// ============================================================
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:googleapis_auth/auth_io.dart';
+import 'package:intl/intl.dart';
+
+import 'finance_data.dart';
+
+/// The two files that turn sync on. Both live in the data folder, never in
+/// the project (so never in Git):
+/// - the key downloaded for the service account in Google Cloud
+/// - the Sheet's ID, copied from its link: docs.google.com/spreadsheets/d/<ID>/edit
+const serviceAccountFileName = 'service_account.json';
+const sheetIdFileName = 'sheet_id.txt';
+
+/// Read-only access: the app can never change the Sheet.
+const _readOnlyScope = 'https://www.googleapis.com/auth/spreadsheets.readonly';
+
+/// The outcome of a sync, shown to the user only when something went wrong.
+class SyncResult {
+  const SyncResult(this.message, {this.ok = true});
+
+  final String message;
+  final bool ok;
+}
+
+/// Downloads every tab of the Sheet into [folder] as CSV files.
+/// Returns null when sync isn't set up (either file is missing), so the app
+/// simply reads whatever CSV files are there, as before.
+Future<SyncResult?> syncFromGoogleSheets(String folder) async {
+  final sep = Platform.pathSeparator;
+  final keyFile = File('$folder$sep$serviceAccountFileName');
+  final idFile = File('$folder$sep$sheetIdFileName');
+  if (!await keyFile.exists() || !await idFile.exists()) return null;
+
+  final sheetId = (await idFile.readAsString()).trim();
+  AutoRefreshingAuthClient? client;
+  try {
+    final credentials = ServiceAccountCredentials.fromJson(
+      await keyFile.readAsString(),
+    );
+    client = await clientViaServiceAccount(credentials, [_readOnlyScope]);
+
+    // One request for all six tabs: each range is a whole tab.
+    final uri = Uri.https(
+      'sheets.googleapis.com',
+      '/v4/spreadsheets/$sheetId/values:batchGet',
+      {'ranges': financeTabs, 'valueRenderOption': 'FORMATTED_VALUE'},
+    );
+    final response = await client.get(uri).timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) {
+      return SyncResult(
+        'Google Sheets sync failed: ${_reasonFrom(response.body)} '
+        'Showing the last synced files.',
+        ok: false,
+      );
+    }
+
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    final ranges = body['valueRanges'] as List<dynamic>;
+    for (var i = 0; i < financeTabs.length; i++) {
+      final range = ranges[i] as Map<String, dynamic>;
+      final rows = [
+        for (final row in (range['values'] as List<dynamic>? ?? const []))
+          [for (final cell in row as List<dynamic>) '$cell'],
+      ];
+      // The same name Google Sheets gives a download, so it replaces it.
+      final file = File('$folder${sep}LifeDevData - ${financeTabs[i]}.csv');
+      await file.writeAsString(csvFrom(rows));
+    }
+    return SyncResult(
+      'Synced from Google Sheets at ${DateFormat('h:mm a').format(DateTime.now())}',
+    );
+  } catch (e) {
+    // Offline, a wrong key, or a Sheet not shared with the service account.
+    return SyncResult(
+      'Could not sync from Google Sheets ($e). Showing the last synced files.',
+      ok: false,
+    );
+  } finally {
+    client?.close();
+  }
+}
+
+/// Google's error message from a failed response, or the raw text.
+String _reasonFrom(String body) {
+  try {
+    final error = (jsonDecode(body) as Map<String, dynamic>)['error'];
+    return '${(error as Map<String, dynamic>)['message']}';
+  } catch (_) {
+    return body;
+  }
+}
+
+/// Turns rows of cells into CSV text: cells with a comma, quote, or line
+/// break are wrapped in quotes, and quotes inside are doubled.
+String csvFrom(List<List<String>> rows) {
+  String cell(String text) =>
+      text.contains(RegExp(r'[",\r\n]'))
+          ? '"${text.replaceAll('"', '""')}"'
+          : text;
+  return rows.map((row) => row.map(cell).join(',')).join('\n');
+}
