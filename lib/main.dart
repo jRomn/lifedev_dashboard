@@ -590,122 +590,195 @@ class ProjectionScreen extends StatelessWidget {
 }
 
 /// What a waterfall step represents, which decides its color and direction.
-enum FlowKind { total, inflow, outflow, saving }
-
-/// One step of the waterfall: a balance, money in, or money out.
-class FlowStep {
-  const FlowStep(this.label, this.amount, this.kind);
-
-  final String label;
-  final double amount; // Always positive; the kind says which direction
-  final FlowKind kind;
+enum FlowKind {
+  total, // A balance: a full bar (Start, Available)
+  inflow, // Money in: rises from the running balance
+  outflow, // Money out: falls from the running balance
+  saving, // Money out to savings (contributions): falls, in the savings color
+  subtotal, // A result shown for reference (Take-home): from the start level
+  change, // Net Change in Cash: from the start level up (or down)
 }
 
-/// A month's waterfall, from the starting balance to the ending balance
-/// (both available balances: checking + cash − cards).
-/// A projection uses expected spending.
+/// One step of the waterfall: a balance, money in, money out, or a result.
+class FlowStep {
+  const FlowStep(this.label, this.amount, this.kind, {this.stage = 0});
+
+  final String label;
+  final double amount; // Positive, except a change, which keeps its sign
+  final FlowKind kind;
+  final int stage; // The statement block: 0 none, 1 Pay, 2 Spending, 3 Result
+}
+
+/// The names of the statement's blocks, shown above their shaded bands.
+const flowStageNames = {1: 'Pay', 2: 'Spending', 3: 'Result'};
+
+/// A month's waterfall, in the same three blocks as the statement:
+/// Start → Pay (gross, deductions) → Spending (take-home, where it went)
+/// → Result (net change, available balance). Empty steps are left out.
 List<FlowStep> cashFlowSteps(
   MonthDetail month, {
   bool projected = false,
   bool inProgress = false,
-}) => [
-  FlowStep(
-    projected && !inProgress ? 'Available' : 'Start',
-    month.startingBalance,
-    FlowKind.total,
-  ),
-  FlowStep('Gross Income', month.grossIncome, FlowKind.inflow),
-  FlowStep('Taxes', month.deductionsFor(PayGroup.taxes), FlowKind.outflow),
-  FlowStep(
-    'Health Insurance',
-    month.deductionsFor(PayGroup.insurance),
-    FlowKind.outflow,
-  ),
-  FlowStep(
-    'Contributions',
-    month.deductionsFor(PayGroup.retirement) +
-        month.deductionsFor(PayGroup.hsa),
-    FlowKind.saving,
-  ),
-  if (month.otherIncomeTotal > 0)
-    FlowStep('Other Income', month.otherIncomeTotal, FlowKind.inflow),
-  FlowStep('Loans', month.loansTotal, FlowKind.outflow),
-  FlowStep('Expenses', month.categorySpendsTotal, FlowKind.outflow),
-  if (month.transfersTotal != 0)
+}) {
+  final contributions =
+      month.deductionsFor(PayGroup.retirement) +
+      month.deductionsFor(PayGroup.hsa);
+  final change = month.endingBalance - month.startingBalance;
+  return [
     FlowStep(
-      'Transfers',
-      month.transfersTotal.abs(),
-      month.transfersTotal > 0 ? FlowKind.outflow : FlowKind.inflow,
+      projected && !inProgress ? 'Available' : 'Start',
+      month.startingBalance,
+      FlowKind.total,
     ),
-  FlowStep(
-    projected ? 'Projected' : 'End',
-    month.endingBalance,
-    FlowKind.total,
-  ),
-];
+    // 1. PAY
+    if (month.grossIncome > 0)
+      FlowStep('Gross', month.grossIncome, FlowKind.inflow, stage: 1),
+    if (month.deductionsFor(PayGroup.taxes) > 0)
+      FlowStep(
+        'Taxes',
+        month.deductionsFor(PayGroup.taxes),
+        FlowKind.outflow,
+        stage: 1,
+      ),
+    if (month.deductionsFor(PayGroup.insurance) > 0)
+      FlowStep(
+        'Insurance',
+        month.deductionsFor(PayGroup.insurance),
+        FlowKind.outflow,
+        stage: 1,
+      ),
+    if (contributions > 0)
+      FlowStep('Savings', contributions, FlowKind.saving, stage: 1),
+    // 2. SPENDING
+    if (month.income > 0)
+      FlowStep('Take-home', month.income, FlowKind.subtotal, stage: 2),
+    if (month.otherIncomeTotal > 0)
+      FlowStep('Other', month.otherIncomeTotal, FlowKind.inflow, stage: 2),
+    if (month.loansTotal > 0)
+      FlowStep('Loans', month.loansTotal, FlowKind.outflow, stage: 2),
+    if (month.categorySpendsTotal > 0)
+      FlowStep(
+        'Expenses',
+        month.categorySpendsTotal,
+        FlowKind.outflow,
+        stage: 2,
+      ),
+    if (month.transfersTotal != 0)
+      FlowStep(
+        'Transfers',
+        month.transfersTotal.abs(),
+        month.transfersTotal > 0 ? FlowKind.outflow : FlowKind.inflow,
+        stage: 2,
+      ),
+    // 3. RESULT
+    FlowStep('Net change', change, FlowKind.change, stage: 3),
+    FlowStep(
+      projected ? 'Projected' : 'Available',
+      month.endingBalance,
+      FlowKind.total,
+      stage: 3,
+    ),
+  ];
+}
 
 /// Waterfall chart: each bar starts where the previous step ended.
-/// Balances (Start, End) are full bars; money in rises; money out falls.
+/// Balances are full bars; money in rises; money out falls. Take-home and
+/// Net change are drawn from the start level (the dashed line), so you can
+/// see how far each one moves you. Shaded bands match the statement's blocks.
 class WaterfallChart extends StatelessWidget {
   const WaterfallChart({super.key, required this.steps});
 
   final List<FlowStep> steps;
 
-  Color _colorFor(FlowKind kind) {
-    return switch (kind) {
-      FlowKind.total => AppColors.balance,
-      FlowKind.inflow => AppColors.income,
-      FlowKind.outflow => AppColors.expense,
-      FlowKind.saving => AppColors.savings,
-    };
+  /// "$11.3k", "$925": short enough to sit under a bar.
+  static String _short(double value) {
+    final v = value.abs();
+    return v >= 1000 ? '\$${(v / 1000).toStringAsFixed(1)}k' : '\$${v.round()}';
   }
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant);
 
-    // Walk through the steps, tracking the running balance.
-    final starts = <double?>[]; // null = a balance bar, drawn from the bottom
-    final ends = <double>[];
-    var running = 0.0;
-    for (final step in steps) {
-      if (step.kind == FlowKind.total) {
-        starts.add(null);
-        running = step.amount;
-      } else {
-        starts.add(running);
-        running += step.kind == FlowKind.inflow ? step.amount : -step.amount;
+    // Walk through the steps: each bar's bottom and top, and its color.
+    final base = steps.first.amount; // The start level
+    var running = base;
+    final froms = <double>[];
+    final tos = <double>[];
+    final barColors = <Color>[];
+    final signs = <String>[];
+    for (final (i, step) in steps.indexed) {
+      switch (step.kind) {
+        case FlowKind.total:
+          froms.add(i == 0 ? base : running);
+          running = step.amount;
+          tos.add(step.amount);
+          barColors.add(AppColors.balance);
+          signs.add('');
+        case FlowKind.inflow:
+          froms.add(running);
+          running += step.amount;
+          tos.add(running);
+          barColors.add(AppColors.income);
+          signs.add('+');
+        case FlowKind.outflow || FlowKind.saving:
+          froms.add(running);
+          running -= step.amount;
+          tos.add(running);
+          barColors.add(
+            step.kind == FlowKind.saving ? AppColors.savings : AppColors.expense,
+          );
+          signs.add('−');
+        case FlowKind.subtotal:
+          froms.add(base);
+          tos.add(base + step.amount);
+          barColors.add(AppColors.income.withValues(alpha: 0.35));
+          signs.add('');
+        case FlowKind.change:
+          froms.add(base);
+          tos.add(base + step.amount);
+          barColors.add(step.amount >= 0 ? AppColors.good : AppColors.bad);
+          signs.add(step.amount >= 0 ? '+' : '−');
       }
-      ends.add(running);
     }
 
     // Zoom the vertical axis to where the action is, in round thousands.
-    final values = [...ends, ...starts.whereType<double>()];
+    // Balances are drawn from the bottom of the chart.
+    final values = [...froms, ...tos];
     final low = values.reduce((a, b) => a < b ? a : b);
     final high = values.reduce((a, b) => a > b ? a : b);
-    final minY = (low * 0.95 / 1000).floorToDouble() * 1000;
-    final maxY = (high * 1.03 / 1000).ceilToDouble() * 1000;
+    final minY = (low * 0.9 / 1000).floorToDouble() * 1000;
+    final maxY = (high * 1.04 / 1000).ceilToDouble() * 1000;
     final interval = ((maxY - minY) / 4 / 1000).ceilToDouble() * 1000;
+
+    // Shaded bands behind each block's bars, like the statement's sections.
+    final bands = <VerticalRangeAnnotation>[];
+    final stageStart = <int, int>{}; // Stage → index of its first bar
+    for (final stage in flowStageNames.keys) {
+      final indexes = [
+        for (final (i, s) in steps.indexed)
+          if (s.stage == stage) i,
+      ];
+      if (indexes.isEmpty) continue;
+      stageStart[stage] = indexes.first;
+      bands.add(
+        VerticalRangeAnnotation(
+          x1: indexes.first - 0.48,
+          x2: indexes.last + 0.48,
+          color: colors.surfaceContainerHighest.withValues(alpha: 0.5),
+        ),
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const CardTitle('Money flow'),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 12,
-          runSpacing: 4,
-          children: [
-            LegendItem(color: AppColors.balance, label: 'Balance'),
-            LegendItem(color: AppColors.income, label: 'Money in'),
-            LegendItem(color: AppColors.expense, label: 'Money out'),
-            LegendItem(color: AppColors.savings, label: 'Savings'),
-          ],
-        ),
         const SizedBox(height: 16),
         SizedBox(
-          height: 260,
+          height: 280,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final slot = constraints.maxWidth / steps.length;
@@ -714,48 +787,83 @@ class WaterfallChart extends StatelessWidget {
                   minY: minY,
                   maxY: maxY,
                   alignment: BarChartAlignment.spaceAround,
+                  rangeAnnotations: RangeAnnotations(
+                    verticalRangeAnnotations: bands,
+                  ),
+                  // The start level: a quiet dashed line across the chart
+                  extraLinesData: ExtraLinesData(
+                    horizontalLines: [
+                      HorizontalLine(
+                        y: base,
+                        color: AppColors.balance.withValues(alpha: 0.7),
+                        strokeWidth: 1,
+                        dashArray: [3, 4],
+                      ),
+                    ],
+                  ),
                   gridData: FlGridData(
                     drawVerticalLine: false,
                     horizontalInterval: interval,
+                    getDrawingHorizontalLine: (_) => FlLine(
+                      color: colors.outlineVariant.withValues(alpha: 0.35),
+                      strokeWidth: 1,
+                    ),
                   ),
                   borderData: FlBorderData(show: false),
                   titlesData: FlTitlesData(
-                    topTitles: const AxisTitles(
+                    leftTitles: const AxisTitles(
                       sideTitles: SideTitles(showTitles: false),
                     ),
                     rightTitles: const AxisTitles(
                       sideTitles: SideTitles(showTitles: false),
                     ),
-                    leftTitles: AxisTitles(
-                      // [CONTENT] Dollar labels on the vertical axis
+                    // Block names above their bands
+                    topTitles: AxisTitles(
                       sideTitles: SideTitles(
                         showTitles: true,
-                        reservedSize: 48,
-                        interval: interval,
-                        getTitlesWidget: (value, meta) => Text(
-                          '\$${(value / 1000).toStringAsFixed(0)}k',
-                          style: textTheme.labelSmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
+                        reservedSize: 22,
+                        getTitlesWidget: (value, meta) {
+                          final index = value.toInt();
+                          final stage = [
+                            for (final e in stageStart.entries)
+                              if (e.value == index) e.key,
+                          ];
+                          if (stage.isEmpty) return const SizedBox.shrink();
+                          return Text(flowStageNames[stage.first]!, style: muted);
+                        },
                       ),
                     ),
+                    // Each bar's name and amount underneath it
                     bottomTitles: AxisTitles(
                       sideTitles: SideTitles(
                         showTitles: true,
-                        reservedSize: 24,
+                        reservedSize: 40,
                         getTitlesWidget: (value, meta) {
-                          final index = value.toInt();
-                          if (index < 0 || index >= steps.length) {
+                          final i = value.toInt();
+                          if (i < 0 || i >= steps.length) {
                             return const SizedBox.shrink();
                           }
+                          final step = steps[i];
+                          final strong =
+                              step.kind == FlowKind.total ||
+                              step.kind == FlowKind.change;
                           return Padding(
                             padding: const EdgeInsets.only(top: 6),
-                            child: Text(
-                              steps[index].label,
-                              style: textTheme.labelSmall?.copyWith(
-                                color: colors.onSurfaceVariant,
-                              ),
+                            child: Column(
+                              children: [
+                                Text(step.label, style: muted),
+                                Text(
+                                  '${signs[i]}${_short(step.amount)}',
+                                  style: textTheme.labelSmall?.copyWith(
+                                    fontWeight: strong
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: step.kind == FlowKind.change
+                                        ? barColors[i]
+                                        : null,
+                                  ),
+                                ),
+                              ],
                             ),
                           );
                         },
@@ -766,13 +874,9 @@ class WaterfallChart extends StatelessWidget {
                     touchTooltipData: BarTouchTooltipData(
                       getTooltipItem: (group, groupIndex, rod, rodIndex) {
                         final step = steps[group.x];
-                        final sign = switch (step.kind) {
-                          FlowKind.total => '',
-                          FlowKind.inflow => '+',
-                          _ => '−',
-                        };
                         return BarTooltipItem(
-                          '${step.label}\n$sign${formatDollars(step.amount)}',
+                          '${step.label}\n'
+                          '${signs[group.x]}${formatDollars(step.amount.abs())}',
                           const TextStyle(color: Colors.white, fontSize: 11),
                         );
                       },
@@ -784,15 +888,16 @@ class WaterfallChart extends StatelessWidget {
                         x: i,
                         barRods: [
                           BarChartRodData(
-                            fromY: starts[i] == null
+                            // Balances stand on the bottom of the chart
+                            fromY: steps[i].kind == FlowKind.total
                                 ? minY
-                                : (starts[i]! < ends[i] ? starts[i]! : ends[i]),
-                            toY: starts[i] == null
-                                ? ends[i]
-                                : (starts[i]! > ends[i] ? starts[i]! : ends[i]),
-                            color: _colorFor(steps[i].kind),
-                            width: (slot * 0.55).clamp(8.0, 48.0).toDouble(),
-                            borderRadius: BorderRadius.circular(2),
+                                : (froms[i] < tos[i] ? froms[i] : tos[i]),
+                            toY: steps[i].kind == FlowKind.total
+                                ? tos[i]
+                                : (froms[i] > tos[i] ? froms[i] : tos[i]),
+                            color: barColors[i],
+                            width: (slot * 0.5).clamp(8.0, 40.0).toDouble(),
+                            borderRadius: BorderRadius.circular(4),
                           ),
                         ],
                       ),
