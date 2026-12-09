@@ -753,23 +753,14 @@ class WaterfallChart extends StatelessWidget {
     final maxY = (high * 1.04 / 1000).ceilToDouble() * 1000;
     final interval = ((maxY - minY) / 4 / 1000).ceilToDouble() * 1000;
 
-    // Shaded bands behind each block's bars, like the statement's sections.
-    final bands = <VerticalRangeAnnotation>[];
-    final stageStart = <int, int>{}; // Stage → index of its first bar
+    // Each block's bars: first and last index, for its shaded band.
+    final bands = <int, (int, int)>{}; // Stage → (first, last)
     for (final stage in flowStageNames.keys) {
       final indexes = [
         for (final (i, s) in steps.indexed)
           if (s.stage == stage) i,
       ];
-      if (indexes.isEmpty) continue;
-      stageStart[stage] = indexes.first;
-      bands.add(
-        VerticalRangeAnnotation(
-          x1: indexes.first - 0.48,
-          x2: indexes.last + 0.48,
-          color: colors.surfaceContainerHighest.withValues(alpha: 0.5),
-        ),
-      );
+      if (indexes.isNotEmpty) bands[stage] = (indexes.first, indexes.last);
     }
 
     return Column(
@@ -781,128 +772,146 @@ class WaterfallChart extends StatelessWidget {
           height: 280,
           child: LayoutBuilder(
             builder: (context, constraints) {
+              // Every bar gets an equal slot; its bar sits in the middle.
               final slot = constraints.maxWidth / steps.length;
-              return BarChart(
-                BarChartData(
-                  minY: minY,
-                  maxY: maxY,
-                  alignment: BarChartAlignment.spaceAround,
-                  rangeAnnotations: RangeAnnotations(
-                    verticalRangeAnnotations: bands,
-                  ),
-                  // The start level: a quiet dashed line across the chart
-                  extraLinesData: ExtraLinesData(
-                    horizontalLines: [
-                      HorizontalLine(
-                        y: base,
-                        color: AppColors.balance.withValues(alpha: 0.7),
-                        strokeWidth: 1,
-                        dashArray: [3, 4],
-                      ),
-                    ],
-                  ),
-                  gridData: FlGridData(
-                    drawVerticalLine: false,
-                    horizontalInterval: interval,
-                    getDrawingHorizontalLine: (_) => FlLine(
-                      color: colors.outlineVariant.withValues(alpha: 0.35),
-                      strokeWidth: 1,
-                    ),
-                  ),
-                  borderData: FlBorderData(show: false),
-                  titlesData: FlTitlesData(
-                    leftTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    rightTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    // Block names above their bands
-                    topTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        reservedSize: 22,
-                        getTitlesWidget: (value, meta) {
-                          final index = value.toInt();
-                          final stage = [
-                            for (final e in stageStart.entries)
-                              if (e.value == index) e.key,
-                          ];
-                          if (stage.isEmpty) return const SizedBox.shrink();
-                          return Text(flowStageNames[stage.first]!, style: muted);
-                        },
+              return Stack(
+                fit: StackFit.expand, // The chart fills the whole area
+                children: [
+                  // SHADED BANDS behind each block, from its name at the top
+                  // down to the labels, like the statement's sections
+                  for (final MapEntry(key: stage, value: (first, last))
+                      in bands.entries)
+                    Positioned(
+                      left: first * slot + 3,
+                      width: (last - first + 1) * slot - 6,
+                      top: 0,
+                      bottom: 0,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: colors.surfaceContainerHighest.withValues(
+                            alpha: 0.5,
+                          ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                          child: Text(flowStageNames[stage]!, style: muted),
+                        ),
                       ),
                     ),
-                    // Each bar's name and amount underneath it
-                    bottomTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        reservedSize: 40,
-                        getTitlesWidget: (value, meta) {
-                          final i = value.toInt();
-                          if (i < 0 || i >= steps.length) {
-                            return const SizedBox.shrink();
-                          }
-                          final step = steps[i];
-                          final strong =
-                              step.kind == FlowKind.total ||
-                              step.kind == FlowKind.change;
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: Column(
-                              children: [
-                                Text(step.label, style: muted),
-                                Text(
-                                  '${signs[i]}${_short(step.amount)}',
-                                  style: textTheme.labelSmall?.copyWith(
-                                    fontWeight: strong
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                    color: step.kind == FlowKind.change
-                                        ? barColors[i]
-                                        : null,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                  barTouchData: BarTouchData(
-                    touchTooltipData: BarTouchTooltipData(
-                      getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                        final step = steps[group.x];
-                        return BarTooltipItem(
-                          '${step.label}\n'
-                          '${signs[group.x]}${formatDollars(step.amount.abs())}',
-                          const TextStyle(color: Colors.white, fontSize: 11),
-                        );
-                      },
-                    ),
-                  ),
-                  barGroups: [
-                    for (var i = 0; i < steps.length; i++)
-                      BarChartGroupData(
-                        x: i,
-                        barRods: [
-                          BarChartRodData(
-                            // Balances stand on the bottom of the chart
-                            fromY: steps[i].kind == FlowKind.total
-                                ? minY
-                                : (froms[i] < tos[i] ? froms[i] : tos[i]),
-                            toY: steps[i].kind == FlowKind.total
-                                ? tos[i]
-                                : (froms[i] > tos[i] ? froms[i] : tos[i]),
-                            color: barColors[i],
-                            width: (slot * 0.5).clamp(8.0, 40.0).toDouble(),
-                            borderRadius: BorderRadius.circular(4),
+                  BarChart(
+                    BarChartData(
+                      minY: minY,
+                      maxY: maxY,
+                      alignment: BarChartAlignment.spaceAround,
+                      // The start level: a quiet dashed line across the chart
+                      extraLinesData: ExtraLinesData(
+                        horizontalLines: [
+                          HorizontalLine(
+                            y: base,
+                            color: AppColors.balance.withValues(alpha: 0.7),
+                            strokeWidth: 1,
+                            dashArray: [3, 4],
                           ),
                         ],
                       ),
-                  ],
-                ),
+                      gridData: FlGridData(
+                        drawVerticalLine: false,
+                        horizontalInterval: interval,
+                        getDrawingHorizontalLine: (_) => FlLine(
+                          color: colors.outlineVariant.withValues(alpha: 0.35),
+                          strokeWidth: 1,
+                        ),
+                      ),
+                      borderData: FlBorderData(show: false),
+                      titlesData: FlTitlesData(
+                        leftTitles: const AxisTitles(
+                          sideTitles: SideTitles(showTitles: false),
+                        ),
+                        rightTitles: const AxisTitles(
+                          sideTitles: SideTitles(showTitles: false),
+                        ),
+                        // Room at the top for the block names in the bands
+                        topTitles: AxisTitles(
+                          sideTitles: SideTitles(
+                            showTitles: true,
+                            reservedSize: 28,
+                            getTitlesWidget: (value, meta) =>
+                                const SizedBox.shrink(),
+                          ),
+                        ),
+                        // Each bar's name and amount underneath it
+                        bottomTitles: AxisTitles(
+                          sideTitles: SideTitles(
+                            showTitles: true,
+                            reservedSize: 40,
+                            getTitlesWidget: (value, meta) {
+                              final i = value.toInt();
+                              if (i < 0 || i >= steps.length) {
+                                return const SizedBox.shrink();
+                              }
+                              final step = steps[i];
+                              final strong =
+                                  step.kind == FlowKind.total ||
+                                  step.kind == FlowKind.change;
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Column(
+                                  children: [
+                                    Text(step.label, style: muted),
+                                    Text(
+                                      '${signs[i]}${_short(step.amount)}',
+                                      style: textTheme.labelSmall?.copyWith(
+                                        fontWeight: strong
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                        color: step.kind == FlowKind.change
+                                            ? barColors[i]
+                                            : null,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      barTouchData: BarTouchData(
+                        touchTooltipData: BarTouchTooltipData(
+                          getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                            final step = steps[group.x];
+                            return BarTooltipItem(
+                              '${step.label}\n'
+                              '${signs[group.x]}${formatDollars(step.amount.abs())}',
+                              const TextStyle(color: Colors.white, fontSize: 11),
+                            );
+                          },
+                        ),
+                      ),
+                      barGroups: [
+                        for (var i = 0; i < steps.length; i++)
+                          BarChartGroupData(
+                            x: i,
+                            barRods: [
+                              BarChartRodData(
+                                // Balances stand on the bottom of the chart
+                                fromY: steps[i].kind == FlowKind.total
+                                    ? minY
+                                    : (froms[i] < tos[i] ? froms[i] : tos[i]),
+                                toY: steps[i].kind == FlowKind.total
+                                    ? tos[i]
+                                    : (froms[i] > tos[i] ? froms[i] : tos[i]),
+                                color: barColors[i],
+                                width: (slot * 0.5).clamp(8.0, 40.0).toDouble(),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
               );
             },
           ),
