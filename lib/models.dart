@@ -380,6 +380,7 @@ class FinanceSnapshot {
     required this.updatedOn,
     this.isSample = false,
     this.notices = const [],
+    this.syncStatus,
   });
 
   final List<AccountBalance> accounts; // Latest balance of each account
@@ -392,4 +393,5 @@ class FinanceSnapshot {
   final DateTime updatedOn; // Date of the newest record
   final bool isSample; // true = sample data, not your files
   final List<String> notices; // Problems found while reading the files
+  final String? syncStatus; // "Synced 10:42 AM"; null when sync is off
 }

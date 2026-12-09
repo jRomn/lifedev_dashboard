@@ -181,6 +181,11 @@ class _HomeShellState extends State<HomeShell> {
       loaded = await loadFinanceData(
         folder,
         notices: [if (sync != null && !sync.ok) sync.message],
+        syncStatus: sync == null
+            ? null
+            : sync.ok
+            ? sync.message
+            : 'Not synced',
       );
     } catch (e) {
       error = 'Could not read the data files: $e';
@@ -1408,6 +1413,11 @@ class PageHeader extends StatelessWidget {
               ),
               const SizedBox(width: 12),
             ],
+            // Sync status: "Synced 10:42 AM", or "Not synced" (see notices)
+            if (data.syncStatus case final status?) ...[
+              Text(status, style: muted),
+              Text('  ·  ', style: muted),
+            ],
             Text(
               'Updated ${DateFormat('MMM d, yyyy').format(data.updatedOn)}',
               style: muted,
@@ -1415,7 +1425,7 @@ class PageHeader extends StatelessWidget {
             IconButton(
               icon: const Icon(Icons.refresh, size: 20),
               tooltip: 'Reload data',
-              onPressed: onReload, // [STATE] Read the CSV files again
+              onPressed: onReload, // [STATE] Sync, then read the files again
             ),
           ],
         ),

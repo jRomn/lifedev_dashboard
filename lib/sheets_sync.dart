@@ -30,14 +30,35 @@ class SyncResult {
   final bool ok;
 }
 
+/// The first file in [folder] whose name starts like [fileName]. Forgiving
+/// on purpose: Windows hides extensions, so a file renamed to
+/// "service_account.json" is often really "service_account.json.json".
+Future<File?> _findFile(String folder, String fileName) async {
+  final stem = fileName.split('.').first.toLowerCase(); // "service_account"
+  final directory = Directory(folder);
+  if (!await directory.exists()) return null;
+  await for (final entity in directory.list()) {
+    final name = entity.path.split(Platform.pathSeparator).last.toLowerCase();
+    if (entity is File && name.startsWith(stem)) return entity;
+  }
+  return null;
+}
+
 /// Downloads every tab of the Sheet into [folder] as CSV files.
-/// Returns null when sync isn't set up (either file is missing), so the app
+/// Returns null when sync isn't set up (neither file is there), so the app
 /// simply reads whatever CSV files are there, as before.
 Future<SyncResult?> syncFromGoogleSheets(String folder) async {
   final sep = Platform.pathSeparator;
-  final keyFile = File('$folder$sep$serviceAccountFileName');
-  final idFile = File('$folder$sep$sheetIdFileName');
-  if (!await keyFile.exists() || !await idFile.exists()) return null;
+  final keyFile = await _findFile(folder, serviceAccountFileName);
+  final idFile = await _findFile(folder, sheetIdFileName);
+  if (keyFile == null && idFile == null) return null; // Sync is off
+  if (keyFile == null || idFile == null) {
+    final missing = keyFile == null ? serviceAccountFileName : sheetIdFileName;
+    return SyncResult(
+      'Google Sheets sync: $missing is missing from the data folder.',
+      ok: false,
+    );
+  }
 
   final sheetId = (await idFile.readAsString()).trim();
   AutoRefreshingAuthClient? client;
@@ -75,7 +96,7 @@ Future<SyncResult?> syncFromGoogleSheets(String folder) async {
       await file.writeAsString(csvFrom(rows));
     }
     return SyncResult(
-      'Synced from Google Sheets at ${DateFormat('h:mm a').format(DateTime.now())}',
+      'Synced ${DateFormat('h:mm a').format(DateTime.now())}',
     );
   } catch (e) {
     // Offline, a wrong key, or a Sheet not shared with the service account.

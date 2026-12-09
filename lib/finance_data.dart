@@ -40,6 +40,7 @@ Future<FinanceSnapshot?> loadFinanceData(
   String folder, {
   DateTime? today,
   List<String> notices = const [], // Extra messages, such as a failed sync
+  String? syncStatus, // Shown next to ↻
 }) async {
   final directory = Directory(folder);
   if (!await directory.exists()) return null;
@@ -81,6 +82,7 @@ Future<FinanceSnapshot?> loadFinanceData(
   return buildSnapshot(
     tables,
     today: today,
+    syncStatus: syncStatus,
     notices: [
       ...notices,
       if (missing.isNotEmpty) 'Missing files: ${missing.join(', ')}',
@@ -264,6 +266,7 @@ FinanceSnapshot buildSnapshot(
   Map<String, List<Map<String, String>>> tables, {
   DateTime? today,
   List<String> notices = const [],
+  String? syncStatus,
 }) {
   final problems = <String>[...notices];
   List<Map<String, String>> rowsOf(String tab) => tables[tab] ?? const [];
@@ -836,6 +839,7 @@ FinanceSnapshot buildSnapshot(
     days: days,
     projectionMonth: projectionMonth,
     projection: projection,
+    syncStatus: syncStatus,
     updatedOn: updatedOn,
     notices: problems,
   );
