@@ -2087,28 +2087,51 @@ class _CashFlowCardState extends State<CashFlowCard> {
                 '${DateFormat('MMM yyyy').format(b)}';
     }
 
+    // The newest day, and all of last month: a rate (a share of income) can
+    // fairly be compared with a whole month, unlike dollar amounts.
+    final today = days.isEmpty ? DateTime.now() : days.last.start;
+    final thisMonthStart = DateTime(today.year, today.month);
+    final lastMonthStart = DateTime(today.year, today.month - 1);
+    final lastMonth = [
+      for (final d in days)
+        if (!d.start.isBefore(lastMonthStart) &&
+            d.start.isBefore(thisMonthStart))
+          d,
+    ];
+    final lastMonthName = DateFormat('MMMM').format(lastMonthStart);
+    RangeSummary? rateFallback; // Used when the earlier range has no rate
+    var rateAlwaysVsLastMonth = false;
+
     switch (_range) {
       case CashFlowRange.week:
         shown = lastN(days, 7);
         earlier = previousN(days, shown.length);
         rangeText = daySpan(shown);
         priorText = 'prior 7 days';
+        // Biweekly pay: the prior 7 days may hold no paycheck, so no rate.
+        rateFallback = lastMonth.isEmpty ? null : RangeSummary(lastMonth);
         chart = DailyCashFlowChart(days: shown);
       case CashFlowRange.monthToDate:
-        final today = days.isEmpty ? DateTime.now() : days.last.start;
-        bool inMonth(PeriodTotals p, int monthsBack) =>
-            p.start.year == DateTime(today.year, today.month - monthsBack).year &&
-            p.start.month == DateTime(today.year, today.month - monthsBack).month;
-        shown = days.where((p) => inMonth(p, 0)).toList();
-        final lastMonth = days.where((p) => inMonth(p, 1)).toList();
-        // The fair comparison: the same days of last month, not all of it.
+        shown = [
+          for (final d in days)
+            if (!d.start.isBefore(thisMonthStart)) d,
+        ];
+        // Amounts: the same days of last month, not all of it.
         earlier = lastMonth.take(shown.length).toList();
+        // The rate: all of last month, whichever side of payday today is.
+        rateFallback = lastMonth.isEmpty ? null : RangeSummary(lastMonth);
+        rateAlwaysVsLastMonth = true;
         rangeText = daySpan(shown);
         priorText = daySpan(earlier);
         chart = PaceChart(thisMonth: shown, lastMonth: lastMonth, today: today);
       default:
-        shown = lastN(widget.months, _range.months);
-        earlier = previousN(widget.months, shown.length);
+        // Complete months only: this month is still under way (that's MTD).
+        final complete = [
+          for (final m in widget.months)
+            if (m.start.isBefore(thisMonthStart)) m,
+        ];
+        shown = lastN(complete, _range.months);
+        earlier = previousN(complete, shown.length);
         rangeText = monthSpan(shown);
         priorText = 'prior ${shown.length} months';
         chart = MirroredCashFlowChart(months: shown);
@@ -2149,6 +2172,9 @@ class _CashFlowCardState extends State<CashFlowCard> {
                 RangeSummary(shown),
                 earlier.isEmpty ? null : RangeSummary(earlier),
                 priorText,
+                rateFallback: rateFallback,
+                rateFallbackName: lastMonthName,
+                rateAlwaysVsFallback: rateAlwaysVsLastMonth,
               ),
             ),
             const SizedBox(width: 32),
@@ -2161,7 +2187,17 @@ class _CashFlowCardState extends State<CashFlowCard> {
 
   /// The four figures for the shown range, compared with the range before it.
   /// [prior] names that earlier range: "Nov 1 – 11", "prior 3 months".
-  Widget _figures(RangeSummary now, RangeSummary? before, String prior) {
+  /// The savings rate compares with [rateFallback] (a whole month, named
+  /// [rateFallbackName]) always when [rateAlwaysVsFallback], or else when the
+  /// earlier range had no income and so no rate.
+  Widget _figures(
+    RangeSummary now,
+    RangeSummary? before,
+    String prior, {
+    RangeSummary? rateFallback,
+    String rateFallbackName = '',
+    bool rateAlwaysVsFallback = false,
+  }) {
     final vs = 'vs $prior';
 
     /// A percent change; from $0 a percent can't be worked out, so the
@@ -2187,11 +2223,18 @@ class _CashFlowCardState extends State<CashFlowCard> {
     final netChange = before == null
         ? null
         : now.netCashFlow - before.netCashFlow;
+    // SAVINGS RATE: what to compare with, and its name.
     final rate = now.savingsRate;
-    final previousRate = before?.savingsRate;
+    final useFallback =
+        rateFallback != null &&
+        (rateAlwaysVsFallback || before?.savingsRate == null);
+    final (previousRate, rateVsName) = useFallback
+        ? (rateFallback?.savingsRate, rateFallbackName)
+        : (before?.savingsRate, prior);
     final rateChange = (rate != null && previousRate != null)
         ? rate - previousRate
         : null;
+    final hasRateBase = useFallback || before != null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2230,15 +2273,15 @@ class _CashFlowCardState extends State<CashFlowCard> {
           label: 'Savings rate',
           value: rate == null ? '–' : formatPercent(rate),
           // A rate needs income: say which period had none.
-          note: before == null
+          note: !hasRateBase
               ? null
               : rate == null
-              ? 'No income in this period'
-              : 'No income in $prior to compare',
+              ? 'No income yet in this period'
+              : 'No income in $rateVsName to compare',
           change: rateChange == null
               ? null
               : ChangeLine(
-                  text: '${formatPoints(rateChange)} $vs',
+                  text: '${formatPoints(rateChange)} vs $rateVsName',
                   up: rateChange >= 0,
                   good: rateChange >= 0,
                 ),

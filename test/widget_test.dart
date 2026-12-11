@@ -194,6 +194,8 @@ void main() {
     await tester.tap(find.text('3M'));
     await tester.pumpAndSettle();
     expect(find.byType(MirroredCashFlowChart), findsOneWidget);
+    // Complete months only: November (still under way) is left out.
+    expect(find.textContaining('– Oct 2026'), findsOneWidget);
     expect(find.textContaining('vs prior 3 months'), findsWidgets);
 
     await tester.tap(find.text('7D'));
@@ -202,17 +204,22 @@ void main() {
     expect(find.text('Nov 21 – 27'), findsOneWidget);
   });
 
-  testWidgets('MTD: income vs a payday-free stretch shows a dollar change', (
+  testWidgets('MTD: dollar change from \$0; savings rate vs all of last month', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    // Nov 1 – 30: no income, $10 a day. Dec 1 – 3: paid $1,000, $20 a day.
+    // November: $10 a day, paid $500 on Nov 20 (so Nov 1 – 3 had no income).
+    // Dec 1 – 3: paid $1,000 on Dec 2, $20 a day.
     final days = [
       for (var d = 1; d <= 30; d++)
-        PeriodTotals(start: DateTime(2026, 11, d), income: 0, expense: 10),
+        PeriodTotals(
+          start: DateTime(2026, 11, d),
+          income: d == 20 ? 500 : 0,
+          expense: 10,
+        ),
       for (var d = 1; d <= 3; d++)
         PeriodTotals(
           start: DateTime(2026, 12, d),
@@ -231,7 +238,10 @@ void main() {
     // A percent from $0 can't be worked out, so the change is in dollars.
     expect(find.text('+\$1,000.00 vs Nov 1 – 3'), findsOneWidget); // Income
     expect(find.text('+\$970.00 vs Nov 1 – 3'), findsOneWidget); // Net
-    expect(find.text('No income in Nov 1 – 3 to compare'), findsOneWidget);
+    // Savings rate: Dec 1 – 3 is 94.0% (940 of 1,000); all of November is
+    // 40.0% (200 of 500). Compared with the whole month, not Nov 1 – 3.
+    expect(find.text('94.0%'), findsOneWidget);
+    expect(find.text('+54.0 pts vs November'), findsOneWidget);
     expect(find.text('No earlier data to compare'), findsNothing);
   });
 
