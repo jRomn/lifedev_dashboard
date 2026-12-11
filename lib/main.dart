@@ -1688,11 +1688,13 @@ class StatBlock extends StatelessWidget {
     required this.label,
     required this.value,
     this.change,
+    this.note,
   });
 
   final String label;
   final String value; // Already formatted
   final ChangeLine? change; // Null when there's nothing to compare with
+  final String? note; // Shown instead of a change line, when there's none
 
   @override
   Widget build(BuildContext context) {
@@ -1714,7 +1716,7 @@ class StatBlock extends StatelessWidget {
         const SizedBox(height: 4),
         change ??
             Text(
-              'No earlier data to compare',
+              note ?? 'No earlier data to compare',
               style: textTheme.labelSmall?.copyWith(
                 color: colors.onSurfaceVariant,
               ),
@@ -2062,7 +2064,7 @@ class _CashFlowCardState extends State<CashFlowCard> {
     late final List<PeriodTotals> shown;
     late final List<PeriodTotals> earlier;
     late final String rangeText; // "Dec 1 – 11"
-    late final String vsText; // "vs Nov 1 – 11"
+    late final String priorText; // "Nov 1 – 11", "prior 7 days"
     late final Widget chart;
     // "Nov 1 – 27", "Nov 28 – Dec 4", "Oct – Dec 2026", "Jan 2024 – Dec 2026"
     String daySpan(List<PeriodTotals> p) {
@@ -2090,7 +2092,7 @@ class _CashFlowCardState extends State<CashFlowCard> {
         shown = lastN(days, 7);
         earlier = previousN(days, shown.length);
         rangeText = daySpan(shown);
-        vsText = 'vs prior 7 days';
+        priorText = 'prior 7 days';
         chart = DailyCashFlowChart(days: shown);
       case CashFlowRange.monthToDate:
         final today = days.isEmpty ? DateTime.now() : days.last.start;
@@ -2102,13 +2104,13 @@ class _CashFlowCardState extends State<CashFlowCard> {
         // The fair comparison: the same days of last month, not all of it.
         earlier = lastMonth.take(shown.length).toList();
         rangeText = daySpan(shown);
-        vsText = earlier.isEmpty ? '' : 'vs ${daySpan(earlier)}';
+        priorText = daySpan(earlier);
         chart = PaceChart(thisMonth: shown, lastMonth: lastMonth, today: today);
       default:
         shown = lastN(widget.months, _range.months);
         earlier = previousN(widget.months, shown.length);
         rangeText = monthSpan(shown);
-        vsText = 'vs prior ${shown.length} months';
+        priorText = 'prior ${shown.length} months';
         chart = MirroredCashFlowChart(months: shown);
     }
 
@@ -2146,7 +2148,7 @@ class _CashFlowCardState extends State<CashFlowCard> {
               child: _figures(
                 RangeSummary(shown),
                 earlier.isEmpty ? null : RangeSummary(earlier),
-                vsText,
+                priorText,
               ),
             ),
             const SizedBox(width: 32),
@@ -2158,19 +2160,27 @@ class _CashFlowCardState extends State<CashFlowCard> {
   }
 
   /// The four figures for the shown range, compared with the range before it.
-  Widget _figures(RangeSummary now, RangeSummary? before, String vs) {
-    ChangeLine? percentLine(
+  /// [prior] names that earlier range: "Nov 1 – 11", "prior 3 months".
+  Widget _figures(RangeSummary now, RangeSummary? before, String prior) {
+    final vs = 'vs $prior';
+
+    /// A percent change; from $0 a percent can't be worked out, so the
+    /// change is shown in dollars instead.
+    ChangeLine? changeLine(
       double current,
       double? previous, {
       bool higherIsBetter = true,
     }) {
-      if (previous == null) return null;
-      final change = percentChange(current, previous);
-      if (change == null) return null;
+      if (previous == null) return null; // Nothing earlier to compare with
+      final percent = percentChange(current, previous);
+      final difference = current - previous;
+      final up = difference >= 0;
       return ChangeLine(
-        text: '${formatChange(change)} $vs',
-        up: change >= 0,
-        good: (change >= 0) == higherIsBetter,
+        text: percent == null
+            ? '${formatSignedDollars(difference)} $vs'
+            : '${formatChange(percent)} $vs',
+        up: up,
+        good: up == higherIsBetter,
       );
     }
 
@@ -2189,17 +2199,19 @@ class _CashFlowCardState extends State<CashFlowCard> {
         StatBlock(
           label: 'Total income',
           value: formatDollars(now.income),
-          change: percentLine(now.income, before?.income),
+          change: now.income == 0 && before?.income == 0
+              ? null
+              : changeLine(now.income, before?.income),
+          note: before == null ? null : 'No income in either period',
         ),
         const SizedBox(height: 20),
         StatBlock(
           label: 'Total expenses',
           value: formatDollars(now.expense),
-          change: percentLine(
-            now.expense,
-            before?.expense,
-            higherIsBetter: false,
-          ),
+          change: now.expense == 0 && before?.expense == 0
+              ? null
+              : changeLine(now.expense, before?.expense, higherIsBetter: false),
+          note: before == null ? null : 'No expenses in either period',
         ),
         const SizedBox(height: 20),
         StatBlock(
@@ -2217,6 +2229,12 @@ class _CashFlowCardState extends State<CashFlowCard> {
         StatBlock(
           label: 'Savings rate',
           value: rate == null ? '–' : formatPercent(rate),
+          // A rate needs income: say which period had none.
+          note: before == null
+              ? null
+              : rate == null
+              ? 'No income in this period'
+              : 'No income in $prior to compare',
           change: rateChange == null
               ? null
               : ChangeLine(

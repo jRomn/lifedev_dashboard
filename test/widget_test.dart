@@ -2,6 +2,7 @@ import 'dart:ui' show Size;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart' show ColoredBox;
+import 'package:material_ui/material_ui.dart' show MaterialApp, Scaffold;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -199,6 +200,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(DailyCashFlowChart), findsOneWidget);
     expect(find.text('Nov 21 – 27'), findsOneWidget);
+  });
+
+  testWidgets('MTD: income vs a payday-free stretch shows a dollar change', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    // Nov 1 – 30: no income. Dec 1 – 3: paid $1,000 on Dec 2.
+    final days = [
+      for (var d = 1; d <= 30; d++)
+        PeriodTotals(start: DateTime(2026, 11, d), income: 0, expense: 10),
+      for (var d = 1; d <= 3; d++)
+        PeriodTotals(
+          start: DateTime(2026, 12, d),
+          income: d == 2 ? 1000 : 0,
+          expense: 10,
+        ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CashFlowCard(months: const [], days: days),
+        ),
+      ),
+    );
+
+    // A percent from $0 can't be worked out, so the change is in dollars.
+    expect(find.text('+\$1,000.00 vs Nov 1 – 3'), findsOneWidget);
+    expect(find.text('No income in Nov 1 – 3 to compare'), findsOneWidget);
+    expect(find.text('No earlier data to compare'), findsNothing);
   });
 
   testWidgets('One month selector changes both cards in This month', (
