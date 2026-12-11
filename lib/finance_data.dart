@@ -816,10 +816,14 @@ FinanceSnapshot buildSnapshot(
       ?netWorthOn(DateTime(updatedOn.year, updatedOn.month - k + 1, 0)),
   ];
 
-  // THE LAST 7 DAYS
+  // EACH DAY from the 1st of last month to the newest record: enough for the
+  // last 7 days, and for this month vs the same days of last month.
   final days = <PeriodTotals>[];
-  for (var i = 6; i >= 0; i--) {
-    final day = DateTime(updatedOn.year, updatedOn.month, updatedOn.day - i);
+  for (
+    var day = DateTime(updatedOn.year, updatedOn.month - 1, 1);
+    !day.isAfter(updatedOn);
+    day = DateTime(day.year, day.month, day.day + 1)
+  ) {
     bool sameDay(DateTime d) =>
         d.year == day.year && d.month == day.month && d.day == day.day;
     days.add(

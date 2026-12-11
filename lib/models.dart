@@ -438,7 +438,7 @@ class FinanceSnapshot {
   final List<double> netWorthHistory; // Earlier month-ends, oldest first
   final Map<DateTime, MonthDetail> months; // Actual months, newest first
   final List<PeriodTotals> monthlyTotals; // Actual months, oldest first
-  final List<PeriodTotals> days; // The last 7 days, oldest first
+  final List<PeriodTotals> days; // Each day since the 1st of last month
   final DateTime projectionMonth; // The month being projected
   final MonthDetail projection; // Its projection, starting from today
   final DateTime updatedOn; // Date of the newest record

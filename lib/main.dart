@@ -2021,99 +2021,144 @@ class AccountsPlaceholder extends StatelessWidget {
 // SECTION 2: HOW I'M TRENDING
 // ============================================================
 
-/// Cash flow over a selectable range: four figures for that range,
-/// and a bar chart of the same periods.
+/// The ranges of the Cash flow card, with their standard short labels.
+enum CashFlowRange {
+  week('7D', 'Last 7 days'),
+  monthToDate('MTD', 'Month to date'),
+  threeMonths('3M', 'Last 3 months', months: 3),
+  sixMonths('6M', 'Last 6 months', months: 6),
+  oneYear('1Y', 'Last 12 months', months: 12),
+  threeYears('3Y', 'Last 3 years', months: 36);
+
+  const CashFlowRange(this.label, this.tooltip, {this.months = 0});
+  final String label; // On the button: "MTD"
+  final String tooltip; // On hover: "Month to date"
+  final int months; // How many months; 0 for the daily ranges
+}
+
+/// Cash flow over a selectable range: four figures for that range, each
+/// compared with the period just before it, and the chart that fits it.
 class CashFlowCard extends StatefulWidget {
   const CashFlowCard({super.key, required this.months, required this.days});
 
   final List<PeriodTotals> months; // Oldest first
-  final List<PeriodTotals> days; // Oldest first
+  final List<PeriodTotals> days; // Each day since the 1st of last month
 
   @override
   State<CashFlowCard> createState() => _CashFlowCardState();
 }
 
 class _CashFlowCardState extends State<CashFlowCard> {
-  static const _ranges = ['7d', 'Months', 'Year', '3 Years'];
-  String _range = 'Months'; // [STATE] Selected range
-
-  bool get _daily => _range == '7d';
-  List<PeriodTotals> get _source => _daily ? widget.days : widget.months;
-
-  /// How many periods to show. "Months" shows as many as fit.
-  int _countFor(double chartWidth) {
-    return switch (_range) {
-      '7d' => 7,
-      'Year' => 12,
-      '3 Years' => 36,
-      _ => (chartWidth / 36).floor(),
-    };
-  }
+  CashFlowRange _range = CashFlowRange.monthToDate; // [STATE] Selected range
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      // [LAYOUT] The width decides how many months fit
-      builder: (context, constraints) {
-        final textTheme = Theme.of(context).textTheme; // [STYLING]
-        final colors = Theme.of(context).colorScheme; // [STYLING]
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final days = widget.days;
 
-        final chartWidth = (constraints.maxWidth - 32) * 2 / 3;
-        final shown = lastN(_source, _countFor(chartWidth));
-        final earlier = previousN(_source, shown.length);
-        final now = RangeSummary(shown);
-        final before = earlier.isEmpty ? null : RangeSummary(earlier);
-        final rangeLabel = _daily
-            ? 'Last 7 days'
-            : 'Last ${shown.length} months';
+    // WHAT TO SHOW: the periods in range, the periods to compare with, and
+    // how to name both.
+    late final List<PeriodTotals> shown;
+    late final List<PeriodTotals> earlier;
+    late final String rangeText; // "Dec 1 – 11"
+    late final String vsText; // "vs Nov 1 – 11"
+    late final Widget chart;
+    // "Nov 1 – 27", "Nov 28 – Dec 4", "Oct – Dec 2026", "Jan 2024 – Dec 2026"
+    String daySpan(List<PeriodTotals> p) {
+      if (p.isEmpty) return '';
+      final (a, b) = (p.first.start, p.last.start);
+      final first = DateFormat('MMM d').format(a);
+      if (p.length == 1) return first;
+      return a.month == b.month
+          ? '$first – ${b.day}'
+          : '$first – ${DateFormat('MMM d').format(b)}';
+    }
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    String monthSpan(List<PeriodTotals> p) {
+      if (p.isEmpty) return '';
+      final (a, b) = (p.first.start, p.last.start);
+      if (p.length == 1) return DateFormat('MMM yyyy').format(a);
+      return a.year == b.year
+          ? '${DateFormat('MMM').format(a)} – ${DateFormat('MMM yyyy').format(b)}'
+          : '${DateFormat('MMM yyyy').format(a)} – '
+                '${DateFormat('MMM yyyy').format(b)}';
+    }
+
+    switch (_range) {
+      case CashFlowRange.week:
+        shown = lastN(days, 7);
+        earlier = previousN(days, shown.length);
+        rangeText = daySpan(shown);
+        vsText = 'vs prior 7 days';
+        chart = DailyCashFlowChart(days: shown);
+      case CashFlowRange.monthToDate:
+        final today = days.isEmpty ? DateTime.now() : days.last.start;
+        bool inMonth(PeriodTotals p, int monthsBack) =>
+            p.start.year == DateTime(today.year, today.month - monthsBack).year &&
+            p.start.month == DateTime(today.year, today.month - monthsBack).month;
+        shown = days.where((p) => inMonth(p, 0)).toList();
+        final lastMonth = days.where((p) => inMonth(p, 1)).toList();
+        // The fair comparison: the same days of last month, not all of it.
+        earlier = lastMonth.take(shown.length).toList();
+        rangeText = daySpan(shown);
+        vsText = earlier.isEmpty ? '' : 'vs ${daySpan(earlier)}';
+        chart = PaceChart(thisMonth: shown, lastMonth: lastMonth, today: today);
+      default:
+        shown = lastN(widget.months, _range.months);
+        earlier = previousN(widget.months, shown.length);
+        rangeText = monthSpan(shown);
+        vsText = 'vs prior ${shown.length} months';
+        chart = MirroredCashFlowChart(months: shown);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // HEADER: title, dates in range, range selector
+        Row(
           children: [
-            // HEADER: title, range description, range dropdown
-            Row(
-              children: [
-                const Expanded(child: CardTitle('Cash flow')),
-                Text(
-                  rangeLabel,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                AppDropdown<String>(
-                  value: _range,
-                  options: _ranges,
-                  labelOf: (range) => range,
-                  onChanged: (range) =>
-                      setState(() => _range = range), // [STATE]
-                ),
-              ],
+            const Expanded(child: CardTitle('Cash flow')),
+            Text(
+              rangeText,
+              style: textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
             ),
-            const SizedBox(height: 16),
-
-            // FIGURES | CHART
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(flex: 1, child: _figures(now, before)),
-                const SizedBox(width: 32),
-                Expanded(
-                  flex: 2,
-                  child: CashFlowChart(periods: shown, daily: _daily),
-                ),
-              ],
+            const SizedBox(width: 12),
+            SegmentedRange<CashFlowRange>(
+              value: _range,
+              options: CashFlowRange.values,
+              labelOf: (r) => r.label,
+              tooltipOf: (r) => r.tooltip,
+              onChanged: (r) => setState(() => _range = r), // [STATE]
             ),
           ],
-        );
-      },
+        ),
+        const SizedBox(height: 16),
+
+        // FIGURES | CHART
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              flex: 1,
+              child: _figures(
+                RangeSummary(shown),
+                earlier.isEmpty ? null : RangeSummary(earlier),
+                vsText,
+              ),
+            ),
+            const SizedBox(width: 32),
+            Expanded(flex: 2, child: chart),
+          ],
+        ),
+      ],
     );
   }
 
   /// The four figures for the shown range, compared with the range before it.
-  Widget _figures(RangeSummary now, RangeSummary? before) {
-    const vs = 'vs prior period';
-
+  Widget _figures(RangeSummary now, RangeSummary? before, String vs) {
     ChangeLine? percentLine(
       double current,
       double? previous, {
@@ -2185,181 +2230,519 @@ class _CashFlowCardState extends State<CashFlowCard> {
   }
 }
 
-/// Bar chart of the given periods. Monthly: one stacked bar per month,
-/// as tall as income. Daily: income and expense bars side by side.
-class CashFlowChart extends StatelessWidget {
-  const CashFlowChart({super.key, required this.periods, required this.daily});
+/// A row of small buttons where exactly one is selected: 7D · MTD · 3M…
+class SegmentedRange<T> extends StatelessWidget {
+  const SegmentedRange({
+    super.key,
+    required this.value,
+    required this.options,
+    required this.labelOf,
+    required this.onChanged,
+    this.tooltipOf,
+  });
 
-  final List<PeriodTotals> periods; // Oldest first
-  final bool daily;
+  final T value; // The selected option
+  final List<T> options;
+  final String Function(T option) labelOf; // Short label on the button
+  final String Function(T option)? tooltipOf; // Full name on hover
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(appRadius),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final option in options)
+            Tooltip(
+              message: tooltipOf?.call(option) ?? '',
+              waitDuration: const Duration(milliseconds: 400),
+              child: _segment(context, option, colors, textTheme),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _segment(
+    BuildContext context,
+    T option,
+    ColorScheme colors,
+    TextTheme textTheme,
+  ) {
+    final selected = option == value;
+    return Material(
+      // [STYLING] The selected segment is a raised chip; the rest are flat
+      color: selected ? colors.surface : Colors.transparent,
+      elevation: selected ? 1 : 0,
+      borderRadius: BorderRadius.circular(appRadius - 2),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(appRadius - 2),
+        onTap: () => onChanged(option),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Text(
+            labelOf(option),
+            style: textTheme.labelMedium?.copyWith(
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              color: selected ? colors.onSurface : colors.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shared look for the cash flow charts: labels under the bars, in muted text.
+Widget _axisLabel(BuildContext context, String text) {
+  final textTheme = Theme.of(context).textTheme; // [STYLING]
+  final colors = Theme.of(context).colorScheme; // [STYLING]
+  return Padding(
+    padding: const EdgeInsets.only(top: 6),
+    child: Text(
+      text,
+      style: textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+    ),
+  );
+}
+
+const _chartHeight = 220.0; // [LAYOUT] Same height for every range
+const _tooltipText = TextStyle(color: Colors.white, fontSize: 11);
+
+/// 7D: income and expense bars side by side for each day.
+class DailyCashFlowChart extends StatelessWidget {
+  const DailyCashFlowChart({super.key, required this.days});
+
+  final List<PeriodTotals> days; // Oldest first
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // LEGEND
         Wrap(
           spacing: 12,
-          runSpacing: 4,
-          children: daily
-              ? [
-                  LegendItem(color: AppColors.income, label: 'Income'),
-                  LegendItem(color: AppColors.expense, label: 'Expenses'),
-                  LegendItem(
-                    color: AppColors.savings,
-                    label: 'Net Cash Flow',
-                    enabled: false, // Not meaningful per day
-                  ),
-                ]
-              : [
-                  LegendItem(color: AppColors.expense, label: 'Expenses'),
-                  LegendItem(color: AppColors.savings, label: 'Net Cash Flow'),
-                  LegendItem(color: AppColors.deficit, label: 'Deficit'),
-                ],
+          children: [
+            LegendItem(color: AppColors.income, label: 'Income'),
+            LegendItem(color: AppColors.expense, label: 'Expenses'),
+          ],
         ),
         const SizedBox(height: 16),
-
-        // CHART
         SizedBox(
-          height: 220,
+          height: _chartHeight,
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final slot = constraints.maxWidth / periods.length; // Per bar
-              return BarChart(_chartData(context, slot));
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// The label under each bar. Long ranges label only each January.
-  String _label(PeriodTotals period) {
-    if (daily) return DateFormat('EEE').format(period.start); // Thu
-    if (periods.length > 18) {
-      return period.start.month == 1 ? '${period.start.year}' : '';
-    }
-    return DateFormat('MMM').format(period.start); // Jan
-  }
-
-  /// The text shown when hovering over a bar.
-  String _tooltip(PeriodTotals period) {
-    final title = daily
-        ? DateFormat('EEE, MMM d').format(period.start)
-        : DateFormat('MMM yyyy').format(period.start);
-    return [
-      title,
-      'Income ${formatDollars(period.income)}',
-      'Expenses ${formatDollars(period.expense)}',
-      if (!daily) 'Net Cash Flow ${formatDollars(period.netCashFlow)}',
-    ].join('\n');
-  }
-
-  BarChartData _chartData(BuildContext context, double slot) {
-    final colors = Theme.of(context).colorScheme; // [STYLING]
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-
-    return BarChartData(
-      alignment: BarChartAlignment.spaceAround,
-      gridData: const FlGridData(drawVerticalLine: false),
-      borderData: FlBorderData(show: false),
-      titlesData: FlTitlesData(
-        topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-        rightTitles: const AxisTitles(
-          sideTitles: SideTitles(showTitles: false),
-        ),
-        leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-        bottomTitles: AxisTitles(
-          sideTitles: SideTitles(
-            showTitles: true,
-            reservedSize: 24,
-            getTitlesWidget: (value, meta) {
-              final index = value.toInt();
-              if (index < 0 || index >= periods.length) {
-                return const SizedBox.shrink();
-              }
-              return Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  _label(periods[index]),
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
+              final slot = constraints.maxWidth / math.max(1, days.length);
+              final width = (slot * 0.3).clamp(3.0, 16.0).toDouble();
+              return BarChart(
+                BarChartData(
+                  alignment: BarChartAlignment.spaceAround,
+                  gridData: const FlGridData(drawVerticalLine: false),
+                  borderData: FlBorderData(show: false),
+                  titlesData: FlTitlesData(
+                    topTitles: const AxisTitles(),
+                    rightTitles: const AxisTitles(),
+                    leftTitles: const AxisTitles(),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 24,
+                        getTitlesWidget: (value, meta) {
+                          final i = value.toInt();
+                          if (i < 0 || i >= days.length) {
+                            return const SizedBox.shrink();
+                          }
+                          return _axisLabel(
+                            context,
+                            DateFormat('EEE').format(days[i].start),
+                          );
+                        },
+                      ),
+                    ),
                   ),
+                  barTouchData: BarTouchData(
+                    touchTooltipData: BarTouchTooltipData(
+                      getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                        final day = days[group.x];
+                        return BarTooltipItem(
+                          [
+                            DateFormat('EEE, MMM d').format(day.start),
+                            'Income ${formatDollars(day.income)}',
+                            'Expenses ${formatDollars(day.expense)}',
+                          ].join('\n'),
+                          _tooltipText,
+                        );
+                      },
+                    ),
+                  ),
+                  barGroups: [
+                    for (final (i, day) in days.indexed)
+                      BarChartGroupData(
+                        x: i,
+                        barsSpace: 3,
+                        barRods: [
+                          BarChartRodData(
+                            toY: day.income,
+                            color: AppColors.income,
+                            width: width,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                          BarChartRodData(
+                            toY: day.expense,
+                            color: AppColors.expense,
+                            width: width,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ],
+                      ),
+                  ],
                 ),
               );
             },
           ),
         ),
-      ),
-      barTouchData: BarTouchData(
-        touchTooltipData: BarTouchTooltipData(
-          getTooltipItem: (group, groupIndex, rod, rodIndex) => BarTooltipItem(
-            _tooltip(periods[group.x]),
-            const TextStyle(color: Colors.white, fontSize: 11),
-          ),
-        ),
-      ),
-      barGroups: [
-        for (var i = 0; i < periods.length; i++)
-          daily
-              ? _dayGroup(i, periods[i], slot)
-              : _monthGroup(i, periods[i], slot),
       ],
     );
   }
+}
 
-  /// One month: a single bar, as tall as income, split into expenses and net.
-  BarChartGroupData _monthGroup(int x, PeriodTotals period, double slot) {
-    final surplus = period.income >= period.expense;
-    return BarChartGroupData(
-      x: x,
-      barRods: [
-        BarChartRodData(
-          toY: surplus ? period.income : period.expense,
-          width: (slot * 0.6).clamp(3.0, 28.0).toDouble(),
-          color: AppColors.expense,
-          borderRadius: BorderRadius.circular(2),
-          rodStackItems: surplus
-              ? [
-                  BarChartRodStackItem(0, period.expense, AppColors.expense),
-                  BarChartRodStackItem(
-                    period.expense,
-                    period.income,
-                    AppColors.savings,
+/// 3M to 3Y: income rises above the zero line, expenses drop below it, and
+/// a line follows the net cash flow. Hovering a month shows its savings rate.
+class MirroredCashFlowChart extends StatelessWidget {
+  const MirroredCashFlowChart({super.key, required this.months});
+
+  final List<PeriodTotals> months; // Oldest first
+
+  /// The label under each bar. Long ranges label only each January.
+  String _label(DateTime month) {
+    if (months.length > 18) return month.month == 1 ? '${month.year}' : '';
+    return DateFormat('MMM').format(month);
+  }
+
+  /// What hovering a month shows, savings rate included.
+  String _tooltip(PeriodTotals m) {
+    final rate = m.income > 0 ? m.netCashFlow / m.income * 100 : null;
+    return [
+      DateFormat('MMM yyyy').format(m.start),
+      'Income ${formatDollars(m.income)}',
+      'Expenses ${formatDollars(m.expense)}',
+      'Net cash flow ${formatDollars(m.netCashFlow)}',
+      'Savings rate ${rate == null ? '–' : formatPercent(rate)}',
+    ].join('\n');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final n = months.length;
+
+    // One scale for the bars and the line, with room above and below.
+    var top = 1.0, bottom = -1.0;
+    for (final m in months) {
+      top = math.max(top, math.max(m.income, m.netCashFlow));
+      bottom = math.min(bottom, math.min(-m.expense, m.netCashFlow));
+    }
+    final maxY = top * 1.12, minY = bottom * 1.12;
+
+    // Both charts leave the same 24 px for labels, so they line up.
+    const noTitles = AxisTitles();
+    final hiddenBottom = AxisTitles(
+      sideTitles: SideTitles(
+        showTitles: true,
+        reservedSize: 24,
+        getTitlesWidget: (value, meta) => const SizedBox.shrink(),
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 12,
+          children: [
+            LegendItem(color: AppColors.income, label: 'Income'),
+            LegendItem(color: AppColors.expense, label: 'Expenses'),
+            LegendItem(color: AppColors.savings, label: 'Net cash flow'),
+          ],
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          height: _chartHeight,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final slot = constraints.maxWidth / math.max(1, n);
+              return Stack(
+                fit: StackFit.expand, // [LAYOUT] Both charts fill the box
+                children: [
+                  // THE BARS: one per month, from −expenses up to +income
+                  BarChart(
+                    BarChartData(
+                      minY: minY,
+                      maxY: maxY,
+                      alignment: BarChartAlignment.spaceAround,
+                      gridData: const FlGridData(show: false),
+                      borderData: FlBorderData(show: false),
+                      extraLinesData: ExtraLinesData(
+                        horizontalLines: [
+                          HorizontalLine(
+                            y: 0,
+                            color: colors.outlineVariant,
+                            strokeWidth: 1,
+                          ),
+                        ],
+                      ),
+                      titlesData: FlTitlesData(
+                        topTitles: noTitles,
+                        rightTitles: noTitles,
+                        leftTitles: noTitles,
+                        bottomTitles: AxisTitles(
+                          sideTitles: SideTitles(
+                            showTitles: true,
+                            reservedSize: 24,
+                            getTitlesWidget: (value, meta) {
+                              final i = value.toInt();
+                              if (i < 0 || i >= n) {
+                                return const SizedBox.shrink();
+                              }
+                              return _axisLabel(
+                                context,
+                                _label(months[i].start),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      barTouchData: BarTouchData(
+                        touchTooltipData: BarTouchTooltipData(
+                          getTooltipItem: (group, groupIndex, rod, rodIndex) =>
+                              BarTooltipItem(
+                                _tooltip(months[group.x]),
+                                _tooltipText,
+                                textAlign: TextAlign.left,
+                              ),
+                        ),
+                      ),
+                      barGroups: [
+                        for (final (i, m) in months.indexed)
+                          BarChartGroupData(
+                            x: i,
+                            barRods: [
+                              BarChartRodData(
+                                fromY: -m.expense,
+                                toY: m.income,
+                                width: (slot * 0.5).clamp(3.0, 28.0).toDouble(),
+                                color: AppColors.income,
+                                borderRadius: BorderRadius.circular(2),
+                                rodStackItems: [
+                                  BarChartRodStackItem(
+                                    -m.expense,
+                                    0,
+                                    AppColors.expense,
+                                  ),
+                                  BarChartRodStackItem(
+                                    0,
+                                    m.income,
+                                    AppColors.income,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
                   ),
-                ]
-              : [
-                  BarChartRodStackItem(0, period.income, AppColors.expense),
-                  BarChartRodStackItem(
-                    period.income,
-                    period.expense,
-                    AppColors.deficit,
+
+                  // THE NET LINE, drawn on top. Month i sits at the middle of
+                  // slot i, as the bars do. It ignores the pointer, so hovering
+                  // reaches the bars below.
+                  IgnorePointer(
+                    child: LineChart(
+                      LineChartData(
+                        minX: -0.5,
+                        maxX: n - 0.5,
+                        minY: minY,
+                        maxY: maxY,
+                        gridData: const FlGridData(show: false),
+                        borderData: FlBorderData(show: false),
+                        lineTouchData: LineTouchData(enabled: false),
+                        titlesData: FlTitlesData(
+                          topTitles: noTitles,
+                          rightTitles: noTitles,
+                          leftTitles: noTitles,
+                          bottomTitles: hiddenBottom,
+                        ),
+                        lineBarsData: [
+                          LineChartBarData(
+                            spots: [
+                              for (final (i, m) in months.indexed)
+                                FlSpot(i.toDouble(), m.netCashFlow),
+                            ],
+                            color: AppColors.savings,
+                            barWidth: 2,
+                            preventCurveOverShooting: true,
+                            isCurved: n > 2,
+                            dotData: FlDotData(show: n <= 18),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
+              );
+            },
+          ),
         ),
       ],
     );
   }
+}
 
-  /// One day: income and expense bars side by side.
-  BarChartGroupData _dayGroup(int x, PeriodTotals period, double slot) {
-    final width = (slot * 0.3).clamp(3.0, 16.0).toDouble();
-    return BarChartGroupData(
-      x: x,
-      barsSpace: 3,
-      barRods: [
-        BarChartRodData(
-          toY: period.income,
-          color: AppColors.income,
-          width: width,
-          borderRadius: BorderRadius.circular(2),
+/// MTD: running spending this month against last month on the same day,
+/// with income so far and a marker on today.
+class PaceChart extends StatelessWidget {
+  const PaceChart({
+    super.key,
+    required this.thisMonth,
+    required this.lastMonth,
+    required this.today,
+  });
+
+  final List<PeriodTotals> thisMonth; // Day 1 to today
+  final List<PeriodTotals> lastMonth; // All of last month
+  final DateTime today;
+
+  /// Running totals: [10, 5, 20] → spots at days 1, 2, 3 of 10, 15, 35.
+  static List<FlSpot> _running(
+    List<PeriodTotals> days,
+    double Function(PeriodTotals) amountOf,
+  ) {
+    var total = 0.0;
+    return [
+      for (final d in days)
+        FlSpot(d.start.day.toDouble(), total += amountOf(d)),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final daysInMonth = DateTime(today.year, today.month + 1, 0).day;
+
+    // Each series: its running totals, name, and color. Empty ones are left
+    // out (no last month yet), so the tooltip names follow the lines drawn.
+    final series = [
+      (_running(thisMonth, (d) => d.expense), 'This month', AppColors.expense),
+      (_running(lastMonth, (d) => d.expense), 'Last month', colors.outline),
+      (_running(thisMonth, (d) => d.income), 'Income so far', AppColors.income),
+    ].where((s) => s.$1.isNotEmpty).toList();
+
+    var top = 1.0;
+    for (final (spots, _, _) in series) {
+      for (final spot in spots) {
+        top = math.max(top, spot.y);
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 12,
+          children: [
+            for (final (_, name, color) in series)
+              LegendItem(color: color, label: name),
+          ],
         ),
-        BarChartRodData(
-          toY: period.expense,
-          color: AppColors.expense,
-          width: width,
-          borderRadius: BorderRadius.circular(2),
+        const SizedBox(height: 16),
+        SizedBox(
+          height: _chartHeight,
+          child: LineChart(
+            LineChartData(
+              minX: 1,
+              maxX: daysInMonth.toDouble(),
+              minY: 0,
+              maxY: top * 1.12,
+              gridData: const FlGridData(drawVerticalLine: false),
+              borderData: FlBorderData(show: false),
+              extraLinesData: ExtraLinesData(
+                verticalLines: [
+                  VerticalLine(
+                    x: today.day.toDouble(),
+                    color: colors.outline,
+                    strokeWidth: 1,
+                    dashArray: [2, 3],
+                    label: VerticalLineLabel(
+                      show: true,
+                      alignment: Alignment.topRight,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                      labelResolver: (_) => 'Today',
+                    ),
+                  ),
+                ],
+              ),
+              titlesData: FlTitlesData(
+                topTitles: const AxisTitles(),
+                rightTitles: const AxisTitles(),
+                leftTitles: const AxisTitles(),
+                bottomTitles: AxisTitles(
+                  sideTitles: SideTitles(
+                    showTitles: true,
+                    reservedSize: 24,
+                    interval: 1,
+                    getTitlesWidget: (value, meta) {
+                      final day = value.toInt();
+                      // Label the 1st, each week, and the last day.
+                      if (day != 1 && day % 7 != 1 && day != daysInMonth) {
+                        return const SizedBox.shrink();
+                      }
+                      return _axisLabel(
+                        context,
+                        DateFormat('MMM d').format(
+                          DateTime(today.year, today.month, day),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              lineTouchData: LineTouchData(
+                touchTooltipData: LineTouchTooltipData(
+                  getTooltipItems: (touched) => [
+                    for (final t in touched)
+                      LineTooltipItem(
+                        '${series[t.barIndex].$2} ${formatDollars(t.y)}',
+                        _tooltipText,
+                      ),
+                  ],
+                ),
+              ),
+              lineBarsData: [
+                for (final (spots, name, color) in series)
+                  LineChartBarData(
+                    spots: spots,
+                    color: color,
+                    // Last month: a thin dashed line, for reference.
+                    barWidth: name == 'Last month' ? 1.5 : 2.5,
+                    dashArray: name == 'Last month' ? [4, 3] : null,
+                    // Income arrives on paydays, so it rises in steps.
+                    isStepLineChart: name == 'Income so far',
+                    dotData: const FlDotData(show: false),
+                  ),
+              ],
+            ),
+          ),
         ),
       ],
     );

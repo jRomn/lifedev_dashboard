@@ -169,13 +169,18 @@ final sampleMonthlyTotals = [
     ),
 ];
 
-/// Sample totals for the last 7 days. Payday (Nov 20) is the only income.
+/// Sample daily totals from Oct 1 to Nov 27. Paydays: the 12th and the 26th.
 final sampleDays = [
-  for (var i = 0; i < 7; i++)
+  for (
+    var day = DateTime(2026, 10, 1);
+    !day.isAfter(sampleUpdatedOn);
+    day = DateTime(day.year, day.month, day.day + 1)
+  )
     PeriodTotals(
-      start: DateTime(2026, 11, 19 + i),
-      income: i == 1 ? 2405.16 : 0.0,
-      expense: const [45.20, 120.00, 18.75, 310.40, 62.10, 0.0, 88.90][i],
+      start: day,
+      income: day.day == 12 || day.day == 26 ? 2405.16 : 0.0,
+      expense: const [45.20, 120.00, 18.75, 310.40, 62.10, 0.0, 88.90][
+          day.day % 7],
     ),
 ];
 

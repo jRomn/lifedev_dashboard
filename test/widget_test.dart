@@ -180,21 +180,25 @@ void main() {
   });
 
 
-  testWidgets('Cash flow range switches figures and chart to daily', (
+  testWidgets('Cash flow: MTD by default, and each range has its chart', (
     tester,
   ) async {
     await pumpApp(tester);
 
-    expect(find.text('Deficit'), findsOneWidget);
+    // MTD: the pace chart, compared with the same days of last month.
+    expect(find.byType(PaceChart), findsOneWidget);
+    expect(find.text('Nov 1 – 27'), findsOneWidget);
+    expect(find.textContaining('vs Oct 1 – 27'), findsWidgets);
 
-    await tester.tap(find.text('Months'));
+    await tester.tap(find.text('3M'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('7d').last);
-    await tester.pumpAndSettle();
+    expect(find.byType(MirroredCashFlowChart), findsOneWidget);
+    expect(find.textContaining('vs prior 3 months'), findsWidgets);
 
-    expect(find.text('Last 7 days'), findsOneWidget);
-    expect(find.text('Deficit'), findsNothing);
-    expect(find.text('Income'), findsOneWidget);
+    await tester.tap(find.text('7D'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DailyCashFlowChart), findsOneWidget);
+    expect(find.text('Nov 21 – 27'), findsOneWidget);
   });
 
   testWidgets('One month selector changes both cards in This month', (
@@ -474,7 +478,7 @@ void main() {
       DateTime(2026, 11, 12), // Paid; the next one (Nov 26) is before Nov 27
     ]);
 
-    expect(data.days.length, 7);
+    expect(data.days.length, 58); // Oct 1 to Nov 27
     expect(data.updatedOn, DateTime(2026, 11, 27));
   });
 
