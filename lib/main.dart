@@ -13,8 +13,8 @@
 // (textTheme.titleMedium…, no hand-set font weights or letter spacing), and
 // the theme's color roles (colorScheme.primary…). Custom drawing is only for
 // what Material doesn't provide, such as charts.
-// Exceptions you chose: the compact month dropdown (AppDropdown) and the
-// bone-white background.
+// Exceptions you chose: the compact month dropdown (AppDropdown), and
+// neutral off-white surfaces (no seed-color tint; see appColorScheme).
 // ============================================================
 
 import 'dart:math' as math; // max(), for the asset bar's widths
@@ -39,8 +39,32 @@ void main() {
 // DESIGN TOKENS: values defined once and shared across the app
 // ============================================================
 
-/// Bone white: the page background (your choice; a warm off-white).
-const boneWhite = Color(0xFFF8F5EE);
+/// The app's color scheme: teal accents from Material's standard scheme,
+/// and neutral surfaces (off-white page, gray cards and lines) from
+/// Material's monochrome scheme, so backgrounds have no green tint.
+ColorScheme appColorScheme() {
+  final accents = ColorScheme.fromSeed(seedColor: Colors.teal);
+  final neutral = ColorScheme.fromSeed(
+    seedColor: Colors.teal,
+    dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
+  );
+  return accents.copyWith(
+    surface: neutral.surface, // Off-white
+    onSurface: neutral.onSurface,
+    onSurfaceVariant: neutral.onSurfaceVariant,
+    surfaceDim: neutral.surfaceDim,
+    surfaceBright: neutral.surfaceBright,
+    surfaceContainerLowest: neutral.surfaceContainerLowest,
+    surfaceContainerLow: neutral.surfaceContainerLow,
+    surfaceContainer: neutral.surfaceContainer,
+    surfaceContainerHigh: neutral.surfaceContainerHigh,
+    surfaceContainerHighest: neutral.surfaceContainerHighest,
+    outline: neutral.outline,
+    outlineVariant: neutral.outlineVariant,
+    inverseSurface: neutral.inverseSurface,
+    onInverseSurface: neutral.onInverseSurface,
+  );
+}
 
 /// Material 3 "custom colors": meanings the color scheme has no role for.
 /// Generated the Material way, as a tonal palette from a source color.
@@ -204,12 +228,8 @@ class LifeDevApp extends StatelessWidget {
       title: 'LifeDev Dashboard', // [SETUP] Name shown in the Windows title bar
       debugShowCheckedModeBanner: false, // [SETUP] Hide the "DEBUG" ribbon
       theme: ThemeData(
-        // [STYLING] Material 3's standard color scheme, built from one seed,
-        // with a bone-white page background
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.teal,
-          surface: boneWhite,
-        ),
+        // [STYLING] Material 3 scheme: teal accents, neutral off-white surfaces
+        colorScheme: appColorScheme(),
         extensions: [CustomColors.generate(Brightness.light)],
       ),
       home: HomeShell(loadFromDisk: loadFromDisk), // The app frame
