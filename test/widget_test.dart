@@ -2,7 +2,8 @@ import 'dart:ui' show Size;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart' show ColoredBox;
-import 'package:material_ui/material_ui.dart' show MaterialApp, Scaffold;
+import 'package:material_ui/material_ui.dart'
+    show DropdownMenu, MaterialApp, MenuItemButton, Scaffold;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -14,6 +15,17 @@ Future<void> pumpApp(WidgetTester tester) async {
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset); // Restore the default size after each test
   await tester.pumpWidget(const LifeDevApp());
+}
+
+/// Opens the month menu (a Material DropdownMenu) and picks [label].
+Future<void> pickMonth(WidgetTester tester, String label) async {
+  final menu = find.byType(DropdownMenu<DateTime>).first;
+  await tester.ensureVisible(menu);
+  await tester.pumpAndSettle();
+  await tester.tap(menu);
+  await tester.pumpAndSettle();
+  await tester.tap(find.widgetWithText(MenuItemButton, label).last);
+  await tester.pumpAndSettle();
 }
 
 /// Opens the sidebar, then chooses a screen by its name.
@@ -84,9 +96,9 @@ void main() {
     expect(find.text('Dashboard'), findsOneWidget);
     expect(find.textContaining('Updated'), findsOneWidget);
 
-    expect(find.text('WHERE I STAND'), findsOneWidget);
-    expect(find.text("HOW I'M TRENDING"), findsOneWidget);
-    expect(find.text('THIS MONTH'), findsOneWidget);
+    expect(find.widgetWithText(SectionHeader, 'Where I stand'), findsOneWidget);
+    expect(find.widgetWithText(SectionHeader, "How I'm trending"), findsOneWidget);
+    expect(find.widgetWithText(SectionHeader, 'This month'), findsOneWidget);
 
     expect(find.text('Net worth'), findsOneWidget);
     expect(find.text('Available now'), findsOneWidget);
@@ -154,12 +166,7 @@ void main() {
     expect(find.textContaining('projected'), findsNothing);
 
     // October: a finished month.
-    final november = formatMonthLabel(DateTime(2026, 11));
-    final october = formatMonthLabel(DateTime(2026, 10));
-    await tester.tap(find.text(november));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(october).last);
-    await tester.pumpAndSettle();
+    await pickMonth(tester, formatMonthLabel(DateTime(2026, 10)));
     expect(find.text('Statement'), findsOneWidget);
     expect(find.textContaining(RegExp(r'Starting balance\s+Sep 30$')), findsOneWidget);
     expect(find.textContaining(RegExp(r'Available balance\s+Oct 31$')), findsOneWidget);
@@ -250,15 +257,7 @@ void main() {
   ) async {
     await pumpApp(tester);
 
-    final november = formatMonthLabel(DateTime(2026, 11));
-    final october = formatMonthLabel(DateTime(2026, 10));
-
-    await tester.ensureVisible(find.text(november));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(november));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(october).last);
-    await tester.pumpAndSettle();
+    await pickMonth(tester, formatMonthLabel(DateTime(2026, 10)));
 
     // October's sample spending: Spent $1,786.65; all expenses $4,802.40.
     expect(find.text('\$1,786.65'), findsOneWidget);

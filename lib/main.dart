@@ -7,6 +7,13 @@
 // [CONTENT]   What the user actually sees
 // [STYLING]   How it looks (colors, fonts, sizes)
 // ============================================================
+// STYLE RULE: the look comes from Material 3 and the Flutter / Google
+// libraries, not from custom styling. Use Material components (Card,
+// SegmentedButton, DropdownMenu, IconButton…), the theme's type scale
+// (textTheme.titleMedium…, no hand-set font weights or letter spacing), and
+// the theme's color roles (colorScheme.primary…). Custom drawing is only for
+// what Material doesn't provide, such as charts.
+// ============================================================
 
 import 'dart:math' as math; // max(), for the asset bar's widths
 
@@ -29,9 +36,6 @@ void main() {
 // ============================================================
 // DESIGN TOKENS: values defined once and shared across the app
 // ============================================================
-
-/// Corner radius used across the app, for a consistent look.
-const appRadius = 8.0;
 
 /// Semantic colors: each meaning has one color everywhere in the app.
 abstract final class AppColors {
@@ -141,12 +145,8 @@ class LifeDevApp extends StatelessWidget {
       title: 'LifeDev Dashboard', // [SETUP] Name shown in the Windows title bar
       debugShowCheckedModeBanner: false, // [SETUP] Hide the "DEBUG" ribbon
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.teal,
-          surface: Colors.white, // [STYLING] White backgrounds
-          dynamicSchemeVariant:
-              DynamicSchemeVariant.monochrome, // [STYLING] Gray accents
-        ),
+        // [STYLING] Material 3's standard color scheme, built from one seed
+        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
       ),
       home: HomeShell(loadFromDisk: loadFromDisk), // The app frame
     );
@@ -877,10 +877,11 @@ class WaterfallChart extends StatelessWidget {
                                     Text(step.label, style: muted),
                                     Text(
                                       '${signs[i]}${_short(step.amount)}',
-                                      style: textTheme.labelSmall?.copyWith(
-                                        fontWeight: strong
-                                            ? FontWeight.w600
-                                            : FontWeight.w400,
+                                      style:
+                                          (strong
+                                                  ? textTheme.labelMedium
+                                                  : textTheme.labelSmall)
+                                              ?.copyWith(
                                         color: step.kind == FlowKind.change
                                             ? barColors[i]
                                             : null,
@@ -1245,12 +1246,10 @@ class StatementRow extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final style = large
-        ? textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w600,
-          ) // Bigger and bold
+        ? textTheme.titleMedium // Headline balances
         : bold
-        ? textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600) // Bold
-        : textTheme.bodyMedium; // Regular
+        ? textTheme.titleSmall // Subtotals
+        : textTheme.bodyMedium; // Regular lines
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
     return Padding(
@@ -1412,16 +1411,11 @@ class PageHeader extends StatelessWidget {
             Expanded(
               child: Text(
                 title,
-                style: textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+                style: textTheme.headlineSmall,
               ),
             ),
             if (data.isSample) ...[
-              Text(
-                'Sample data',
-                style: muted?.copyWith(fontWeight: FontWeight.w600),
-              ),
+              const Chip(label: Text('Sample data')),
               const SizedBox(width: 12),
             ],
             // Sync status: "Synced 10:42 AM", or "Not synced" (see notices)
@@ -1449,7 +1443,7 @@ class PageHeader extends StatelessWidget {
   }
 }
 
-/// A soft box listing problems found in the data files.
+/// A filled card listing problems found in the data files.
 class DataNotices extends StatelessWidget {
   const DataNotices({super.key, required this.notices});
 
@@ -1461,14 +1455,11 @@ class DataNotices extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
 
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.amber.shade50, // [STYLING] Gentle, not alarming
-        borderRadius: BorderRadius.circular(appRadius),
-        border: Border.all(color: Colors.amber.shade200),
-      ),
-      child: Column(
+    return Card.filled(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final notice in notices.take(_maxShown))
@@ -1482,12 +1473,13 @@ class DataNotices extends StatelessWidget {
               style: textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic),
             ),
         ],
+        ),
       ),
     );
   }
 }
 
-/// A small, quiet header above each Dashboard section.
+/// The header above each Dashboard section.
 class SectionHeader extends StatelessWidget {
   const SectionHeader(this.title, {super.key});
 
@@ -1501,12 +1493,8 @@ class SectionHeader extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Text(
-        title.toUpperCase(),
-        style: textTheme.labelMedium?.copyWith(
-          color: colors.onSurfaceVariant,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 1.2, // [STYLING] Spaced-out capitals
-        ),
+        title,
+        style: textTheme.titleLarge?.copyWith(color: colors.onSurfaceVariant),
       ),
     );
   }
@@ -1522,14 +1510,13 @@ class CardTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text,
-      style: Theme.of(context).textTheme.titleMedium
-          ?.copyWith(fontWeight: FontWeight.w600),
+      style: Theme.of(context).textTheme.titleMedium,
     );
   }
 }
 
-/// A white, rounded card with a soft shadow: the standard container
-/// for every Dashboard widget.
+/// The container for every Dashboard widget: Material 3's outlined card,
+/// with the standard 16 px of padding inside.
 class AppCard extends StatelessWidget {
   const AppCard({super.key, required this.child});
 
@@ -1537,28 +1524,14 @@ class AppCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme; // [STYLING]
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(appRadius),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.5)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.06),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: child,
+    return Card.outlined(
+      margin: EdgeInsets.zero, // [LAYOUT] Spacing comes from the page
+      child: Padding(padding: const EdgeInsets.all(16), child: child),
     );
   }
 }
 
-/// A small, rounded dropdown, used for every dropdown in the app.
+/// A list to pick one option from: Material 3's DropdownMenu.
 class AppDropdown<T> extends StatelessWidget {
   const AppDropdown({
     super.key,
@@ -1575,37 +1548,19 @@ class AppDropdown<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme; // [STYLING]
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(appRadius),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          value: value,
-          isDense: true,
-          icon: Icon(
-            Icons.keyboard_arrow_down_rounded,
-            size: 18,
-            color: colors.onSurfaceVariant,
-          ),
-          style: textTheme.labelMedium?.copyWith(color: colors.onSurface),
-          borderRadius: BorderRadius.circular(appRadius),
-          dropdownColor: colors.surfaceContainer,
-          focusColor: Colors.transparent,
-          items: [
-            for (final option in options)
-              DropdownMenuItem(value: option, child: Text(labelOf(option))),
-          ],
-          onChanged: (option) {
-            if (option != null) onChanged(option);
-          },
-        ),
-      ),
+    return DropdownMenu<T>(
+      // A new key when the value changes from outside (the month arrows),
+      // so the menu shows the new selection.
+      key: ValueKey(value),
+      initialSelection: value,
+      requestFocusOnTap: false, // [STATE] Pick from the list; no typing
+      dropdownMenuEntries: [
+        for (final option in options)
+          DropdownMenuEntry(value: option, label: labelOf(option)),
+      ],
+      onSelected: (option) {
+        if (option != null) onChanged(option);
+      },
     );
   }
 }
@@ -1630,11 +1585,7 @@ class LegendItem extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
+          Icon(Icons.circle, size: 10, color: color),
           const SizedBox(width: 6),
           Text(label, style: Theme.of(context).textTheme.labelSmall),
         ],
@@ -1711,7 +1662,7 @@ class StatBlock extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           value,
-          style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+          style: textTheme.headlineSmall,
         ),
         const SizedBox(height: 4),
         change ??
@@ -1789,10 +1740,8 @@ class NetWorthSummary extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
-    final bold = textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600);
-    final headline = textTheme.headlineMedium?.copyWith(
-      fontWeight: FontWeight.w600,
-    );
+    final bold = textTheme.labelLarge; // Amounts in the small print
+    final headline = textTheme.headlineMedium;
 
     final netWorth = netWorthOf(accounts);
     final available = availableNow(accounts);
@@ -1822,12 +1771,9 @@ class NetWorthSummary extends StatelessWidget {
                       ),
               ),
             ),
-            Container(
-              // [LAYOUT] A thin divider between the two figures
-              width: 1,
+            const SizedBox(
               height: 56,
-              margin: const EdgeInsets.symmetric(horizontal: 16),
-              color: colors.outlineVariant,
+              child: VerticalDivider(width: 33), // Between the two figures
             ),
             Expanded(
               child: HeadlineFigure(
@@ -1973,14 +1919,7 @@ class AssetBar extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: colorOf(group),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
+                  Icon(Icons.circle, size: 10, color: colorOf(group)),
                   const SizedBox(width: 6),
                   Text(
                     '${group.label} ${formatShortDollars(amount)}',
@@ -2151,12 +2090,20 @@ class _CashFlowCardState extends State<CashFlowCard> {
               ),
             ),
             const SizedBox(width: 12),
-            SegmentedRange<CashFlowRange>(
-              value: _range,
-              options: CashFlowRange.values,
-              labelOf: (r) => r.label,
-              tooltipOf: (r) => r.tooltip,
-              onChanged: (r) => setState(() => _range = r), // [STATE]
+            SegmentedButton<CashFlowRange>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              segments: [
+                for (final r in CashFlowRange.values)
+                  ButtonSegment(
+                    value: r,
+                    label: Text(r.label),
+                    tooltip: r.tooltip, // "Month to date"
+                  ),
+              ],
+              selected: {_range},
+              onSelectionChanged: (picked) =>
+                  setState(() => _range = picked.first), // [STATE]
             ),
           ],
         ),
@@ -2287,78 +2234,6 @@ class _CashFlowCardState extends State<CashFlowCard> {
                 ),
         ),
       ],
-    );
-  }
-}
-
-/// A row of small buttons where exactly one is selected: 7D · MTD · 3M…
-class SegmentedRange<T> extends StatelessWidget {
-  const SegmentedRange({
-    super.key,
-    required this.value,
-    required this.options,
-    required this.labelOf,
-    required this.onChanged,
-    this.tooltipOf,
-  });
-
-  final T value; // The selected option
-  final List<T> options;
-  final String Function(T option) labelOf; // Short label on the button
-  final String Function(T option)? tooltipOf; // Full name on hover
-  final ValueChanged<T> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme; // [STYLING]
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(appRadius),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final option in options)
-            Tooltip(
-              message: tooltipOf?.call(option) ?? '',
-              waitDuration: const Duration(milliseconds: 400),
-              child: _segment(context, option, colors, textTheme),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _segment(
-    BuildContext context,
-    T option,
-    ColorScheme colors,
-    TextTheme textTheme,
-  ) {
-    final selected = option == value;
-    return Material(
-      // [STYLING] The selected segment is a raised chip; the rest are flat
-      color: selected ? colors.surface : Colors.transparent,
-      elevation: selected ? 1 : 0,
-      borderRadius: BorderRadius.circular(appRadius - 2),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(appRadius - 2),
-        onTap: () => onChanged(option),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          child: Text(
-            labelOf(option),
-            style: textTheme.labelMedium?.copyWith(
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: selected ? colors.onSurface : colors.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -2988,8 +2863,7 @@ class SpendingPlanView extends StatelessWidget {
                   children: [
                     Text(
                       formatDollars(left.abs()),
-                      style: textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
+                      style: textTheme.titleLarge?.copyWith(
                         color: over ? AppColors.deficit : null,
                       ),
                     ),
@@ -3046,33 +2920,14 @@ class SpendingPlanView extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: [
-          LegendSwatch(color: color),
+          Icon(Icons.circle, size: 10, color: color),
           const SizedBox(width: 8),
           Expanded(child: Text(label, style: textTheme.bodyMedium)),
           Text(
             formatDollars(amount),
-            style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+            style: textTheme.titleSmall,
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// The small rounded square used in legends and breakdowns.
-class LegendSwatch extends StatelessWidget {
-  const LegendSwatch({super.key, required this.color});
-
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 10,
-      height: 10,
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(2), // [STYLING] As in the asset bar
       ),
     );
   }
@@ -3117,7 +2972,7 @@ class ExpensesOverview extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
           formatDollars(total),
-          style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+          style: textTheme.headlineSmall,
         ),
         const SizedBox(height: 4),
         if (change != null)
@@ -3163,16 +3018,14 @@ class ExpensesOverview extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 children: [
-                  LegendSwatch(color: _colorFor(i, items[i])),
+                  Icon(Icons.circle, size: 10, color: _colorFor(i, items[i])),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(items[i].name, style: textTheme.bodyMedium),
                   ),
                   Text(
                     formatDollars(items[i].amount),
-                    style: textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: textTheme.titleSmall,
                   ),
                   SizedBox(
                     width: 56,
