@@ -3,7 +3,7 @@ import 'dart:ui' show Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart' show ColoredBox;
 import 'package:material_ui/material_ui.dart'
-    show DropdownMenu, MaterialApp, MenuItemButton, Scaffold;
+    show DropdownButton, MaterialApp, Scaffold;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -17,14 +17,14 @@ Future<void> pumpApp(WidgetTester tester) async {
   await tester.pumpWidget(const LifeDevApp());
 }
 
-/// Opens the month menu (a Material DropdownMenu) and picks [label].
+/// Opens the month dropdown and picks [label].
 Future<void> pickMonth(WidgetTester tester, String label) async {
-  final menu = find.byType(DropdownMenu<DateTime>).first;
+  final menu = find.byType(DropdownButton<DateTime>).first;
   await tester.ensureVisible(menu);
   await tester.pumpAndSettle();
   await tester.tap(menu);
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(MenuItemButton, label).last);
+  await tester.tap(find.text(label).last); // The item in the open list
   await tester.pumpAndSettle();
 }
 

@@ -13,6 +13,8 @@
 // (textTheme.titleMedium…, no hand-set font weights or letter spacing), and
 // the theme's color roles (colorScheme.primary…). Custom drawing is only for
 // what Material doesn't provide, such as charts.
+// Exceptions you chose: the compact month dropdown (AppDropdown) and the
+// bone-white background.
 // ============================================================
 
 import 'dart:math' as math; // max(), for the asset bar's widths
@@ -116,10 +118,10 @@ class AppColors {
 }
 
 /// Chart tooltips the Material way: inverse surface, small body text.
-TextStyle? tooltipTextStyle(BuildContext context) => Theme.of(context)
-    .textTheme
-    .bodySmall
-    ?.copyWith(color: Theme.of(context).colorScheme.onInverseSurface);
+TextStyle tooltipTextStyle(BuildContext context) =>
+    (Theme.of(context).textTheme.bodySmall ?? const TextStyle()).copyWith(
+      color: Theme.of(context).colorScheme.onInverseSurface,
+    );
 
 Color tooltipColor(BuildContext context) =>
     Theme.of(context).colorScheme.inverseSurface;
@@ -1596,7 +1598,8 @@ class AppCard extends StatelessWidget {
   }
 }
 
-/// A list to pick one option from: Material 3's DropdownMenu.
+/// A compact list to pick one option from: Material's DropdownButton in a
+/// soft rounded box. (Your choice over Material 3's larger DropdownMenu.)
 class AppDropdown<T> extends StatelessWidget {
   const AppDropdown({
     super.key,
@@ -1613,19 +1616,38 @@ class AppDropdown<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DropdownMenu<T>(
-      // A new key when the value changes from outside (the month arrows),
-      // so the menu shows the new selection.
-      key: ValueKey(value),
-      initialSelection: value,
-      requestFocusOnTap: false, // [STATE] Pick from the list; no typing
-      dropdownMenuEntries: [
-        for (final option in options)
-          DropdownMenuEntry(value: option, label: labelOf(option)),
-      ],
-      onSelected: (option) {
-        if (option != null) onChanged(option);
-      },
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final radius = BorderRadius.circular(8); // [STYLING]
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
+        borderRadius: radius,
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          value: value,
+          isDense: true,
+          icon: Icon(
+            Icons.keyboard_arrow_down_rounded,
+            size: 18,
+            color: colors.onSurfaceVariant,
+          ),
+          style: textTheme.labelMedium?.copyWith(color: colors.onSurface),
+          borderRadius: radius,
+          dropdownColor: colors.surfaceContainer,
+          focusColor: Colors.transparent,
+          items: [
+            for (final option in options)
+              DropdownMenuItem(value: option, child: Text(labelOf(option))),
+          ],
+          onChanged: (option) {
+            if (option != null) onChanged(option);
+          },
+        ),
+      ),
     );
   }
 }
