@@ -97,6 +97,21 @@ void main() {
     expect(find.text('Expenses Overview'), findsOneWidget);
   });
 
+  testWidgets('Asset bar is drawn: each group 12 px tall', (tester) async {
+    await pumpApp(tester);
+
+    final segments = find.descendant(
+      of: find.byType(AssetBar),
+      matching: find.byType(ColoredBox),
+    );
+    expect(segments, findsNWidgets(3)); // Cash, HSA, retirement
+    for (final segment in segments.evaluate()) {
+      final size = tester.getSize(find.byWidget(segment.widget));
+      expect(size.height, 12);
+      expect(size.width, greaterThan(0));
+    }
+  });
+
   testWidgets('Sidebar opens with the menu, and closes', (tester) async {
     await pumpApp(tester);
 

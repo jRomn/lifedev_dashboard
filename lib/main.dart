@@ -1947,6 +1947,8 @@ class AssetBar extends StatelessWidget {
           child: SizedBox(
             height: 12,
             child: Row(
+              // [LAYOUT] Stretch: an empty ColoredBox is otherwise 0 px tall
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final (i, entry) in groups.entries.indexed) ...[
                   if (i > 0) const SizedBox(width: 2), // Gap between groups
