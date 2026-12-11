@@ -87,6 +87,8 @@ void main() {
     expect(find.text('THIS MONTH'), findsOneWidget);
 
     expect(find.text('Net worth'), findsOneWidget);
+    expect(find.text('Available now'), findsOneWidget);
+    expect(find.text('Retirement \$86.7k'), findsOneWidget); // Asset bar legend
     expect(find.text('Last 12 months'), findsOneWidget);
     expect(find.text('Accounts'), findsOneWidget);
     expect(find.text('Cash flow'), findsOneWidget);
@@ -276,6 +278,25 @@ void main() {
       AccountBalance('Credit card', 0, isLiability: true),
     ];
     expect(netWorthOf(accounts), closeTo(-10572.57, 0.001));
+  });
+
+  test('Available now and asset groups: cash apart from long-term money', () {
+    const accounts = [
+      AccountBalance('Checking', 12000, kind: 'checking'),
+      AccountBalance('Cash', 100, kind: 'cash'),
+      AccountBalance('Savings', 500, kind: 'savings'),
+      AccountBalance('HSA', 3800, kind: 'hsa'),
+      AccountBalance('401(k)', 86000, kind: 'retirement'),
+      AccountBalance('Card', 250, isLiability: true, kind: 'credit card'),
+      AccountBalance('Car loan', 22000, isLiability: true, kind: 'loan'),
+    ];
+    // Checking + cash − card. Savings and the car loan don't count.
+    expect(availableNow(accounts), closeTo(11850, 0.001));
+
+    final groups = assetsByGroup(accounts);
+    expect(groups.keys, [AssetGroup.cash, AssetGroup.hsa, AssetGroup.retirement]);
+    expect(groups[AssetGroup.cash], closeTo(12600, 0.001)); // + savings
+    expect(groups[AssetGroup.retirement], 86000);
   });
 
   test('Paycheck: take-home is gross minus all deductions', () {

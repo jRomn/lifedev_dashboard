@@ -12,10 +12,17 @@ const sampleAvailableBalance = 12097.53;
 
 /// Real balances as of November 27, 2026 (credit card paid in full).
 const sampleAccounts = [
-  AccountBalance('Chase checking', sampleAvailableBalance),
-  AccountBalance('Cash', 145.00),
-  AccountBalance('Subaru loan', 22815.10, isLiability: true),
-  AccountBalance('Chase credit card', 0.00, isLiability: true),
+  AccountBalance('Chase checking', sampleAvailableBalance, kind: 'checking'),
+  AccountBalance('Cash', 145.00, kind: 'cash'),
+  AccountBalance('HSA', 3844.75, kind: 'hsa'),
+  AccountBalance('401(k)', 86668.56, kind: 'retirement'),
+  AccountBalance('Subaru loan', 22815.10, isLiability: true, kind: 'loan'),
+  AccountBalance(
+    'Chase credit card',
+    0.00,
+    isLiability: true,
+    kind: 'credit card',
+  ),
 ];
 
 /// Sample net worth at the end of each of the previous 11 months, oldest first.

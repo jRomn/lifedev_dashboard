@@ -543,7 +543,12 @@ FinanceSnapshot buildSnapshot(
       noBalance.add(account);
     } else {
       accounts.add(
-        AccountBalance(account, balance, isLiability: isLiability[account]!),
+        AccountBalance(
+          account,
+          balance,
+          isLiability: isLiability[account]!,
+          kind: kindOf[account] ?? '',
+        ),
       );
     }
   }

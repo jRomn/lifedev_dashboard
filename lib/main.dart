@@ -8,6 +8,8 @@
 // [STYLING]   How it looks (colors, fonts, sizes)
 // ============================================================
 
+import 'dart:math' as math; // max(), for the asset bar's widths
+
 // Material widgets (Material Design 3), a separate package since Flutter 3.47
 import 'package:material_ui/material_ui.dart';
 import 'package:fl_chart/fl_chart.dart'; // Charts
@@ -44,6 +46,12 @@ abstract final class AppColors {
   static final good = Colors.green.shade700; // A change in the right direction
   static final bad = Colors.red.shade700; // A change in the wrong direction
 
+  /// Asset groups in the Net worth bar: cash stands out, long-term money is calm.
+  static final cash = Colors.teal.shade600; // Also "Available now"
+  static final hsa = Colors.deepPurple.shade300;
+  static final retirement = Colors.deepPurple.shade100;
+  static final otherAsset = Colors.grey.shade400;
+
   /// Expense categories: distinct hues that don't clash with the colors above.
   static final categories = [
     Colors.indigo.shade400,
@@ -72,6 +80,12 @@ String formatDollars(double amount) {
     locale: 'en_US',
     decimalDigits: 2,
   ).format(amount);
+}
+
+/// A short dollar amount: 11300 → "$11.3k", 925 → "$925".
+String formatShortDollars(double amount) {
+  final v = amount.abs();
+  return v >= 1000 ? '\$${(v / 1000).toStringAsFixed(1)}k' : '\$${v.round()}';
 }
 
 /// A dollar change with a sign: 929.8 → "+$929.80", -750 → "-$750.00".
@@ -696,10 +710,7 @@ class WaterfallChart extends StatelessWidget {
   final List<FlowStep> steps;
 
   /// "$11.3k", "$925": short enough to sit under a bar.
-  static String _short(double value) {
-    final v = value.abs();
-    return v >= 1000 ? '\$${(v / 1000).toStringAsFixed(1)}k' : '\$${v.round()}';
-  }
+  static String _short(double value) => formatShortDollars(value);
 
   @override
   Widget build(BuildContext context) {
@@ -1758,7 +1769,8 @@ class Sparkline extends StatelessWidget {
 // SECTION 1: WHERE I STAND
 // ============================================================
 
-/// Net worth: headline number, change, breakdown, and 12-month trend.
+/// Net worth and Available now side by side, the 12-month trend, and a bar
+/// of assets split by how soon the money can be used.
 class NetWorthSummary extends StatelessWidget {
   const NetWorthSummary({
     super.key,
@@ -1776,75 +1788,204 @@ class NetWorthSummary extends StatelessWidget {
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
     final bold = textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600);
+    final headline = textTheme.headlineMedium?.copyWith(
+      fontWeight: FontWeight.w600,
+    );
 
     final netWorth = netWorthOf(accounts);
+    final available = availableNow(accounts);
     final change = history.isEmpty ? null : netWorth - history.last;
     final trend = [...history, netWorth];
     final yearUp = trend.last >= trend.first;
 
-    return Row(
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        // THE TWO HEADLINE FIGURES, and the trend
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: HeadlineFigure(
+                value: formatDollars(netWorth),
+                label: 'Net worth',
+                style: headline,
+                below: change == null
+                    ? null
+                    : ChangeLine(
+                        // The arrow shows the direction, so no sign here.
+                        text: '${formatDollars(change.abs())} from last month',
+                        up: change >= 0,
+                        good: change >= 0,
+                      ),
+              ),
+            ),
+            Container(
+              // [LAYOUT] A thin divider between the two figures
+              width: 1,
+              height: 56,
+              margin: const EdgeInsets.symmetric(horizontal: 16),
+              color: colors.outlineVariant,
+            ),
+            Expanded(
+              child: HeadlineFigure(
+                value: formatDollars(available),
+                label: 'Available now',
+                style: headline?.copyWith(
+                  color: available >= 0 ? AppColors.cash : AppColors.bad,
+                ),
+                below: Text('Checking + cash − card', style: muted),
+              ),
+            ),
+            if (trend.length >= 2) ...[
+              // A trend needs at least two points
+              const SizedBox(width: 16),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Sparkline(
+                    values: trend,
+                    color: yearUp ? AppColors.good : AppColors.bad,
+                  ),
+                  const SizedBox(height: 4),
+                  Text('Last 12 months', style: muted),
+                ],
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 20),
+
+        // WHAT THE ASSETS ARE MADE OF
+        AssetBar(groups: assetsByGroup(accounts)),
+        const SizedBox(height: 10),
+        Text.rich(
+          TextSpan(
             children: [
-              Text(
-                formatDollars(netWorth),
-                style: textTheme.displaySmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text('Net worth', style: muted),
-              const SizedBox(height: 8),
-              if (change != null)
-                ChangeLine(
-                  text: '${formatSignedDollars(change)} from last month',
-                  up: change >= 0,
-                  good: change >= 0,
-                ),
-              const SizedBox(height: 12),
-              Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(text: 'Assets ', style: muted),
-                    TextSpan(
-                      text: formatDollars(totalAssets(accounts)),
-                      style: bold,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(text: 'Liabilities ', style: muted),
-                    TextSpan(
-                      text: formatDollars(totalLiabilities(accounts)),
-                      style: bold,
-                    ),
-                  ],
-                ),
+              TextSpan(text: 'Assets ', style: muted),
+              TextSpan(text: formatDollars(totalAssets(accounts)), style: bold),
+              TextSpan(text: '   ·   Liabilities ', style: muted),
+              TextSpan(
+                text: formatDollars(totalLiabilities(accounts)),
+                style: bold,
               ),
             ],
           ),
         ),
-        if (trend.length >= 2) ...[
-          const SizedBox(width: 16),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Sparkline(
-                values: trend,
-                color: yearUp ? AppColors.good : AppColors.bad, // [STYLING]
-              ),
-              const SizedBox(height: 4),
-              Text('Last 12 months', style: muted),
-            ],
+      ],
+    );
+  }
+}
+
+/// A large figure with its label and an optional line underneath.
+class HeadlineFigure extends StatelessWidget {
+  const HeadlineFigure({
+    super.key,
+    required this.value,
+    required this.label,
+    this.style,
+    this.below,
+  });
+
+  final String value; // "$80,194.57"
+  final String label; // "Net worth"
+  final TextStyle? style;
+  final Widget? below; // A change line or a short note
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FittedBox(
+          // [LAYOUT] Shrinks the number rather than cutting it off
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(value, style: style),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+        ),
+        if (below case final line?) ...[const SizedBox(height: 6), line],
+      ],
+    );
+  }
+}
+
+/// One bar split into asset groups, with a legend of short amounts.
+class AssetBar extends StatelessWidget {
+  const AssetBar({super.key, required this.groups});
+
+  final Map<AssetGroup, double> groups; // Group → total, $0 groups left out
+
+  static Color colorOf(AssetGroup group) => switch (group) {
+    AssetGroup.cash => AppColors.cash,
+    AssetGroup.hsa => AppColors.hsa,
+    AssetGroup.retirement => AppColors.retirement,
+    AssetGroup.other => AppColors.otherAsset,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    if (groups.isEmpty) return const SizedBox.shrink();
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final legendStyle = textTheme.bodySmall?.copyWith(
+      color: colors.onSurfaceVariant,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6), // [STYLING] Rounded ends
+          child: SizedBox(
+            height: 12,
+            child: Row(
+              children: [
+                for (final (i, entry) in groups.entries.indexed) ...[
+                  if (i > 0) const SizedBox(width: 2), // Gap between groups
+                  Expanded(
+                    // Each group's width is its share of the assets.
+                    flex: math.max(1, (entry.value * 100).round()),
+                    child: ColoredBox(color: colorOf(entry.key)),
+                  ),
+                ],
+              ],
+            ),
           ),
-        ], // A trend needs at least two points
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 18,
+          runSpacing: 4,
+          children: [
+            for (final MapEntry(key: group, value: amount) in groups.entries)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: colorOf(group),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${group.label} ${formatShortDollars(amount)}',
+                    style: legendStyle,
+                  ),
+                ],
+              ),
+          ],
+        ),
       ],
     );
   }

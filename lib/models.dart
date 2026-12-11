@@ -322,12 +322,63 @@ class MonthDetail {
 
 /// One account's balance. Liabilities (loans, credit cards) are amounts owed.
 class AccountBalance {
-  const AccountBalance(this.name, this.amount, {this.isLiability = false});
+  const AccountBalance(
+    this.name,
+    this.amount, {
+    this.isLiability = false,
+    this.kind = '',
+  });
 
   final String name;
   final double amount; // Always positive: what you have, or what you owe
   final bool isLiability;
+  final String kind; // From the Accounts tab: checking, cash, hsa, retirement…
 }
+
+/// How soon an asset's money can be used.
+enum AssetGroup {
+  cash('Cash'), // Checking, savings, cash: spend it today
+  hsa('HSA'), // Medical expenses only
+  retirement('Retirement'), // Locked until 59½
+  other('Other'); // Any other kind of asset
+
+  const AssetGroup(this.label);
+  final String label;
+}
+
+/// The group an asset belongs to, from its kind.
+AssetGroup assetGroupOf(String kind) => switch (kind.toLowerCase()) {
+  'checking' || 'savings' || 'cash' => AssetGroup.cash,
+  'hsa' => AssetGroup.hsa,
+  'retirement' => AssetGroup.retirement,
+  _ => AssetGroup.other,
+};
+
+/// Total assets in each group, in the enum's order. Groups at $0 are left out.
+Map<AssetGroup, double> assetsByGroup(List<AccountBalance> accounts) {
+  final totals = <AssetGroup, double>{};
+  for (final a in accounts.where((a) => !a.isLiability)) {
+    final group = assetGroupOf(a.kind);
+    totals[group] = (totals[group] ?? 0) + a.amount;
+  }
+  return {
+    for (final group in AssetGroup.values)
+      if ((totals[group] ?? 0) > 0) group: totals[group]!,
+  };
+}
+
+/// Available now: checking + cash − what's owed on credit cards.
+/// The same definition as the Statement's Available balance.
+double availableNow(List<AccountBalance> accounts) => accounts.fold(0.0, (
+  sum,
+  a,
+) {
+  return switch (a.kind.toLowerCase()) {
+    'checking' || 'cash' => sum + a.amount,
+    'credit card' => sum - a.amount,
+    _ => sum,
+  };
+});
 
 /// Everything owned: the sum of all asset balances.
 double totalAssets(List<AccountBalance> accounts) => accounts
