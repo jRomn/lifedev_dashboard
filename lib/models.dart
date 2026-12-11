@@ -316,8 +316,10 @@ class MonthDetail {
 
   List<CategoryTotal> get allExpenses => [...fixedExpenses, ...variableExpenses];
 
-  /// Left to spend: income − planned − spent − savings goal.
-  double get available => income - plannedTotal - spentTotal - savingsGoal;
+  /// Left to spend: the same pieces as the statement (take-home + other
+  /// income − planned − spent − transfers out), less the savings goal.
+  double get leftToSpend =>
+      totalIncome - plannedTotal - spentTotal - transfersTotal - savingsGoal;
 }
 
 /// One account's balance. Liabilities (loans, credit cards) are amounts owed.

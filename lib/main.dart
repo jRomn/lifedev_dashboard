@@ -465,7 +465,7 @@ class DashboardScreen extends StatelessWidget {
 
           // SECTION 3: This month
           const SectionHeader('This month'),
-          ThisMonthSection(months: data.months),
+          ThisMonthSection(months: data.months, updatedOn: data.updatedOn),
         ],
       ),
     );
@@ -2258,7 +2258,7 @@ class _CashFlowCardState extends State<CashFlowCard> {
         ),
         const SizedBox(height: 20),
         StatBlock(
-          label: 'Net Cash Flow',
+          label: 'Net cash flow',
           value: formatDollars(now.netCashFlow),
           change: netChange == null
               ? null
@@ -2814,12 +2814,17 @@ class PaceChart extends StatelessWidget {
 // SECTION 3: THIS MONTH
 // ============================================================
 
-/// One month selector controlling both cards: Spending Plan and
-/// Expenses Overview always show the same month.
+/// One month selector controlling both cards: Spending plan and
+/// Expenses overview always show the same month.
 class ThisMonthSection extends StatefulWidget {
-  const ThisMonthSection({super.key, required this.months});
+  const ThisMonthSection({
+    super.key,
+    required this.months,
+    required this.updatedOn,
+  });
 
   final Map<DateTime, MonthDetail> months; // Newest first
+  final DateTime updatedOn; // The newest record: the month under way
 
   @override
   State<ThisMonthSection> createState() => _ThisMonthSectionState();
@@ -2830,6 +2835,9 @@ class _ThisMonthSectionState extends State<ThisMonthSection> {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+
     if (widget.months.isEmpty) {
       return const AppCard(child: Text('No transactions or paychecks yet.'));
     }
@@ -2839,39 +2847,87 @@ class _ThisMonthSectionState extends State<ThisMonthSection> {
     }
     final month = _month!;
     final detail = widget.months[month]!;
+    final keys = widget.months.keys.toList(); // Newest first
+    final index = keys.indexOf(month);
+    final newer = index > 0 ? keys[index - 1] : null;
+    final older = index < keys.length - 1 ? keys[index + 1] : null;
+    final inProgress =
+        month == DateTime(widget.updatedOn.year, widget.updatedOn.month);
+    // Last month, for the comparison (only for a complete month).
+    final previous = widget.months[DateTime(month.year, month.month - 1)];
 
     return Column(
       crossAxisAlignment:
           CrossAxisAlignment.start, // [LAYOUT] Selector on the left
       children: [
-        AppDropdown<DateTime>(
-          value: month,
-          options: widget.months.keys.toList(),
-          labelOf: formatMonthLabel, // "November", or "December 2025"
-          onChanged: (month) => setState(() => _month = month), // [STATE]
+        // MONTH SELECTOR: step with the arrows, or jump with the list
+        Row(
+          children: [
+            IconButton(
+              tooltip: 'Previous month',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.chevron_left_rounded),
+              onPressed: older == null
+                  ? null
+                  : () => setState(() => _month = older), // [STATE]
+            ),
+            AppDropdown<DateTime>(
+              value: month,
+              options: keys,
+              labelOf: formatMonthLabel, // "November", or "December 2025"
+              onChanged: (m) => setState(() => _month = m), // [STATE]
+            ),
+            IconButton(
+              tooltip: 'Next month',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.chevron_right_rounded),
+              onPressed: newer == null
+                  ? null
+                  : () => setState(() => _month = newer), // [STATE]
+            ),
+            if (inProgress) ...[
+              const SizedBox(width: 8),
+              Text(
+                'As of ${DateFormat('MMM d').format(widget.updatedOn)}',
+                style: textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
         ),
         const SizedBox(height: 12),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: AppCard(child: SpendingPlanView(detail: detail)),
-            ),
-            const SizedBox(width: 24),
-            Expanded(
-              child: AppCard(
-                child: ExpensesOverview(categories: detail.allExpenses),
+        IntrinsicHeight(
+          // [LAYOUT] Both cards get the same height
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: AppCard(child: SpendingPlanView(detail: detail)),
               ),
-            ),
-          ],
+              const SizedBox(width: 24),
+              Expanded(
+                child: AppCard(
+                  child: ExpensesOverview(
+                    categories: detail.allExpenses,
+                    previous: inProgress ? null : previous?.allExpenses,
+                    previousName: DateFormat(
+                      'MMMM',
+                    ).format(DateTime(month.year, month.month - 1)),
+                    soFar: inProgress,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
   }
 }
 
-/// The month's take-home income, divided into Planned, Spent, Savings goal,
-/// and Available (left to spend).
+/// The month's income, divided into Planned, Spent, Transfers, Savings goal,
+/// and what's left to spend. Same pieces as the statement.
 class SpendingPlanView extends StatelessWidget {
   const SpendingPlanView({super.key, required this.detail});
 
@@ -2881,30 +2937,37 @@ class SpendingPlanView extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
-    final available = detail.available;
-    final over = available < 0; // Spending went past the plan
+    final left = detail.leftToSpend;
+    final over = left < 0; // Spending went past the plan
+    final transfers = detail.transfersTotal; // Positive = out, negative = in
+    final other = detail.otherIncomeTotal;
 
     final pieces = <PieChartSectionData>[
       if (detail.plannedTotal > 0)
         _piece(detail.plannedTotal, AppColors.expense),
       if (detail.spentTotal > 0) _piece(detail.spentTotal, AppColors.spent),
+      if (transfers > 0) _piece(transfers, AppColors.balance),
       if (detail.savingsGoal > 0) _piece(detail.savingsGoal, AppColors.savings),
-      if (available > 0) _piece(available, AppColors.available),
+      if (left > 0) _piece(left, AppColors.available),
     ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const CardTitle('Spending Plan'),
+        const CardTitle('Spending plan'),
         const SizedBox(height: 4),
         Text(
-          'Take-home income ${formatDollars(detail.income)}',
-          style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+          other > 0
+              ? 'Income ${formatDollars(detail.totalIncome)} '
+                    '(take-home + ${formatDollars(other)} other)'
+              : 'Take-home income ${formatDollars(detail.income)}',
+          style: muted,
         ),
         const SizedBox(height: 16),
 
-        // RING with the amount left in the center
+        // RING with what's left in the center
         Center(
           child: SizedBox(
             width: 160,
@@ -2924,7 +2987,7 @@ class SpendingPlanView extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      formatDollars(available.abs()),
+                      formatDollars(left.abs()),
                       style: textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w600,
                         color: over ? AppColors.deficit : null,
@@ -2949,11 +3012,18 @@ class SpendingPlanView extends StatelessWidget {
         // BREAKDOWN: also serves as the legend
         _row(textTheme, 'Planned', detail.plannedTotal, AppColors.expense),
         _row(textTheme, 'Spent', detail.spentTotal, AppColors.spent),
+        if (transfers != 0)
+          _row(
+            textTheme,
+            transfers > 0 ? 'Transfers out' : 'Transfers in',
+            transfers.abs(),
+            AppColors.balance,
+          ),
         _row(textTheme, 'Savings goal', detail.savingsGoal, AppColors.savings),
         _row(
           textTheme,
-          'Available',
-          available,
+          over ? 'Over budget' : 'Left to spend',
+          left.abs(),
           over ? AppColors.deficit : AppColors.available,
         ),
       ],
@@ -2970,17 +3040,13 @@ class SpendingPlanView extends StatelessWidget {
     );
   }
 
-  /// One line of the breakdown: dot, label, amount.
+  /// One line of the breakdown: marker, label, amount.
   Widget _row(TextTheme textTheme, String label, double amount, Color color) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: [
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
+          LegendSwatch(color: color),
           const SizedBox(width: 8),
           Expanded(child: Text(label, style: textTheme.bodyMedium)),
           Text(
@@ -2993,11 +3059,40 @@ class SpendingPlanView extends StatelessWidget {
   }
 }
 
-/// A month's expenses: total, a proportional bar, and the category list.
+/// The small rounded square used in legends and breakdowns.
+class LegendSwatch extends StatelessWidget {
+  const LegendSwatch({super.key, required this.color});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 10,
+      height: 10,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(2), // [STYLING] As in the asset bar
+      ),
+    );
+  }
+}
+
+/// A month's expenses: total (compared with last month when the month is
+/// complete), a proportional bar, and the category list.
 class ExpensesOverview extends StatelessWidget {
-  const ExpensesOverview({super.key, required this.categories});
+  const ExpensesOverview({
+    super.key,
+    required this.categories,
+    this.previous,
+    this.previousName = '',
+    this.soFar = false,
+  });
 
   final List<CategoryTotal> categories;
+  final List<CategoryTotal>? previous; // Last month's, to compare totals
+  final String previousName; // "October"
+  final bool soFar; // The month is still under way
 
   Color _colorFor(int index, CategoryTotal category) {
     if (category.name == 'Other') return AppColors.otherCategory;
@@ -3008,38 +3103,51 @@ class ExpensesOverview extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
     final items = categoriesForDisplay(categories);
     final total = items.fold(0.0, (sum, c) => sum + c.amount);
+    final before = previous?.fold(0.0, (sum, c) => sum + c.amount);
+    final change = before == null ? null : percentChange(total, before);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const CardTitle('Expenses Overview'),
+        const CardTitle('Expenses overview'),
         const SizedBox(height: 8),
         Text(
           formatDollars(total),
           style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
         ),
+        const SizedBox(height: 4),
+        if (change != null)
+          ChangeLine(
+            text: '${formatChange(change)} vs $previousName',
+            up: change >= 0,
+            good: change <= 0, // Spending less is good
+          )
+        else
+          Text(soFar ? 'Spent so far this month' : 'Spent this month', style: muted),
         const SizedBox(height: 16),
         if (items.isEmpty)
           Text('No expenses this month', style: textTheme.bodyMedium)
         else ...[
-          // PROPORTIONAL BAR
+          // PROPORTIONAL BAR: same look as the asset bar
           ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: SizedBox(
-              height: 14,
+              height: 12,
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   for (var i = 0; i < items.length; i++) ...[
                     if (i > 0) const SizedBox(width: 2),
                     Expanded(
-                      flex: (items[i].amount * 100).round(), // In cents
+                      flex: math.max(1, (items[i].amount * 100).round()),
                       child: Tooltip(
                         message:
                             '${items[i].name}: ${formatDollars(items[i].amount)}',
-                        child: Container(color: _colorFor(i, items[i])),
+                        child: ColoredBox(color: _colorFor(i, items[i])),
                       ),
                     ),
                   ],
@@ -3055,14 +3163,7 @@ class ExpensesOverview extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 children: [
-                  Container(
-                    width: 12,
-                    height: 12,
-                    decoration: BoxDecoration(
-                      color: _colorFor(i, items[i]),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                  ),
+                  LegendSwatch(color: _colorFor(i, items[i])),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(items[i].name, style: textTheme.bodyMedium),
@@ -3078,9 +3179,7 @@ class ExpensesOverview extends StatelessWidget {
                     child: Text(
                       '${(items[i].amount / total * 100).round()}%',
                       textAlign: TextAlign.right,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
+                      style: muted,
                     ),
                   ),
                 ],
@@ -3091,3 +3190,4 @@ class ExpensesOverview extends StatelessWidget {
     );
   }
 }
+

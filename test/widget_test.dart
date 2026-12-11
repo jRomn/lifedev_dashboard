@@ -95,8 +95,8 @@ void main() {
     expect(find.text('Accounts'), findsOneWidget);
     expect(find.text('Cash flow'), findsOneWidget);
     expect(find.text('Savings rate'), findsOneWidget);
-    expect(find.text('Spending Plan'), findsOneWidget);
-    expect(find.text('Expenses Overview'), findsOneWidget);
+    expect(find.text('Spending plan'), findsOneWidget);
+    expect(find.text('Expenses overview'), findsOneWidget);
   });
 
   testWidgets('Asset bar is drawn: each group 12 px tall', (tester) async {
@@ -265,6 +265,24 @@ void main() {
     expect(find.text('\$4,802.40'), findsOneWidget);
   });
 
+  testWidgets('This month: the arrows step between months', (tester) async {
+    await pumpApp(tester);
+
+    final previous = find.byTooltip('Previous month');
+    await tester.ensureVisible(previous);
+    await tester.pumpAndSettle();
+    expect(find.text('As of Nov 27'), findsOneWidget); // Under way
+
+    await tester.tap(previous);
+    await tester.pumpAndSettle();
+    expect(find.text('\$4,802.40'), findsOneWidget); // October's expenses
+    expect(find.text('As of Nov 27'), findsNothing); // October is complete
+
+    await tester.tap(find.byTooltip('Next month'));
+    await tester.pumpAndSettle();
+    expect(find.text('As of Nov 27'), findsOneWidget);
+  });
+
   // ============================================================
   // UNIT TESTS: check calculations with fixed inputs
   // ============================================================
@@ -383,10 +401,27 @@ void main() {
     expect(taxes.first.amount, closeTo(1599.40, 0.001));
   });
 
+  test('Left to spend uses the same pieces as the statement', () {
+    final month = MonthDetail(
+      paychecks: testPaychecks,
+      startingBalance: 0,
+      fixedExpenses: const [CategoryTotal('Housing', 2000)],
+      variableExpenses: const [CategoryTotal('Food', 500)],
+      otherIncome: const [CategoryTotal('Other', 300)],
+      transfers: const [CategoryTotal('Business', 200)],
+      savingsGoal: 500,
+    );
+    // Take-home + other − planned − spent − transfers out − savings goal.
+    expect(
+      month.leftToSpend,
+      closeTo(month.income + 300 - 2000 - 500 - 200 - 500, 0.001),
+    );
+  });
+
   test('Spending plan and ending balance', () {
     expect(testMonth.plannedTotal, closeTo(3480.65, 0.001));
     expect(testMonth.spentTotal, closeTo(2177.91, 0.001));
-    expect(testMonth.available, closeTo(1216.65, 0.001));
+    expect(testMonth.leftToSpend, closeTo(1216.65, 0.001));
     expect(testMonth.endingBalance, closeTo(13814.18, 0.001));
 
     // The waterfall starts and ends at the same balances.
