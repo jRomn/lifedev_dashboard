@@ -518,4 +518,19 @@ void main() {
     expect(table[1]['description'], 'Whole Foods, "big" shop');
     expect(table[0]['amount'], '78.95');
   });
+
+  test('A line listed twice on one paycheck is flagged', () {
+    final data = buildSnapshot({
+      'Paychecks': tableFrom(
+        'Pay date,Item,Group,Amount\n'
+        '2026-12-10,Gross pay,gross,3687.60\n'
+        '2026-12-10,Gross pay,gross,5653.85\n'
+        '2026-12-10,HSA,hsa,462.50\n',
+      ),
+    }, today: DateTime(2026, 12, 10));
+    expect(
+      data.notices.where((n) => n.contains('"Gross pay" is already on')),
+      hasLength(1),
+    );
+  });
 }

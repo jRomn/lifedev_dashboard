@@ -5,6 +5,8 @@
 
 import 'dart:io';
 
+import 'package:intl/intl.dart';
+
 import 'models.dart';
 
 /// The six tabs of the Google Sheet, as the app expects them.
@@ -364,6 +366,7 @@ FinanceSnapshot buildSnapshot(
   // PAYCHECKS: lines grouped by pay date
   final grossOn = <DateTime, double>{};
   final deductionsOn = <DateTime, List<PayItem>>{};
+  final rowOfItem = <String, String>{}; // "2026-12-10|gross pay" → its row
   for (final r in rowsOf('Paychecks')) {
     final where = 'Paychecks row ${r['_row']}';
     final date = parseDate(r['pay date'] ?? '');
@@ -372,6 +375,19 @@ FinanceSnapshot buildSnapshot(
     if (date == null || amount == null) {
       problems.add('$where: date or amount not recognized');
       continue;
+    }
+    // The same line twice on one paycheck is almost always a duplicate,
+    // and it would count that money twice.
+    final item = (r['item'] ?? '').trim();
+    final key = '${date.toIso8601String()}|${item.toLowerCase()}';
+    if (rowOfItem[key] case final firstRow?) {
+      problems.add(
+        '$where: "$item" is already on the '
+        '${DateFormat('MMM d').format(date)} paycheck (row $firstRow). '
+        'A duplicate?',
+      );
+    } else {
+      rowOfItem[key] = '${r['_row']}';
     }
     if (group == 'gross') {
       grossOn[date] = (grossOn[date] ?? 0) + amount;
