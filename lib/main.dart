@@ -37,35 +37,92 @@ void main() {
 // DESIGN TOKENS: values defined once and shared across the app
 // ============================================================
 
-/// Semantic colors: each meaning has one color everywhere in the app.
-abstract final class AppColors {
-  static final income = Colors.green.shade600;
-  static final expense =
-      Colors.orange.shade700; // Also "Planned" (fixed expenses)
-  static final spent = Colors.orange.shade300; // Variable expenses
-  static final savings = Colors.amber.shade600; // Net cash flow, savings goal
-  static final available = Colors.teal.shade400; // Left to spend
-  static final deficit = Colors.red.shade400; // Deficit, over budget
-  static final balance = Colors.blueGrey.shade400; // Account balances
-  static final good = Colors.green.shade700; // A change in the right direction
-  static final bad = Colors.red.shade700; // A change in the wrong direction
+/// Bone white: the page background (your choice; a warm off-white).
+const boneWhite = Color(0xFFF8F5EE);
 
-  /// Asset groups in the Net worth bar: cash stands out, long-term money is calm.
-  static final cash = Colors.teal.shade600; // Also "Available now"
-  static final hsa = Colors.deepPurple.shade300;
-  static final retirement = Colors.deepPurple.shade100;
-  static final otherAsset = Colors.grey.shade400;
+/// Material 3 "custom colors": meanings the color scheme has no role for.
+/// Generated the Material way, as a tonal palette from a source color.
+class CustomColors extends ThemeExtension<CustomColors> {
+  const CustomColors({required this.success, required this.onSuccess});
 
-  /// Expense categories: distinct hues that don't clash with the colors above.
-  static final categories = [
-    Colors.indigo.shade400,
-    Colors.blue.shade400,
-    Colors.purple.shade300,
-    Colors.pink.shade300,
-    Colors.cyan.shade600,
-  ];
-  static final otherCategory = Colors.grey.shade400;
+  final Color success; // Green: money in, a change in the right direction
+  final Color onSuccess; // Text on a success color
+
+  /// The palette from a green source, for light or dark mode.
+  factory CustomColors.generate(Brightness brightness) {
+    final palette = ColorScheme.fromSeed(
+      seedColor: Colors.green,
+      brightness: brightness,
+    );
+    return CustomColors(success: palette.primary, onSuccess: palette.onPrimary);
+  }
+
+  @override
+  CustomColors copyWith({Color? success, Color? onSuccess}) => CustomColors(
+    success: success ?? this.success,
+    onSuccess: onSuccess ?? this.onSuccess,
+  );
+
+  @override
+  CustomColors lerp(CustomColors? other, double t) {
+    if (other == null) return this;
+    return CustomColors(
+      success: Color.lerp(success, other.success, t)!,
+      onSuccess: Color.lerp(onSuccess, other.onSuccess, t)!,
+    );
+  }
 }
+
+/// What each meaning looks like, taken from the theme: Material 3 color
+/// roles, plus the custom success color. Read it with AppColors.of(context).
+class AppColors {
+  AppColors._(ColorScheme c, CustomColors custom)
+    : income = custom.success,
+      expense = c.tertiary, // Also "Planned" (fixed expenses)
+      spent = c.tertiaryFixedDim, // Variable expenses
+      savings = c.secondary, // Net cash flow, savings goal
+      available = c.primary, // Left to spend
+      deficit = c.error, // Deficit, over budget
+      balance = c.outline, // Account balances, transfers
+      good = custom.success, // A change in the right direction
+      bad = c.error, // A change in the wrong direction
+      cash = c.primary, // Also "Available now"
+      hsa = c.tertiary,
+      retirement = c.secondaryFixedDim,
+      otherAsset = c.outlineVariant,
+      categories = [
+        c.primary,
+        c.tertiary,
+        c.secondary,
+        c.primaryFixedDim,
+        c.tertiaryFixedDim,
+      ],
+      otherCategory = c.outlineVariant;
+
+  factory AppColors.of(BuildContext context) {
+    final theme = Theme.of(context);
+    return AppColors._(
+      theme.colorScheme,
+      theme.extension<CustomColors>() ??
+          CustomColors.generate(theme.brightness),
+    );
+  }
+
+  final Color income, expense, spent, savings, available, deficit, balance;
+  final Color good, bad;
+  final Color cash, hsa, retirement, otherAsset; // Asset groups
+  final List<Color> categories; // Expense categories, in order
+  final Color otherCategory;
+}
+
+/// Chart tooltips the Material way: inverse surface, small body text.
+TextStyle? tooltipTextStyle(BuildContext context) => Theme.of(context)
+    .textTheme
+    .bodySmall
+    ?.copyWith(color: Theme.of(context).colorScheme.onInverseSurface);
+
+Color tooltipColor(BuildContext context) =>
+    Theme.of(context).colorScheme.inverseSurface;
 
 // ============================================================
 // HELPER FUNCTIONS
@@ -145,8 +202,13 @@ class LifeDevApp extends StatelessWidget {
       title: 'LifeDev Dashboard', // [SETUP] Name shown in the Windows title bar
       debugShowCheckedModeBanner: false, // [SETUP] Hide the "DEBUG" ribbon
       theme: ThemeData(
-        // [STYLING] Material 3's standard color scheme, built from one seed
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+        // [STYLING] Material 3's standard color scheme, built from one seed,
+        // with a bone-white page background
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: Colors.teal,
+          surface: boneWhite,
+        ),
+        extensions: [CustomColors.generate(Brightness.light)],
       ),
       home: HomeShell(loadFromDisk: loadFromDisk), // The app frame
     );
@@ -714,6 +776,7 @@ class WaterfallChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant);
@@ -731,31 +794,31 @@ class WaterfallChart extends StatelessWidget {
           froms.add(i == 0 ? base : running);
           running = step.amount;
           tos.add(step.amount);
-          barColors.add(AppColors.balance);
+          barColors.add(palette.balance);
           signs.add('');
         case FlowKind.inflow:
           froms.add(running);
           running += step.amount;
           tos.add(running);
-          barColors.add(AppColors.income);
+          barColors.add(palette.income);
           signs.add('+');
         case FlowKind.outflow || FlowKind.saving:
           froms.add(running);
           running -= step.amount;
           tos.add(running);
           barColors.add(
-            step.kind == FlowKind.saving ? AppColors.savings : AppColors.expense,
+            step.kind == FlowKind.saving ? palette.savings : palette.expense,
           );
           signs.add('−');
         case FlowKind.subtotal:
           froms.add(base);
           tos.add(base + step.amount);
-          barColors.add(AppColors.income.withValues(alpha: 0.35));
+          barColors.add(palette.income.withValues(alpha: 0.35));
           signs.add('');
         case FlowKind.change:
           froms.add(base);
           tos.add(base + step.amount);
-          barColors.add(step.amount >= 0 ? AppColors.good : AppColors.bad);
+          barColors.add(step.amount >= 0 ? palette.good : palette.bad);
           signs.add(step.amount >= 0 ? '+' : '−');
       }
     }
@@ -825,7 +888,7 @@ class WaterfallChart extends StatelessWidget {
                         horizontalLines: [
                           HorizontalLine(
                             y: base,
-                            color: AppColors.balance.withValues(alpha: 0.7),
+                            color: palette.balance.withValues(alpha: 0.7),
                             strokeWidth: 1,
                             dashArray: [3, 4],
                           ),
@@ -896,12 +959,13 @@ class WaterfallChart extends StatelessWidget {
                       ),
                       barTouchData: BarTouchData(
                         touchTooltipData: BarTouchTooltipData(
+                          getTooltipColor: (_) => tooltipColor(context),
                           getTooltipItem: (group, groupIndex, rod, rodIndex) {
                             final step = steps[group.x];
                             return BarTooltipItem(
                               '${step.label}\n'
                               '${signs[group.x]}${formatDollars(step.amount.abs())}',
-                              const TextStyle(color: Colors.white, fontSize: 11),
+                              tooltipTextStyle(context),
                             );
                           },
                         ),
@@ -971,6 +1035,7 @@ class CashFlowStatement extends StatelessWidget {
   // Member function (method), inherited from StatelessWidget and replaced
   @override
   Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final month = detail;
     final expenseGroups = groupExpenses(month.categorySpends);
     final gross = month.grossIncome;
@@ -1030,7 +1095,7 @@ class CashFlowStatement extends StatelessWidget {
               note: incomeNote,
               amount: gross,
               sign: '+',
-              color: AppColors.income,
+              color: palette.income,
             ),
 
             // DEDUCTIONS:
@@ -1064,7 +1129,7 @@ class CashFlowStatement extends StatelessWidget {
                 total: month.deductionsFor(PayGroup.retirement),
                 items: month.deductionItems(PayGroup.retirement),
                 gross: gross,
-                color: AppColors.savings,
+                color: palette.savings,
                 indent: 16,
               ),
 
@@ -1076,7 +1141,7 @@ class CashFlowStatement extends StatelessWidget {
                 total: month.deductionsFor(PayGroup.hsa),
                 items: month.deductionItems(PayGroup.hsa),
                 gross: gross,
-                color: AppColors.savings,
+                color: palette.savings,
                 indent: 16,
               ),
           ],
@@ -1091,7 +1156,7 @@ class CashFlowStatement extends StatelessWidget {
               // note: 'After deductions',
               amount: month.income,
               // bold: true,
-              color: AppColors.income,
+              color: palette.income,
             ),
 
             // OTHER INCOME (money in that isn't a paycheck)
@@ -1101,7 +1166,7 @@ class CashFlowStatement extends StatelessWidget {
                 total: month.otherIncomeTotal,
                 items: month.otherIncome,
                 sign: '+',
-                color: AppColors.income,
+                color: palette.income,
               ),
 
             // WHERE IT WENT
@@ -1164,7 +1229,7 @@ class CashFlowStatement extends StatelessWidget {
               label: 'Net Change in Cash',
               amount: change,
               sign: change >= 0 ? '+' : '',
-              color: change >= 0 ? AppColors.good : AppColors.bad,
+              color: change >= 0 ? palette.good : palette.bad,
             ),
 
             // AVAILABLE BALANCE at the end (projected, as of today, or month-end)
@@ -1609,7 +1674,8 @@ class ChangeLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = good ? AppColors.good : AppColors.bad; // [STYLING]
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final color = good ? palette.good : palette.bad; // [STYLING]
 
     return Row(
       children: [
@@ -1737,6 +1803,7 @@ class NetWorthSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
@@ -1780,7 +1847,7 @@ class NetWorthSummary extends StatelessWidget {
                 value: formatDollars(available),
                 label: 'Available now',
                 style: headline?.copyWith(
-                  color: available >= 0 ? AppColors.cash : AppColors.bad,
+                  color: available >= 0 ? palette.cash : palette.bad,
                 ),
                 below: Text('Checking + cash − card', style: muted),
               ),
@@ -1793,7 +1860,7 @@ class NetWorthSummary extends StatelessWidget {
                 children: [
                   Sparkline(
                     values: trend,
-                    color: yearUp ? AppColors.good : AppColors.bad,
+                    color: yearUp ? palette.good : palette.bad,
                   ),
                   const SizedBox(height: 4),
                   Text('Last 12 months', style: muted),
@@ -1871,15 +1938,16 @@ class AssetBar extends StatelessWidget {
 
   final Map<AssetGroup, double> groups; // Group → total, $0 groups left out
 
-  static Color colorOf(AssetGroup group) => switch (group) {
-    AssetGroup.cash => AppColors.cash,
-    AssetGroup.hsa => AppColors.hsa,
-    AssetGroup.retirement => AppColors.retirement,
-    AssetGroup.other => AppColors.otherAsset,
+  static Color colorOf(AssetGroup group, AppColors palette) => switch (group) {
+    AssetGroup.cash => palette.cash,
+    AssetGroup.hsa => palette.hsa,
+    AssetGroup.retirement => palette.retirement,
+    AssetGroup.other => palette.otherAsset,
   };
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
     if (groups.isEmpty) return const SizedBox.shrink();
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
@@ -1903,7 +1971,7 @@ class AssetBar extends StatelessWidget {
                   Expanded(
                     // Each group's width is its share of the assets.
                     flex: math.max(1, (entry.value * 100).round()),
-                    child: ColoredBox(color: colorOf(entry.key)),
+                    child: ColoredBox(color: colorOf(entry.key, palette)),
                   ),
                 ],
               ],
@@ -1919,7 +1987,7 @@ class AssetBar extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.circle, size: 10, color: colorOf(group)),
+                  Icon(Icons.circle, size: 10, color: colorOf(group, palette)),
                   const SizedBox(width: 6),
                   Text(
                     '${group.label} ${formatShortDollars(amount)}',
@@ -2252,7 +2320,6 @@ Widget _axisLabel(BuildContext context, String text) {
 }
 
 const _chartHeight = 220.0; // [LAYOUT] Same height for every range
-const _tooltipText = TextStyle(color: Colors.white, fontSize: 11);
 
 /// 7D: income and expense bars side by side for each day.
 class DailyCashFlowChart extends StatelessWidget {
@@ -2262,14 +2329,15 @@ class DailyCashFlowChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Wrap(
           spacing: 12,
           children: [
-            LegendItem(color: AppColors.income, label: 'Income'),
-            LegendItem(color: AppColors.expense, label: 'Expenses'),
+            LegendItem(color: palette.income, label: 'Income'),
+            LegendItem(color: palette.expense, label: 'Expenses'),
           ],
         ),
         const SizedBox(height: 16),
@@ -2307,6 +2375,7 @@ class DailyCashFlowChart extends StatelessWidget {
                   ),
                   barTouchData: BarTouchData(
                     touchTooltipData: BarTouchTooltipData(
+                          getTooltipColor: (_) => tooltipColor(context),
                       getTooltipItem: (group, groupIndex, rod, rodIndex) {
                         final day = days[group.x];
                         return BarTooltipItem(
@@ -2315,7 +2384,7 @@ class DailyCashFlowChart extends StatelessWidget {
                             'Income ${formatDollars(day.income)}',
                             'Expenses ${formatDollars(day.expense)}',
                           ].join('\n'),
-                          _tooltipText,
+                          tooltipTextStyle(context),
                         );
                       },
                     ),
@@ -2328,13 +2397,13 @@ class DailyCashFlowChart extends StatelessWidget {
                         barRods: [
                           BarChartRodData(
                             toY: day.income,
-                            color: AppColors.income,
+                            color: palette.income,
                             width: width,
                             borderRadius: BorderRadius.circular(2),
                           ),
                           BarChartRodData(
                             toY: day.expense,
-                            color: AppColors.expense,
+                            color: palette.expense,
                             width: width,
                             borderRadius: BorderRadius.circular(2),
                           ),
@@ -2378,6 +2447,7 @@ class MirroredCashFlowChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final n = months.length;
 
@@ -2405,9 +2475,9 @@ class MirroredCashFlowChart extends StatelessWidget {
         Wrap(
           spacing: 12,
           children: [
-            LegendItem(color: AppColors.income, label: 'Income'),
-            LegendItem(color: AppColors.expense, label: 'Expenses'),
-            LegendItem(color: AppColors.savings, label: 'Net cash flow'),
+            LegendItem(color: palette.income, label: 'Income'),
+            LegendItem(color: palette.expense, label: 'Expenses'),
+            LegendItem(color: palette.savings, label: 'Net cash flow'),
           ],
         ),
         const SizedBox(height: 16),
@@ -2459,10 +2529,11 @@ class MirroredCashFlowChart extends StatelessWidget {
                       ),
                       barTouchData: BarTouchData(
                         touchTooltipData: BarTouchTooltipData(
+                          getTooltipColor: (_) => tooltipColor(context),
                           getTooltipItem: (group, groupIndex, rod, rodIndex) =>
                               BarTooltipItem(
                                 _tooltip(months[group.x]),
-                                _tooltipText,
+                                tooltipTextStyle(context),
                                 textAlign: TextAlign.left,
                               ),
                         ),
@@ -2476,18 +2547,18 @@ class MirroredCashFlowChart extends StatelessWidget {
                                 fromY: -m.expense,
                                 toY: m.income,
                                 width: (slot * 0.5).clamp(3.0, 28.0).toDouble(),
-                                color: AppColors.income,
+                                color: palette.income,
                                 borderRadius: BorderRadius.circular(2),
                                 rodStackItems: [
                                   BarChartRodStackItem(
                                     -m.expense,
                                     0,
-                                    AppColors.expense,
+                                    palette.expense,
                                   ),
                                   BarChartRodStackItem(
                                     0,
                                     m.income,
-                                    AppColors.income,
+                                    palette.income,
                                   ),
                                 ],
                               ),
@@ -2522,7 +2593,7 @@ class MirroredCashFlowChart extends StatelessWidget {
                               for (final (i, m) in months.indexed)
                                 FlSpot(i.toDouble(), m.netCashFlow),
                             ],
-                            color: AppColors.savings,
+                            color: palette.savings,
                             barWidth: 2,
                             preventCurveOverShooting: true,
                             isCurved: n > 2,
@@ -2570,6 +2641,7 @@ class PaceChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final daysInMonth = DateTime(today.year, today.month + 1, 0).day;
@@ -2577,9 +2649,9 @@ class PaceChart extends StatelessWidget {
     // Each series: its running totals, name, and color. Empty ones are left
     // out (no last month yet), so the tooltip names follow the lines drawn.
     final series = [
-      (_running(thisMonth, (d) => d.expense), 'This month', AppColors.expense),
+      (_running(thisMonth, (d) => d.expense), 'This month', palette.expense),
       (_running(lastMonth, (d) => d.expense), 'Last month', colors.outline),
-      (_running(thisMonth, (d) => d.income), 'Income so far', AppColors.income),
+      (_running(thisMonth, (d) => d.income), 'Income so far', palette.income),
     ].where((s) => s.$1.isNotEmpty).toList();
 
     var top = 1.0;
@@ -2655,11 +2727,12 @@ class PaceChart extends StatelessWidget {
               ),
               lineTouchData: LineTouchData(
                 touchTooltipData: LineTouchTooltipData(
+                  getTooltipColor: (_) => tooltipColor(context),
                   getTooltipItems: (touched) => [
                     for (final t in touched)
                       LineTooltipItem(
                         '${series[t.barIndex].$2} ${formatDollars(t.y)}',
-                        _tooltipText,
+                        tooltipTextStyle(context),
                       ),
                   ],
                 ),
@@ -2810,6 +2883,7 @@ class SpendingPlanView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
@@ -2821,11 +2895,11 @@ class SpendingPlanView extends StatelessWidget {
 
     final pieces = <PieChartSectionData>[
       if (detail.plannedTotal > 0)
-        _piece(detail.plannedTotal, AppColors.expense),
-      if (detail.spentTotal > 0) _piece(detail.spentTotal, AppColors.spent),
-      if (transfers > 0) _piece(transfers, AppColors.balance),
-      if (detail.savingsGoal > 0) _piece(detail.savingsGoal, AppColors.savings),
-      if (left > 0) _piece(left, AppColors.available),
+        _piece(detail.plannedTotal, palette.expense),
+      if (detail.spentTotal > 0) _piece(detail.spentTotal, palette.spent),
+      if (transfers > 0) _piece(transfers, palette.balance),
+      if (detail.savingsGoal > 0) _piece(detail.savingsGoal, palette.savings),
+      if (left > 0) _piece(left, palette.available),
     ];
 
     return Column(
@@ -2864,14 +2938,14 @@ class SpendingPlanView extends StatelessWidget {
                     Text(
                       formatDollars(left.abs()),
                       style: textTheme.titleLarge?.copyWith(
-                        color: over ? AppColors.deficit : null,
+                        color: over ? palette.deficit : null,
                       ),
                     ),
                     Text(
                       over ? 'over budget' : 'left to spend',
                       style: textTheme.labelSmall?.copyWith(
                         color: over
-                            ? AppColors.deficit
+                            ? palette.deficit
                             : colors.onSurfaceVariant,
                       ),
                     ),
@@ -2884,21 +2958,21 @@ class SpendingPlanView extends StatelessWidget {
         const SizedBox(height: 16),
 
         // BREAKDOWN: also serves as the legend
-        _row(textTheme, 'Planned', detail.plannedTotal, AppColors.expense),
-        _row(textTheme, 'Spent', detail.spentTotal, AppColors.spent),
+        _row(textTheme, 'Planned', detail.plannedTotal, palette.expense),
+        _row(textTheme, 'Spent', detail.spentTotal, palette.spent),
         if (transfers != 0)
           _row(
             textTheme,
             transfers > 0 ? 'Transfers out' : 'Transfers in',
             transfers.abs(),
-            AppColors.balance,
+            palette.balance,
           ),
-        _row(textTheme, 'Savings goal', detail.savingsGoal, AppColors.savings),
+        _row(textTheme, 'Savings goal', detail.savingsGoal, palette.savings),
         _row(
           textTheme,
           over ? 'Over budget' : 'Left to spend',
           left.abs(),
-          over ? AppColors.deficit : AppColors.available,
+          over ? palette.deficit : palette.available,
         ),
       ],
     );
@@ -2949,13 +3023,14 @@ class ExpensesOverview extends StatelessWidget {
   final String previousName; // "October"
   final bool soFar; // The month is still under way
 
-  Color _colorFor(int index, CategoryTotal category) {
-    if (category.name == 'Other') return AppColors.otherCategory;
-    return AppColors.categories[index % AppColors.categories.length];
+  Color _colorFor(AppColors palette, int index, CategoryTotal category) {
+    if (category.name == 'Other') return palette.otherCategory;
+    return palette.categories[index % palette.categories.length];
   }
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
@@ -3002,7 +3077,7 @@ class ExpensesOverview extends StatelessWidget {
                       child: Tooltip(
                         message:
                             '${items[i].name}: ${formatDollars(items[i].amount)}',
-                        child: ColoredBox(color: _colorFor(i, items[i])),
+                        child: ColoredBox(color: _colorFor(palette, i, items[i])),
                       ),
                     ),
                   ],
@@ -3018,7 +3093,7 @@ class ExpensesOverview extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 children: [
-                  Icon(Icons.circle, size: 10, color: _colorFor(i, items[i])),
+                  Icon(Icons.circle, size: 10, color: _colorFor(palette, i, items[i])),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(items[i].name, style: textTheme.bodyMedium),
