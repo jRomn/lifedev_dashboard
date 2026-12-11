@@ -209,7 +209,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    // Nov 1 – 30: no income. Dec 1 – 3: paid $1,000 on Dec 2.
+    // Nov 1 – 30: no income, $10 a day. Dec 1 – 3: paid $1,000, $20 a day.
     final days = [
       for (var d = 1; d <= 30; d++)
         PeriodTotals(start: DateTime(2026, 11, d), income: 0, expense: 10),
@@ -217,7 +217,7 @@ void main() {
         PeriodTotals(
           start: DateTime(2026, 12, d),
           income: d == 2 ? 1000 : 0,
-          expense: 10,
+          expense: 20, // Unlike November, so net cash flow changes by $970
         ),
     ];
     await tester.pumpWidget(
@@ -229,7 +229,8 @@ void main() {
     );
 
     // A percent from $0 can't be worked out, so the change is in dollars.
-    expect(find.text('+\$1,000.00 vs Nov 1 – 3'), findsOneWidget);
+    expect(find.text('+\$1,000.00 vs Nov 1 – 3'), findsOneWidget); // Income
+    expect(find.text('+\$970.00 vs Nov 1 – 3'), findsOneWidget); // Net
     expect(find.text('No income in Nov 1 – 3 to compare'), findsOneWidget);
     expect(find.text('No earlier data to compare'), findsNothing);
   });
