@@ -14,7 +14,9 @@
 // the theme's color roles (colorScheme.primary…). Custom drawing is only for
 // what Material doesn't provide, such as charts.
 // Approved additions: the Inter typeface from Google Fonts (bundled in
-// assets/fonts). Add other packages only when approved, and name them here.
+// assets/fonts), and flex_color_scheme (Flutter Favorite) for polished
+// Material 3 component themes. Add other packages only when approved, and
+// name them here.
 // Exceptions you chose: the compact month dropdown (AppDropdown), and
 // neutral off-white surfaces (no seed-color tint; see appColorScheme).
 // ============================================================
@@ -23,6 +25,9 @@ import 'dart:math' as math; // max(), for the asset bar's widths
 
 // Material widgets (Material Design 3), a separate package since Flutter 3.47
 import 'package:material_ui/material_ui.dart';
+
+// Polished Material 3 component themes (approved addition, see STYLE RULE)
+import 'package:flex_color_scheme/flex_color_scheme.dart';
 import 'package:fl_chart/fl_chart.dart'; // Charts
 import 'package:intl/intl.dart' show NumberFormat, DateFormat; // Formatting
 import 'package:material_symbols_icons/symbols.dart'; // Material Symbols icons
@@ -237,10 +242,20 @@ class LifeDevApp extends StatelessWidget {
     return MaterialApp(
       title: 'LifeDev Dashboard', // [SETUP] Name shown in the Windows title bar
       debugShowCheckedModeBanner: false, // [SETUP] Hide the "DEBUG" ribbon
-      theme: ThemeData(
-        // [STYLING] Material 3 scheme: teal accents, neutral off-white surfaces
+      // [STYLING] FlexColorScheme builds the Material 3 theme: our color
+      // scheme (teal accents, neutral off-white surfaces), plus its polished
+      // component themes (buttons, chips, menus, cards, tooltips…).
+      theme: FlexThemeData.light(
         colorScheme: appColorScheme(),
-        fontFamily: 'Inter', // [STYLING] Google Font, bundled (see pubspec)
+        useMaterial3: true,
+        fontFamily: 'Inter', // Google Font, bundled (see pubspec)
+        subThemesData: const FlexSubThemesData(
+          defaultRadius: 12, // Softer corners on every component
+          interactionEffects: true, // Hover and press tints from the theme
+          tintedDisabledControls: true,
+          alignedDropdown: true,
+        ),
+        visualDensity: FlexColorScheme.comfortablePlatformDensity,
         extensions: [CustomColors.generate(Brightness.light)],
       ),
       home: HomeShell(loadFromDisk: loadFromDisk), // The app frame
@@ -1592,25 +1607,49 @@ class DataNotices extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final text = textTheme.bodySmall?.copyWith(
+      color: colors.onTertiaryContainer,
+    );
 
+    // A banner in the theme's tertiary container colors: noticeable, calm.
     return Card.filled(
       margin: EdgeInsets.zero,
+      color: colors.tertiaryContainer,
       child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final notice in notices.take(_maxShown))
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Text('• $notice', style: textTheme.bodySmall),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.info_outline_rounded, color: colors.onTertiaryContainer),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    notices.length == 1
+                        ? '1 thing to check in your data'
+                        : '${notices.length} things to check in your data',
+                    style: textTheme.titleSmall?.copyWith(
+                      color: colors.onTertiaryContainer,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  for (final notice in notices.take(_maxShown))
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Text(notice, style: text),
+                    ),
+                  if (notices.length > _maxShown)
+                    Text(
+                      'and ${notices.length - _maxShown} more',
+                      style: text?.copyWith(fontStyle: FontStyle.italic),
+                    ),
+                ],
+              ),
             ),
-          if (notices.length > _maxShown)
-            Text(
-              'and ${notices.length - _maxShown} more',
-              style: textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic),
-            ),
-        ],
+          ],
         ),
       ),
     );

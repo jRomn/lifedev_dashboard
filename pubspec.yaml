@@ -39,6 +39,7 @@ dependencies:
   intl: ^0.20.3
   googleapis_auth: ^2.0.0 # Google sign-in for the Sheets sync (service account)
   material_symbols_icons: ^4.2960.0
+  flex_color_scheme: ^9.0.0 # Polished Material 3 themes (approved package)
 
 dev_dependencies:
   flutter_test:
