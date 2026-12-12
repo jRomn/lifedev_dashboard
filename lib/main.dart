@@ -723,19 +723,28 @@ enum FlowKind {
   inflow, // Money in: rises from the running balance
   outflow, // Money out: falls from the running balance
   saving, // Money out to savings (contributions): falls, in the savings color
-  essential, // Money out that must be paid (rent, utilities…): required color
   subtotal, // A result shown for reference (Take-home): from the start level
   change, // Net Change in Cash: from the start level up (or down)
 }
 
 /// One step of the waterfall: a balance, money in, money out, or a result.
 class FlowStep {
-  const FlowStep(this.label, this.amount, this.kind, {this.stage = 0});
+  const FlowStep(
+    this.label,
+    this.amount,
+    this.kind, {
+    this.stage = 0,
+    this.essentialPart = 0,
+  });
 
   final String label;
   final double amount; // Positive, except a change, which keeps its sign
   final FlowKind kind;
   final int stage; // The statement block: 0 none, 1 Pay, 2 Spending, 3 Result
+
+  /// For Expenses: how much of [amount] is essential. The bar shows it as
+  /// its own colored part, on top; the rest is discretionary.
+  final double essentialPart;
 }
 
 /// The names of the statement's blocks, shown above their shaded bands.
@@ -783,22 +792,16 @@ List<FlowStep> cashFlowSteps(
       FlowStep('Take-home', month.income, FlowKind.subtotal, stage: 2),
     if (month.otherIncomeTotal > 0)
       FlowStep('Other', month.otherIncomeTotal, FlowKind.inflow, stage: 2),
-    // With essentials marked: what must be paid, what's left to decide
-    // about (a balance), and what was spent of it.
+    // With essentials marked: one Expenses column (loans + categories),
+    // its bar split into essential (top) and discretionary parts.
     if (month.hasEssentials) ...[
-      FlowStep('Essentials', month.essentialTotal, FlowKind.essential, stage: 2),
-      FlowStep(
-        'Discretionary',
-        month.discretionaryIncome,
-        FlowKind.subtotal,
-        stage: 2,
-      ),
-      if (month.discretionarySpendTotal > 0)
+      if (month.loansTotal + month.categorySpendsTotal > 0)
         FlowStep(
-          'Spent',
-          month.discretionarySpendTotal,
+          'Expenses',
+          month.loansTotal + month.categorySpendsTotal,
           FlowKind.outflow,
           stage: 2,
+          essentialPart: month.essentialTotal,
         ),
     ] else ...[
       if (month.loansTotal > 0)
@@ -869,14 +872,14 @@ class WaterfallChart extends StatelessWidget {
           tos.add(running);
           barColors.add(palette.income);
           signs.add('+');
-        case FlowKind.outflow || FlowKind.saving || FlowKind.essential:
+        case FlowKind.outflow || FlowKind.saving:
           froms.add(running);
           running -= step.amount;
           tos.add(running);
           barColors.add(
             step.kind == FlowKind.saving
                 ? palette.flowSaved
-                : step.kind == FlowKind.essential || step.stage == 1
+                : step.stage == 1
                 ? palette.flowDeduction // Taxes, insurance
                 : palette.flowSpending, // Loans, expenses, transfers
           );
@@ -1071,9 +1074,17 @@ class WaterfallChart extends StatelessWidget {
                           getTooltipColor: (_) => tooltipColor(context),
                           getTooltipItem: (group, groupIndex, rod, rodIndex) {
                             final step = steps[group.x];
+                            final essential = step.essentialPart;
                             return BarTooltipItem(
-                              '${step.label}\n'
-                              '${signs[group.x]}${formatDollars(step.amount.abs())}',
+                              [
+                                step.label,
+                                '${signs[group.x]}${formatDollars(step.amount.abs())}',
+                                if (essential > 0) ...[
+                                  'Essential ${formatDollars(essential)}',
+                                  'Discretionary '
+                                      '${formatDollars(step.amount - essential)}',
+                                ],
+                              ].join('\n'),
                               tooltipTextStyle(context),
                             );
                           },
@@ -1095,6 +1106,22 @@ class WaterfallChart extends StatelessWidget {
                                 color: barColors[i],
                                 width: (slot * 0.5).clamp(8.0, 40.0).toDouble(),
                                 borderRadius: BorderRadius.circular(4),
+                                // Expenses: essential part on top (gray,
+                                // required), discretionary below (red)
+                                rodStackItems: steps[i].essentialPart > 0
+                                    ? [
+                                        BarChartRodStackItem(
+                                          tos[i],
+                                          froms[i] - steps[i].essentialPart,
+                                          palette.flowSpending,
+                                        ),
+                                        BarChartRodStackItem(
+                                          froms[i] - steps[i].essentialPart,
+                                          froms[i],
+                                          palette.flowDeduction,
+                                        ),
+                                      ]
+                                    : const [],
                               ),
                             ],
                           ),

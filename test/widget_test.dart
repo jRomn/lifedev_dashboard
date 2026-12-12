@@ -486,15 +486,22 @@ void main() {
     expect(essentialsMonth(marked: false).hasEssentials, isFalse);
   });
 
-  test('Money flow splits essentials only when some are marked', () {
-    final marked = cashFlowSteps(essentialsMonth()).map((s) => s.label);
-    expect(marked, containsAllInOrder(['Essentials', 'Discretionary', 'Spent']));
-    expect(marked, isNot(contains('Expenses')));
+  test('Money flow: one Expenses column, split into essential part', () {
+    final month = essentialsMonth();
+    final marked = cashFlowSteps(month);
+    final expenses = marked.singleWhere((s) => s.label == 'Expenses');
+    // Loans and categories together, in one column.
+    expect(expenses.amount, closeTo(465 + 200 + 2000 + 400 + 50, 0.001));
+    expect(expenses.essentialPart, closeTo(month.essentialTotal, 0.001));
+    expect(marked.map((s) => s.label), isNot(contains('Loans')));
 
-    final plain = cashFlowSteps(essentialsMonth(marked: false))
-        .map((s) => s.label);
-    expect(plain, containsAllInOrder(['Loans', 'Expenses']));
-    expect(plain, isNot(contains('Essentials')));
+    // Nothing marked: Loans and Expenses as before, with no split.
+    final plain = cashFlowSteps(essentialsMonth(marked: false));
+    expect(
+      plain.map((s) => s.label),
+      containsAllInOrder(['Loans', 'Expenses']),
+    );
+    expect(plain.every((s) => s.essentialPart == 0), isTrue);
   });
 
   test('Left to spend uses the same pieces as the statement', () {
