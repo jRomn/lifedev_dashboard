@@ -1716,17 +1716,24 @@ class _MonthPickerState extends State<MonthPicker> {
               ),
               const SizedBox(height: 8),
 
-              // THE TWELVE MONTHS, three to a row
-              GridView.count(
-                crossAxisCount: 3,
-                shrinkWrap: true,
-                mainAxisSpacing: 4,
-                crossAxisSpacing: 4,
-                childAspectRatio: 2.2,
-                children: [
-                  for (var m = 1; m <= 12; m++) _monthButton(DateTime(_year, m)),
-                ],
-              ),
+              // THE TWELVE MONTHS: four rows of three. Plain rows, not a
+              // GridView: the menu measures its content's width, which a
+              // scrolling grid can't report.
+              for (var row = 0; row < 4; row++)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      for (var col = 1; col <= 3; col++)
+                        SizedBox(
+                          width: 84,
+                          height: 36,
+                          child: _monthButton(DateTime(_year, row * 3 + col)),
+                        ),
+                    ],
+                  ),
+                ),
             ],
           ),
         ),
