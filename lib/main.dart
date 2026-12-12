@@ -723,6 +723,7 @@ enum FlowKind {
   inflow, // Money in: rises from the running balance
   outflow, // Money out: falls from the running balance
   saving, // Money out to savings (contributions): falls, in the savings color
+  essential, // Money out that must be paid (rent, utilities…): required color
   subtotal, // A result shown for reference (Take-home): from the start level
   change, // Net Change in Cash: from the start level up (or down)
 }
@@ -782,15 +783,34 @@ List<FlowStep> cashFlowSteps(
       FlowStep('Take-home', month.income, FlowKind.subtotal, stage: 2),
     if (month.otherIncomeTotal > 0)
       FlowStep('Other', month.otherIncomeTotal, FlowKind.inflow, stage: 2),
-    if (month.loansTotal > 0)
-      FlowStep('Loans', month.loansTotal, FlowKind.outflow, stage: 2),
-    if (month.categorySpendsTotal > 0)
+    // With essentials marked: what must be paid, what's left to decide
+    // about (a balance), and what was spent of it.
+    if (month.hasEssentials) ...[
+      FlowStep('Essentials', month.essentialTotal, FlowKind.essential, stage: 2),
       FlowStep(
-        'Expenses',
-        month.categorySpendsTotal,
-        FlowKind.outflow,
+        'Discretionary',
+        month.discretionaryIncome,
+        FlowKind.subtotal,
         stage: 2,
       ),
+      if (month.discretionarySpendTotal > 0)
+        FlowStep(
+          'Spent',
+          month.discretionarySpendTotal,
+          FlowKind.outflow,
+          stage: 2,
+        ),
+    ] else ...[
+      if (month.loansTotal > 0)
+        FlowStep('Loans', month.loansTotal, FlowKind.outflow, stage: 2),
+      if (month.categorySpendsTotal > 0)
+        FlowStep(
+          'Expenses',
+          month.categorySpendsTotal,
+          FlowKind.outflow,
+          stage: 2,
+        ),
+    ],
     if (month.transfersTotal != 0)
       FlowStep(
         'Transfers',
@@ -849,14 +869,14 @@ class WaterfallChart extends StatelessWidget {
           tos.add(running);
           barColors.add(palette.income);
           signs.add('+');
-        case FlowKind.outflow || FlowKind.saving:
+        case FlowKind.outflow || FlowKind.saving || FlowKind.essential:
           froms.add(running);
           running -= step.amount;
           tos.add(running);
           barColors.add(
             step.kind == FlowKind.saving
                 ? palette.flowSaved
-                : step.stage == 1
+                : step.kind == FlowKind.essential || step.stage == 1
                 ? palette.flowDeduction // Taxes, insurance
                 : palette.flowSpending, // Loans, expenses, transfers
           );
@@ -905,7 +925,8 @@ class WaterfallChart extends StatelessWidget {
           children: [
             LegendItem(color: palette.flowBalance, label: 'Balance'),
             LegendItem(color: palette.income, label: 'Money in'),
-            LegendItem(color: palette.flowDeduction, label: 'Deductions'),
+            // Gray: what must be paid (deductions, essential expenses)
+            LegendItem(color: palette.flowDeduction, label: 'Required'),
             LegendItem(color: palette.flowSaved, label: 'Saved'),
             LegendItem(color: palette.flowSpending, label: 'Spending'),
           ],
@@ -1258,29 +1279,27 @@ class CashFlowStatement extends StatelessWidget {
               ),
 
             // WHERE IT WENT
-            // LOANS (only those paid this month)
-            if (month.loans.isNotEmpty) ...[
-              const StatementHeading('Loans'),
-              for (final loan in month.loans)
-                StatementGroup(
-                  label: loan.name,
-                  note: _owedNote(loan),
-                  total: loan.total,
-                  items: [
-                    if (loan.payment > 0) CategoryTotal('Payment', loan.payment),
-                    if (loan.extraPrincipal > 0)
-                      CategoryTotal('Extra principal', loan.extraPrincipal),
-                  ],
-                  indent: 16,
-                ),
-            ],
-
-            // EXPENSES (only categories with spending), in the Categories tab's order
-            if (expenseGroups.isNotEmpty) ...[
+            // With essentials marked, the same rows are grouped: essential
+            // expenses, then what's left to decide about, then the rest.
+            if (month.hasEssentials) ...[
               StatementHeading(
-                projected && !inProgress ? 'Expected expenses' : 'Expenses',
+                projected && !inProgress
+                    ? 'Expected essential expenses'
+                    : 'Essential expenses',
               ),
-              for (final group in expenseGroups)
+              for (final loan in month.loans)
+                if (loan.paymentEssential && loan.payment > 0)
+                  StatementGroup(
+                    label: loan.name,
+                    note: _owedNote(loan),
+                    total: loan.payment,
+                    items: [CategoryTotal('Payment', loan.payment)],
+                    indent: 16,
+                  ),
+              for (final group in groupExpenses([
+                for (final s in month.categorySpends)
+                  if (s.essential) s,
+              ]))
                 StatementGroup(
                   label: group.name,
                   note: group.allPlanned ? 'Planned' : null,
@@ -1288,6 +1307,81 @@ class CashFlowStatement extends StatelessWidget {
                   items: group.items,
                   indent: 16,
                 ),
+
+              // DISCRETIONARY INCOME: what's left after the essentials
+              StatementRow(
+                label: 'Discretionary income',
+                note: 'Left after essentials',
+                amount: month.discretionaryIncome,
+                bold: true,
+              ),
+
+              StatementHeading(
+                projected && !inProgress
+                    ? 'Expected discretionary spending'
+                    : 'Discretionary spending',
+              ),
+              for (final loan in month.loans)
+                if ((!loan.paymentEssential && loan.payment > 0) ||
+                    loan.extraPrincipal > 0)
+                  StatementGroup(
+                    label: loan.name,
+                    note: loan.paymentEssential ? null : _owedNote(loan),
+                    total:
+                        loan.extraPrincipal +
+                        (loan.paymentEssential ? 0 : loan.payment),
+                    items: [
+                      if (!loan.paymentEssential && loan.payment > 0)
+                        CategoryTotal('Payment', loan.payment),
+                      if (loan.extraPrincipal > 0)
+                        CategoryTotal('Extra principal', loan.extraPrincipal),
+                    ],
+                    indent: 16,
+                  ),
+              for (final group in groupExpenses([
+                for (final s in month.categorySpends)
+                  if (!s.essential) s,
+              ]))
+                StatementGroup(
+                  label: group.name,
+                  note: group.allPlanned ? 'Planned' : null,
+                  total: group.total,
+                  items: group.items,
+                  indent: 16,
+                ),
+            ] else ...[
+              // WHERE IT WENT
+              // LOANS (only those paid this month)
+              if (month.loans.isNotEmpty) ...[
+                const StatementHeading('Loans'),
+                for (final loan in month.loans)
+                  StatementGroup(
+                    label: loan.name,
+                    note: _owedNote(loan),
+                    total: loan.total,
+                    items: [
+                      if (loan.payment > 0) CategoryTotal('Payment', loan.payment),
+                      if (loan.extraPrincipal > 0)
+                        CategoryTotal('Extra principal', loan.extraPrincipal),
+                    ],
+                    indent: 16,
+                  ),
+              ],
+
+              // EXPENSES (only categories with spending), in the Categories tab's order
+              if (expenseGroups.isNotEmpty) ...[
+                StatementHeading(
+                  projected && !inProgress ? 'Expected expenses' : 'Expenses',
+                ),
+                for (final group in expenseGroups)
+                  StatementGroup(
+                    label: group.name,
+                    note: group.allPlanned ? 'Planned' : null,
+                    total: group.total,
+                    items: group.items,
+                    indent: 16,
+                  ),
+              ],
             ],
 
             // TRANSFERS: money moved out to (or in from) other accounts,

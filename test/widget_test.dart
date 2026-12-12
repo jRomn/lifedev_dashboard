@@ -1,7 +1,7 @@
 import 'dart:ui' show Size;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/widgets.dart' show ColoredBox;
+import 'package:flutter/widgets.dart' show ColoredBox, SingleChildScrollView;
 import 'package:material_ui/material_ui.dart'
     show DropdownButton, MaterialApp, Scaffold, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
@@ -101,6 +101,32 @@ final testMonth = MonthDetail(
     CategoryTotal('Utilities', 62.79),
   ],
   savingsGoal: 500,
+);
+
+// A month with essentials marked: rent, groceries, and the loan payment
+// are must-pays; coffee and the extra principal are choices.
+MonthDetail essentialsMonth({bool marked = true}) => MonthDetail(
+  paychecks: testPaychecks,
+  startingBalance: 1000,
+  fixedExpenses: const [
+    CategoryTotal('Housing', 2000),
+    CategoryTotal('Auto loan', 465),
+  ],
+  variableExpenses: const [CategoryTotal('Food', 450)],
+  extraDebtPayment: 200,
+  categorySpends: [
+    CategorySpend(['Housing', 'Rent'], 2000, planned: true, essential: marked),
+    CategorySpend(['Food', 'Groceries'], 400, essential: marked),
+    const CategorySpend(['Food', 'Coffee Shops'], 50),
+  ],
+  loans: [
+    LoanPayment(
+      'Auto loan',
+      payment: 465,
+      extraPrincipal: 200,
+      paymentEssential: marked,
+    ),
+  ],
 );
 
 void main() {
@@ -284,6 +310,35 @@ void main() {
     expect(find.text('\$4,802.40'), findsOneWidget);
   });
 
+  testWidgets('Statement groups essentials, then discretionary income', (
+    tester,
+  ) async {
+    Future<void> show(MonthDetail month) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: CashFlowStatement(
+              detail: month,
+              monthStart: DateTime(2026, 11),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await show(essentialsMonth());
+    expect(find.text('Essential expenses'), findsOneWidget);
+    expect(find.text('Discretionary income'), findsOneWidget);
+    expect(find.text('Discretionary spending'), findsOneWidget);
+    expect(find.text('Expenses'), findsNothing);
+
+    // Nothing marked: the plain layout, as before.
+    await show(essentialsMonth(marked: false));
+    expect(find.text('Loans'), findsOneWidget);
+    expect(find.text('Expenses'), findsOneWidget);
+    expect(find.text('Discretionary income'), findsNothing);
+  });
+
   testWidgets('This month: the arrows step between months', (tester) async {
     await pumpApp(tester);
 
@@ -418,6 +473,27 @@ void main() {
     final taxes = testMonth.deductionItems(PayGroup.taxes);
     expect(taxes.first.name, 'Federal income tax');
     expect(taxes.first.amount, closeTo(1599.40, 0.001));
+  });
+
+  test('Essentials: discretionary income is take-home minus must-pays', () {
+    final month = essentialsMonth();
+    expect(month.hasEssentials, isTrue);
+    expect(month.essentialTotal, closeTo(2000 + 400 + 465, 0.001));
+    expect(month.discretionaryIncome, closeTo(month.income - 2865, 0.001));
+    // Coffee + extra principal are choices.
+    expect(month.discretionarySpendTotal, closeTo(50 + 200, 0.001));
+    expect(essentialsMonth(marked: false).hasEssentials, isFalse);
+  });
+
+  test('Money flow splits essentials only when some are marked', () {
+    final marked = cashFlowSteps(essentialsMonth()).map((s) => s.label);
+    expect(marked, containsAllInOrder(['Essentials', 'Discretionary', 'Spent']));
+    expect(marked, isNot(contains('Expenses')));
+
+    final plain = cashFlowSteps(essentialsMonth(marked: false))
+        .map((s) => s.label);
+    expect(plain, containsAllInOrder(['Loans', 'Expenses']));
+    expect(plain, isNot(contains('Essentials')));
   });
 
   test('Left to spend uses the same pieces as the statement', () {

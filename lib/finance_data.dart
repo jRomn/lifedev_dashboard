@@ -297,6 +297,7 @@ FinanceSnapshot buildSnapshot(
   final orderOf = <String, int>{}; // Path → row position, for sorting
   final loanAccountOf = <String, String>{}; // "Auto loan" → "Chase Auto Loan"
   final transferToOf = <String, String>{}; // "Transfers > Cash withdrawal" → "Cash"
+  final essential = <String>{}; // Paths marked "yes" in the Essential column
   for (final r in rowsOf('Categories')) {
     final path = normalizePath(r['category'] ?? '');
     final type = CategoryType.values
@@ -308,6 +309,11 @@ FinanceSnapshot buildSnapshot(
     }
     typeOf[path] = type;
     orderOf[path] = orderOf.length; // 0, 1, 2… in the order of the tab
+    if (const {'yes', 'y', 'true', 'x'}.contains(
+      (r['essential'] ?? '').trim().toLowerCase(),
+    )) {
+      essential.add(path);
+    }
 
     final account = r['account'] ?? '';
     final parts = path.split(' > ');
@@ -579,6 +585,7 @@ FinanceSnapshot buildSnapshot(
       extraPrincipal: extra,
       balance: record?.balance,
       balanceDate: record?.date,
+      paymentEssential: essential.contains('Loans > $name > Payment'),
     );
   }
 
@@ -675,6 +682,7 @@ FinanceSnapshot buildSnapshot(
           t.path,
           before + t.amount,
           planned: t.type == CategoryType.fixed,
+          essential: essential.contains(t.pathLabel),
         );
       }
       if (t.isExtraPrincipal) {

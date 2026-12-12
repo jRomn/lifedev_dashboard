@@ -91,11 +91,17 @@ List<CategoryTotal> categoriesForDisplay(
 
 /// Money paid in one category in a month, such as "Food > Coffee".
 class CategorySpend {
-  const CategorySpend(this.path, this.amount, {this.planned = false});
+  const CategorySpend(
+    this.path,
+    this.amount, {
+    this.planned = false,
+    this.essential = false,
+  });
 
   final List<String> path; // ["Transportation", "Auto", "Fuel"]
   final double amount;
   final bool planned; // A fixed expense: known in advance
+  final bool essential; // Must be paid each month (Essential column = yes)
 
   /// The statement's first level: "Transportation".
   String get group => path.first;
@@ -152,12 +158,22 @@ List<CategorySpend> averageSpends(List<List<CategorySpend>> months) {
     for (final s in month) {
       final key = s.path.join(' > ');
       final sum = (totals[key]?.amount ?? 0) + s.amount;
-      totals[key] = CategorySpend(s.path, sum, planned: s.planned);
+      totals[key] = CategorySpend(
+        s.path,
+        sum,
+        planned: s.planned,
+        essential: s.essential,
+      );
     }
   }
   return [
     for (final s in totals.values)
-      CategorySpend(s.path, s.amount / months.length, planned: s.planned),
+      CategorySpend(
+        s.path,
+        s.amount / months.length,
+        planned: s.planned,
+        essential: s.essential,
+      ),
   ];
 }
 
@@ -169,10 +185,12 @@ class LoanPayment {
     this.extraPrincipal = 0,
     this.balance,
     this.balanceDate,
+    this.paymentEssential = false,
   });
 
   final String name; // "Auto loan"
   final double payment; // The regular payment
+  final bool paymentEssential; // The payment is a must (Essential = yes)
   final double extraPrincipal; // Paid on top, straight to the principal
   final double? balance; // Still owed; null when the loan has no account yet
   final DateTime? balanceDate; // When that balance was recorded
@@ -264,6 +282,30 @@ class MonthDetail {
       categorySpends.fold(0.0, (sum, s) => sum + s.amount);
 
   double get loansTotal => loans.fold(0.0, (sum, l) => sum + l.total);
+
+  // ESSENTIAL vs DISCRETIONARY
+  // Essential expenses must be paid each month (rent, utilities, the loan
+  // payment…). Discretionary income is what's left of the pay after them:
+  // the money that's yours to decide about. Extra principal is a choice.
+
+  /// Whether any expense this month is marked essential. When none is, the
+  /// statement and money flow keep their plain layout.
+  bool get hasEssentials =>
+      categorySpends.any((s) => s.essential && s.amount != 0) ||
+      loans.any((l) => l.paymentEssential && l.payment != 0);
+
+  /// Loan payments and category spending marked essential.
+  double get essentialTotal =>
+      loans.fold(0.0, (sum, l) => sum + (l.paymentEssential ? l.payment : 0)) +
+      categorySpends.fold(0.0, (sum, s) => sum + (s.essential ? s.amount : 0));
+
+  /// Take-home pay + other income − essential expenses.
+  double get discretionaryIncome => income + otherIncomeTotal - essentialTotal;
+
+  /// Everything else spent: other categories, other loan payments, and
+  /// extra principal.
+  double get discretionarySpendTotal =>
+      loansTotal + categorySpendsTotal - essentialTotal;
 
   double get otherIncomeTotal => sumOf(otherIncome);
 
