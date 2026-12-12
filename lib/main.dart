@@ -13,6 +13,8 @@
 // (textTheme.titleMedium…, no hand-set font weights or letter spacing), and
 // the theme's color roles (colorScheme.primary…). Custom drawing is only for
 // what Material doesn't provide, such as charts.
+// Approved additions: the Inter typeface from Google Fonts (bundled in
+// assets/fonts). Add other packages only when approved, and name them here.
 // Exceptions you chose: the compact month dropdown (AppDropdown), and
 // neutral off-white surfaces (no seed-color tint; see appColorScheme).
 // ============================================================
@@ -123,7 +125,11 @@ class AppColors {
         c.primaryFixedDim,
         c.tertiaryFixedDim,
       ],
-      otherCategory = c.outlineVariant;
+      otherCategory = c.outlineVariant,
+      flowBalance = c.primary,
+      flowDeduction = c.outline,
+      flowSaved = c.tertiary,
+      flowSpending = c.error;
 
   factory AppColors.of(BuildContext context) {
     final theme = Theme.of(context);
@@ -139,6 +145,10 @@ class AppColors {
   final Color cash, hsa, retirement, otherAsset; // Asset groups
   final List<Color> categories; // Expense categories, in order
   final Color otherCategory;
+
+  /// Money flow chart: balances anchor the story; then money in, required
+  /// deductions (neutral: not your choice), money saved, and spending.
+  final Color flowBalance, flowDeduction, flowSaved, flowSpending;
 }
 
 /// Chart tooltips the Material way: inverse surface, small body text.
@@ -230,6 +240,7 @@ class LifeDevApp extends StatelessWidget {
       theme: ThemeData(
         // [STYLING] Material 3 scheme: teal accents, neutral off-white surfaces
         colorScheme: appColorScheme(),
+        fontFamily: 'Inter', // [STYLING] Google Font, bundled (see pubspec)
         extensions: [CustomColors.generate(Brightness.light)],
       ),
       home: HomeShell(loadFromDisk: loadFromDisk), // The app frame
@@ -815,7 +826,7 @@ class WaterfallChart extends StatelessWidget {
           froms.add(i == 0 ? base : running);
           running = step.amount;
           tos.add(step.amount);
-          barColors.add(palette.balance);
+          barColors.add(palette.flowBalance);
           signs.add('');
         case FlowKind.inflow:
           froms.add(running);
@@ -828,13 +839,17 @@ class WaterfallChart extends StatelessWidget {
           running -= step.amount;
           tos.add(running);
           barColors.add(
-            step.kind == FlowKind.saving ? palette.savings : palette.expense,
+            step.kind == FlowKind.saving
+                ? palette.flowSaved
+                : step.stage == 1
+                ? palette.flowDeduction // Taxes, insurance
+                : palette.flowSpending, // Loans, expenses, transfers
           );
           signs.add('−');
         case FlowKind.subtotal:
           froms.add(base);
           tos.add(base + step.amount);
-          barColors.add(palette.income.withValues(alpha: 0.35));
+          barColors.add(palette.flowBalance); // Take-home: a balance too
           signs.add('');
         case FlowKind.change:
           froms.add(base);
@@ -867,6 +882,19 @@ class WaterfallChart extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const CardTitle('Money flow'),
+        const SizedBox(height: 8),
+        // LEGEND: what each color means
+        Wrap(
+          spacing: 16,
+          runSpacing: 4,
+          children: [
+            LegendItem(color: palette.flowBalance, label: 'Balance'),
+            LegendItem(color: palette.income, label: 'Money in'),
+            LegendItem(color: palette.flowDeduction, label: 'Deductions'),
+            LegendItem(color: palette.flowSaved, label: 'Saved'),
+            LegendItem(color: palette.flowSpending, label: 'Spending'),
+          ],
+        ),
         const SizedBox(height: 16),
         SizedBox(
           height: 280,
@@ -877,14 +905,14 @@ class WaterfallChart extends StatelessWidget {
               return Stack(
                 fit: StackFit.expand, // The chart fills the whole area
                 children: [
-                  // SHADED BANDS behind each block, from its name at the top
-                  // down to the labels, like the statement's sections
+                  // SHADED BANDS behind each block. Each starts a little
+                  // below the top, so its name tag can sit on its top edge.
                   for (final MapEntry(key: stage, value: (first, last))
                       in bands.entries)
                     Positioned(
                       left: first * slot + 3,
                       width: (last - first + 1) * slot - 6,
-                      top: 0,
+                      top: 11, // Half the tag's height
                       bottom: 0,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
@@ -893,27 +921,30 @@ class WaterfallChart extends StatelessWidget {
                           ),
                           borderRadius: BorderRadius.circular(8),
                         ),
-                        child: Align(
-                          // The block's name: a small tag, centered on top
-                          alignment: Alignment.topCenter,
+                      ),
+                    ),
+                  // THE NAME TAGS: centered on each band's top edge
+                  for (final MapEntry(key: stage, value: (first, last))
+                      in bands.entries)
+                    Positioned(
+                      left: first * slot + 3,
+                      width: (last - first + 1) * slot - 6,
+                      top: 0,
+                      child: Center(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
                           child: Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: colors.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 2,
-                                ),
-                                child: Text(
-                                  flowStageNames[stage]!,
-                                  style: textTheme.labelMedium?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                                ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 2,
+                            ),
+                            child: Text(
+                              flowStageNames[stage]!,
+                              style: textTheme.labelMedium?.copyWith(
+                                color: colors.onSurfaceVariant,
                               ),
                             ),
                           ),
