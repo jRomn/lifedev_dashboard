@@ -1323,7 +1323,7 @@ class CashFlowStatement extends StatelessWidget {
             // With essentials marked, the same rows are grouped: essential
             // expenses, then what's left to decide about, then the rest.
             if (month.hasEssentials) ...[
-              StatementSection(
+              FoldingSection(
                 label: projected && !inProgress
                     ? 'Expected essential expenses'
                     : 'Essential expenses',
@@ -1367,7 +1367,7 @@ class CashFlowStatement extends StatelessWidget {
                 bold: true,
               ),
 
-              StatementSection(
+              FoldingSection(
                 label: projected && !inProgress
                     ? 'Expected discretionary spending'
                     : 'Discretionary spending',
@@ -1621,8 +1621,8 @@ class StatementRow extends StatelessWidget {
 
 /// A section of the statement that folds open, like a group: its name and
 /// total on one line, its groups inside. Starts folded, to keep it short.
-class StatementSection extends StatelessWidget {
-  const StatementSection({
+class FoldingSection extends StatelessWidget {
+  const FoldingSection({
     super.key,
     required this.label,
     required this.total,
