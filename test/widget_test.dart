@@ -328,7 +328,8 @@ void main() {
 
     await show(essentialsMonth());
     expect(find.text('Essential expenses'), findsOneWidget);
-    expect(find.text('Discretionary income'), findsOneWidget);
+    // A row's label and gray note are one text: "Discretionary income   Left…"
+    expect(find.textContaining('Discretionary income'), findsOneWidget);
     expect(find.text('Discretionary spending'), findsOneWidget);
     expect(find.text('Expenses'), findsNothing);
 
@@ -336,7 +337,7 @@ void main() {
     await show(essentialsMonth(marked: false));
     expect(find.text('Loans'), findsOneWidget);
     expect(find.text('Expenses'), findsOneWidget);
-    expect(find.text('Discretionary income'), findsNothing);
+    expect(find.textContaining('Discretionary income'), findsNothing);
   });
 
   testWidgets('This month: the arrows step between months', (tester) async {
