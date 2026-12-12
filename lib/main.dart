@@ -1149,6 +1149,30 @@ class CashFlowStatement extends StatelessWidget {
   final DateTime? asOf; // The newest record's date: paid on or before it
 
   /// A loan's gray note: what's still owed. Null when the loan has no account.
+  /// "48%": a share of after-tax income, for the 50/30/20 column.
+  static String? _share(MonthDetail month, double amount) {
+    final share = month.shareOfAfterTax(amount);
+    return share == null ? null : formatPercent(share);
+  }
+
+  /// The 50/30/20 tag, when the month has after-tax income.
+  static Widget? _ruleBadge(
+    MonthDetail month,
+    double amount,
+    double target, {
+    bool atMost = true,
+    String? detail,
+  }) {
+    final share = month.shareOfAfterTax(amount);
+    if (share == null) return null;
+    return RuleBadge(
+      share: share,
+      target: target,
+      atMost: atMost,
+      detail: detail,
+    );
+  }
+
   String? _owedNote(LoanPayment loan) {
     final balance = loan.balance;
     final date = loan.balanceDate;
@@ -1299,31 +1323,41 @@ class CashFlowStatement extends StatelessWidget {
             // With essentials marked, the same rows are grouped: essential
             // expenses, then what's left to decide about, then the rest.
             if (month.hasEssentials) ...[
-              StatementHeading(
-                projected && !inProgress
+              StatementSection(
+                label: projected && !inProgress
                     ? 'Expected essential expenses'
                     : 'Essential expenses',
-              ),
-              for (final loan in month.loans)
-                if (loan.paymentEssential && loan.payment > 0)
-                  StatementGroup(
-                    label: loan.name,
-                    note: _owedNote(loan),
-                    total: loan.payment,
-                    items: [CategoryTotal('Payment', loan.payment)],
-                    indent: 16,
-                  ),
-              for (final group in groupExpenses([
-                for (final s in month.categorySpends)
-                  if (s.essential) s,
-              ]))
-                StatementGroup(
-                  label: group.name,
-                  note: group.allPlanned ? 'Planned' : null,
-                  total: group.total,
-                  items: group.items,
-                  indent: 16,
+                total: month.essentialTotal,
+                percent: _share(month, month.needsTotal),
+                badge: _ruleBadge(
+                  month,
+                  month.needsTotal,
+                  50,
+                  detail: 'Needs include insurance from your paychecks.',
                 ),
+                children: [
+                  for (final loan in month.loans)
+                    if (loan.paymentEssential && loan.payment > 0)
+                      StatementGroup(
+                        label: loan.name,
+                        note: _owedNote(loan),
+                        total: loan.payment,
+                        items: [CategoryTotal('Payment', loan.payment)],
+                        indent: 16,
+                      ),
+                  for (final group in groupExpenses([
+                    for (final s in month.categorySpends)
+                      if (s.essential) s,
+                  ]))
+                    StatementGroup(
+                      label: group.name,
+                      note: group.allPlanned ? 'Planned' : null,
+                      total: group.total,
+                      items: group.items,
+                      indent: 16,
+                    ),
+                ],
+              ),
 
               // DISCRETIONARY INCOME: what's left after the essentials
               StatementRow(
@@ -1333,38 +1367,61 @@ class CashFlowStatement extends StatelessWidget {
                 bold: true,
               ),
 
-              StatementHeading(
-                projected && !inProgress
+              StatementSection(
+                label: projected && !inProgress
                     ? 'Expected discretionary spending'
                     : 'Discretionary spending',
+                total: month.discretionarySpendTotal,
+                percent: _share(month, month.wantsTotal),
+                badge: _ruleBadge(
+                  month,
+                  month.wantsTotal,
+                  30,
+                  detail: 'Extra principal counts as savings.',
+                ),
+                children: [
+                  for (final loan in month.loans)
+                    if ((!loan.paymentEssential && loan.payment > 0) ||
+                        loan.extraPrincipal > 0)
+                      StatementGroup(
+                        label: loan.name,
+                        note: loan.paymentEssential ? null : _owedNote(loan),
+                        total:
+                            loan.extraPrincipal +
+                            (loan.paymentEssential ? 0 : loan.payment),
+                        items: [
+                          if (!loan.paymentEssential && loan.payment > 0)
+                            CategoryTotal('Payment', loan.payment),
+                          if (loan.extraPrincipal > 0)
+                            CategoryTotal(
+                              'Extra principal',
+                              loan.extraPrincipal,
+                            ),
+                        ],
+                        indent: 16,
+                      ),
+                  for (final group in groupExpenses([
+                    for (final s in month.categorySpends)
+                      if (!s.essential) s,
+                  ]))
+                    StatementGroup(
+                      label: group.name,
+                      note: group.allPlanned ? 'Planned' : null,
+                      total: group.total,
+                      items: group.items,
+                      indent: 16,
+                    ),
+                ],
               ),
-              for (final loan in month.loans)
-                if ((!loan.paymentEssential && loan.payment > 0) ||
-                    loan.extraPrincipal > 0)
-                  StatementGroup(
-                    label: loan.name,
-                    note: loan.paymentEssential ? null : _owedNote(loan),
-                    total:
-                        loan.extraPrincipal +
-                        (loan.paymentEssential ? 0 : loan.payment),
-                    items: [
-                      if (!loan.paymentEssential && loan.payment > 0)
-                        CategoryTotal('Payment', loan.payment),
-                      if (loan.extraPrincipal > 0)
-                        CategoryTotal('Extra principal', loan.extraPrincipal),
-                    ],
-                    indent: 16,
-                  ),
-              for (final group in groupExpenses([
-                for (final s in month.categorySpends)
-                  if (!s.essential) s,
-              ]))
-                StatementGroup(
-                  label: group.name,
-                  note: group.allPlanned ? 'Planned' : null,
-                  total: group.total,
-                  items: group.items,
-                  indent: 16,
+
+              // SAVED: the 20% of the rule (only with income to compare to)
+              if (month.afterTaxIncome > 0)
+                StatementRow(
+                  label: 'Saved',
+                  note: '401(k), HSA, extra principal, cash kept',
+                  amount: month.savingsTotal,
+                  percent: _share(month, month.savingsTotal),
+                  badge: _ruleBadge(month, month.savingsTotal, 20, atMost: false),
                 ),
             ] else ...[
               // WHERE IT WENT
@@ -1493,10 +1550,12 @@ class StatementRow extends StatelessWidget {
     this.large = false,
     this.indent = 0,
     this.color,
+    this.badge,
   });
 
   final String label;
   final double amount;
+  final Widget? badge; // A small tag after the label (the 50/30/20 check)
   final String? note; // Small gray text after the label
   final String? percent; // Share of gross pay, for paycheck lines
   final String sign; // '+', '−', or '' (formatDollars adds '-' for negatives)
@@ -1525,6 +1584,14 @@ class StatementRow extends StatelessWidget {
               TextSpan(
                 children: [
                   TextSpan(text: label, style: style),
+                  if (badge case final tag?)
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: tag,
+                      ),
+                    ),
                   if (note != null) TextSpan(text: '   $note', style: muted),
                 ],
               ),
@@ -1547,6 +1614,109 @@ class StatementRow extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// A section of the statement that folds open, like a group: its name and
+/// total on one line, its groups inside. Starts folded, to keep it short.
+class StatementSection extends StatelessWidget {
+  const StatementSection({
+    super.key,
+    required this.label,
+    required this.total,
+    required this.children,
+    this.percent,
+    this.badge,
+    this.sign = '−',
+  });
+
+  final String label; // "Essential expenses"
+  final double total;
+  final List<Widget> children; // The groups inside
+  final String? percent; // Share of after-tax income
+  final Widget? badge; // The 50/30/20 check
+  final String sign;
+
+  @override
+  Widget build(BuildContext context) {
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: EdgeInsets.zero,
+      controlAffinity: ListTileControlAffinity.leading, // Arrow on the left
+      shape: const Border(), // [STYLING] No lines when open
+      collapsedShape: const Border(),
+      dense: true,
+      title: StatementRow(
+        label: label,
+        amount: total,
+        percent: percent,
+        sign: sign,
+        bold: true,
+        badge: badge,
+      ),
+      children: children,
+    );
+  }
+}
+
+/// A small tag for a 50/30/20 target: a check when the share is on target,
+/// a warning when it isn't. "Goal ≤ 50%", "Goal ≥ 20%".
+class RuleBadge extends StatelessWidget {
+  const RuleBadge({
+    super.key,
+    required this.share,
+    required this.target,
+    this.atMost = true,
+    this.detail,
+  });
+
+  final String? detail; // What the share counts, for the tooltip
+  final double share; // Percent of after-tax income
+  final double target; // 50, 30, or 20
+  final bool atMost; // true: stay at or under; false: reach at least
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final onTarget = atMost ? share <= target : share >= target;
+
+    return Tooltip(
+      message:
+          '50/30/20 rule: ${atMost ? 'at most' : 'at least'} '
+          '${target.round()}% of after-tax income. '
+          'This month: ${formatPercent(share)}.'
+          '${detail == null ? '' : ' $detail'}',
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(6, 2, 8, 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                onTarget
+                    ? Icons.check_circle_outline_rounded
+                    : Icons.error_outline_rounded,
+                size: 14,
+                color: onTarget ? palette.good : palette.bad,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                'Goal ${atMost ? '≤' : '≥'} ${target.round()}%',
+                style: textTheme.labelSmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

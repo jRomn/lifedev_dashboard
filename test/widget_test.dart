@@ -327,10 +327,17 @@ void main() {
     );
 
     await show(essentialsMonth());
-    expect(find.text('Essential expenses'), findsOneWidget);
+    expect(find.textContaining('Essential expenses'), findsOneWidget);
     // A row's label and gray note are one text: "Discretionary income   Left…"
     expect(find.textContaining('Discretionary income'), findsOneWidget);
-    expect(find.text('Discretionary spending'), findsOneWidget);
+    expect(find.textContaining('Discretionary spending'), findsOneWidget);
+    // Folded by default: the groups inside appear when opened.
+    expect(find.textContaining('Housing'), findsNothing);
+    await tester.tap(find.textContaining('Essential expenses'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Housing'), findsOneWidget);
+    // 50/30/20 tags: needs, wants, and saved.
+    expect(find.byType(RuleBadge), findsNWidgets(3));
     expect(find.text('Expenses'), findsNothing);
 
     // Nothing marked: the plain layout, as before.
@@ -484,6 +491,18 @@ void main() {
     // Coffee + extra principal are choices.
     expect(month.discretionarySpendTotal, closeTo(50 + 200, 0.001));
     expect(essentialsMonth(marked: false).hasEssentials, isFalse);
+  });
+
+  test('50/30/20: needs, wants, and savings of after-tax income', () {
+    final m = essentialsMonth();
+    final insurance = m.payGroupTotal(PayGroup.insurance);
+    expect(m.needsTotal, closeTo(m.essentialTotal + insurance, 0.001));
+    expect(m.wantsTotal, closeTo(50, 0.001)); // Coffee; extra principal saves
+    // Savings is the rest: 401(k), HSA, extra principal, cash kept.
+    expect(
+      m.needsTotal + m.wantsTotal + m.savingsTotal + m.transfersTotal,
+      closeTo(m.afterTaxIncome, 0.001),
+    );
   });
 
   test('Money flow: Loans as before; only Expenses is split', () {

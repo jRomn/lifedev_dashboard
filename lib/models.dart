@@ -299,6 +299,36 @@ class MonthDetail {
       loans.fold(0.0, (sum, l) => sum + (l.paymentEssential ? l.payment : 0)) +
       categorySpends.fold(0.0, (sum, s) => sum + (s.essential ? s.amount : 0));
 
+  // THE 50/30/20 RULE: of after-tax income, about 50% to needs, 30% to
+  // wants, and 20% or more to savings (including extra debt payments).
+
+  /// One deduction group across the month's paychecks.
+  double payGroupTotal(PayGroup group) => paychecks.fold(
+    0.0,
+    (sum, p) => sum + p.itemsIn(group).fold(0.0, (s, i) => s + i.amount),
+  );
+
+  /// After-tax income: gross pay − taxes, plus other income.
+  double get afterTaxIncome =>
+      grossIncome - payGroupTotal(PayGroup.taxes) + otherIncomeTotal;
+
+  /// Needs: essential expenses, plus insurance taken from the paychecks.
+  double get needsTotal => essentialTotal + payGroupTotal(PayGroup.insurance);
+
+  /// Wants: discretionary spending, except extra principal (that's saving).
+  double get wantsTotal =>
+      discretionarySpendTotal -
+      loans.fold(0.0, (sum, l) => sum + l.extraPrincipal);
+
+  /// Savings: what's left of after-tax income: 401(k), HSA, extra
+  /// principal, and the cash kept (transfers out aren't counted).
+  double get savingsTotal =>
+      afterTaxIncome - needsTotal - wantsTotal - transfersTotal;
+
+  /// A share of after-tax income, in percent; null without income.
+  double? shareOfAfterTax(double amount) =>
+      afterTaxIncome > 0 ? amount / afterTaxIncome * 100 : null;
+
   /// Category spending marked essential (loans not included).
   double get essentialSpendsTotal =>
       categorySpends.fold(0.0, (sum, s) => sum + (s.essential ? s.amount : 0));
