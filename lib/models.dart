@@ -299,6 +299,10 @@ class MonthDetail {
       loans.fold(0.0, (sum, l) => sum + (l.paymentEssential ? l.payment : 0)) +
       categorySpends.fold(0.0, (sum, s) => sum + (s.essential ? s.amount : 0));
 
+  /// Category spending marked essential (loans not included).
+  double get essentialSpendsTotal =>
+      categorySpends.fold(0.0, (sum, s) => sum + (s.essential ? s.amount : 0));
+
   /// Take-home pay + other income − essential expenses.
   double get discretionaryIncome => income + otherIncomeTotal - essentialTotal;
 

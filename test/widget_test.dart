@@ -486,21 +486,22 @@ void main() {
     expect(essentialsMonth(marked: false).hasEssentials, isFalse);
   });
 
-  test('Money flow: one Expenses column, split into essential part', () {
+  test('Money flow: Loans as before; only Expenses is split', () {
     final month = essentialsMonth();
-    final marked = cashFlowSteps(month);
-    final expenses = marked.singleWhere((s) => s.label == 'Expenses');
-    // Loans and categories together, in one column.
-    expect(expenses.amount, closeTo(465 + 200 + 2000 + 400 + 50, 0.001));
-    expect(expenses.essentialPart, closeTo(month.essentialTotal, 0.001));
-    expect(marked.map((s) => s.label), isNot(contains('Loans')));
-
-    // Nothing marked: Loans and Expenses as before, with no split.
-    final plain = cashFlowSteps(essentialsMonth(marked: false));
+    final steps = cashFlowSteps(month);
     expect(
-      plain.map((s) => s.label),
-      containsAllInOrder(['Loans', 'Expenses']),
+      steps.map((s) => s.label),
+      containsAllInOrder(['Take-home', 'Loans', 'Expenses']),
     );
+    final loans = steps.singleWhere((s) => s.label == 'Loans');
+    expect(loans.amount, closeTo(465 + 200, 0.001));
+    expect(loans.essentialPart, 0); // Not split
+    final expenses = steps.singleWhere((s) => s.label == 'Expenses');
+    expect(expenses.amount, closeTo(2000 + 400 + 50, 0.001));
+    expect(expenses.essentialPart, closeTo(2000 + 400, 0.001)); // Rent, groceries
+
+    // Nothing marked: no split.
+    final plain = cashFlowSteps(essentialsMonth(marked: false));
     expect(plain.every((s) => s.essentialPart == 0), isTrue);
   });
 

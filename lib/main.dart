@@ -792,28 +792,18 @@ List<FlowStep> cashFlowSteps(
       FlowStep('Take-home', month.income, FlowKind.subtotal, stage: 2),
     if (month.otherIncomeTotal > 0)
       FlowStep('Other', month.otherIncomeTotal, FlowKind.inflow, stage: 2),
-    // With essentials marked: one Expenses column (loans + categories),
-    // its bar split into essential (top) and discretionary parts.
-    if (month.hasEssentials) ...[
-      if (month.loansTotal + month.categorySpendsTotal > 0)
-        FlowStep(
-          'Expenses',
-          month.loansTotal + month.categorySpendsTotal,
-          FlowKind.outflow,
-          stage: 2,
-          essentialPart: month.essentialTotal,
-        ),
-    ] else ...[
-      if (month.loansTotal > 0)
-        FlowStep('Loans', month.loansTotal, FlowKind.outflow, stage: 2),
-      if (month.categorySpendsTotal > 0)
-        FlowStep(
-          'Expenses',
-          month.categorySpendsTotal,
-          FlowKind.outflow,
-          stage: 2,
-        ),
-    ],
+    if (month.loansTotal > 0)
+      FlowStep('Loans', month.loansTotal, FlowKind.outflow, stage: 2),
+    // Expenses: with essentials marked, the bar is split into its essential
+    // part (top) and its discretionary part.
+    if (month.categorySpendsTotal > 0)
+      FlowStep(
+        'Expenses',
+        month.categorySpendsTotal,
+        FlowKind.outflow,
+        stage: 2,
+        essentialPart: month.essentialSpendsTotal,
+      ),
     if (month.transfersTotal != 0)
       FlowStep(
         'Transfers',
