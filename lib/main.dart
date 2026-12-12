@@ -607,10 +607,9 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             // MONTH SELECTOR (left): actual months only
             Align(
               alignment: Alignment.centerLeft,
-              child: AppDropdown<DateTime>(
+              child: MonthPicker(
                 value: month,
-                options: data.months.keys.toList(),
-                labelOf: formatMonthLabel,
+                available: data.months.keys.toSet(),
                 onChanged: (m) => setState(() => _month = m), // [STATE]
               ),
             ),
@@ -894,9 +893,30 @@ class WaterfallChart extends StatelessWidget {
                           ),
                           borderRadius: BorderRadius.circular(8),
                         ),
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-                          child: Text(flowStageNames[stage]!, style: muted),
+                        child: Align(
+                          // The block's name: a small tag, centered on top
+                          alignment: Alignment.topCenter,
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: colors.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 2,
+                                ),
+                                child: Text(
+                                  flowStageNames[stage]!,
+                                  style: textTheme.labelMedium?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -1602,8 +1622,9 @@ class CardTitle extends StatelessWidget {
   }
 }
 
-/// The container for every Dashboard widget: Material 3's outlined card,
-/// with the standard 16 px of padding inside.
+/// The container for every card on every screen: a Material 3 filled card
+/// in the lightest surface (white on the off-white page), no outline, with
+/// the standard 16 px of padding inside.
 class AppCard extends StatelessWidget {
   const AppCard({super.key, required this.child});
 
@@ -1611,10 +1632,122 @@ class AppCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card.outlined(
+    return Card.filled(
       margin: EdgeInsets.zero, // [LAYOUT] Spacing comes from the page
+      color: Theme.of(context).colorScheme.surfaceContainerLowest, // [STYLING]
       child: Padding(padding: const EdgeInsets.all(16), child: child),
     );
+  }
+}
+
+/// A month picker: a button with the selected month that opens a floating
+/// panel (Material's MenuAnchor) with the year, ‹ › to change it, and a grid
+/// of the twelve months. Months without data can't be picked.
+class MonthPicker extends StatefulWidget {
+  const MonthPicker({
+    super.key,
+    required this.value,
+    required this.available,
+    required this.onChanged,
+  });
+
+  final DateTime value; // The selected month (its 1st day)
+  final Set<DateTime> available; // Months with data
+  final ValueChanged<DateTime> onChanged;
+
+  @override
+  State<MonthPicker> createState() => _MonthPickerState();
+}
+
+class _MonthPickerState extends State<MonthPicker> {
+  late int _year = widget.value.year; // [STATE] The year shown in the panel
+  final _menu = MenuController(); // Opens and closes the panel
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final years = widget.available.map((m) => m.year);
+    final firstYear = years.isEmpty ? _year : years.reduce(math.min);
+    final lastYear = years.isEmpty ? _year : years.reduce(math.max);
+
+    return MenuAnchor(
+      controller: _menu,
+      onOpen: () => setState(() => _year = widget.value.year), // [STATE]
+      style: const MenuStyle(
+        padding: WidgetStatePropertyAll(EdgeInsets.all(12)),
+      ),
+      builder: (context, controller, _) => FilledButton.tonalIcon(
+        onPressed: () =>
+            controller.isOpen ? controller.close() : controller.open(),
+        icon: const Icon(Icons.calendar_month_outlined, size: 18),
+        label: Text(DateFormat('MMMM yyyy').format(widget.value)),
+      ),
+      menuChildren: [
+        SizedBox(
+          width: 264,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // THE YEAR, with ‹ › to change it
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Previous year',
+                    icon: const Icon(Icons.chevron_left_rounded),
+                    onPressed: _year > firstYear
+                        ? () => setState(() => _year--) // [STATE]
+                        : null,
+                  ),
+                  Expanded(
+                    child: Text(
+                      '$_year',
+                      textAlign: TextAlign.center,
+                      style: textTheme.titleMedium,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Next year',
+                    icon: const Icon(Icons.chevron_right_rounded),
+                    onPressed: _year < lastYear
+                        ? () => setState(() => _year++) // [STATE]
+                        : null,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+
+              // THE TWELVE MONTHS, three to a row
+              GridView.count(
+                crossAxisCount: 3,
+                shrinkWrap: true,
+                mainAxisSpacing: 4,
+                crossAxisSpacing: 4,
+                childAspectRatio: 2.2,
+                children: [
+                  for (var m = 1; m <= 12; m++) _monthButton(DateTime(_year, m)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// One month: filled when selected, plain when it has data, grayed out
+  /// when it doesn't.
+  Widget _monthButton(DateTime month) {
+    final label = Text(DateFormat('MMM').format(month)); // "Oct"
+    final hasData = widget.available.contains(month);
+    void pick() {
+      widget.onChanged(month);
+      _menu.close();
+    }
+
+    if (month == widget.value) {
+      return FilledButton(onPressed: pick, child: label);
+    }
+    return TextButton(onPressed: hasData ? pick : null, child: label);
   }
 }
 

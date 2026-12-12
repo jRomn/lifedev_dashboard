@@ -3,7 +3,7 @@ import 'dart:ui' show Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart' show ColoredBox;
 import 'package:material_ui/material_ui.dart'
-    show DropdownButton, MaterialApp, Scaffold;
+    show DropdownButton, MaterialApp, Scaffold, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -25,6 +25,24 @@ Future<void> pickMonth(WidgetTester tester, String label) async {
   await tester.tap(menu);
   await tester.pumpAndSettle();
   await tester.tap(find.text(label).last); // The item in the open list
+  await tester.pumpAndSettle();
+}
+
+/// Opens the month picker panel, goes to [year], and picks [monthAbbr].
+Future<void> pickFromPanel(
+  WidgetTester tester,
+  String monthAbbr, {
+  int? year,
+}) async {
+  await tester.tap(find.byType(MonthPicker));
+  await tester.pumpAndSettle();
+  if (year != null) {
+    while (!tester.any(find.text('$year'))) {
+      await tester.tap(find.byTooltip('Previous year'));
+      await tester.pumpAndSettle();
+    }
+  }
+  await tester.tap(find.widgetWithText(TextButton, monthAbbr));
   await tester.pumpAndSettle();
 }
 
@@ -166,7 +184,9 @@ void main() {
     expect(find.textContaining('projected'), findsNothing);
 
     // October: a finished month.
-    await pickMonth(tester, formatMonthLabel(DateTime(2026, 10)));
+    expect(find.text('November 2026'), findsOneWidget); // The picker's button
+    await pickFromPanel(tester, 'Oct');
+    expect(find.text('October 2026'), findsOneWidget);
     expect(find.text('Statement'), findsOneWidget);
     expect(find.textContaining(RegExp(r'Starting balance\s+Sep 30$')), findsOneWidget);
     expect(find.textContaining(RegExp(r'Available balance\s+Oct 31$')), findsOneWidget);
