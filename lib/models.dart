@@ -501,6 +501,7 @@ class FinanceSnapshot {
   const FinanceSnapshot({
     required this.accounts,
     required this.netWorthHistory,
+    this.netWorthHistoryDates = const [],
     required this.months,
     required this.monthlyTotals,
     required this.days,
@@ -514,6 +515,7 @@ class FinanceSnapshot {
 
   final List<AccountBalance> accounts; // Latest balance of each account
   final List<double> netWorthHistory; // Earlier month-ends, oldest first
+  final List<DateTime> netWorthHistoryDates; // The month-end of each
   final Map<DateTime, MonthDetail> months; // Actual months, newest first
   final List<PeriodTotals> monthlyTotals; // Actual months, oldest first
   final List<PeriodTotals> days; // Each day since the 1st of last month

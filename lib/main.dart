@@ -543,7 +543,21 @@ String monthSummary(MonthDetail month, DateTime asOf) {
             '(${wants <= 30 ? 'within' : 'above'} 30%).'
       : '';
 
-  return '$name so far: $flow$rule';
+  // THE VERDICT: on track, or the first thing that isn't
+  final String verdict;
+  if (net < 0 && incoming > 0) {
+    verdict = " You're off track: more went out than came in.";
+  } else if (rule.isEmpty) {
+    verdict = net >= 0 ? " You're on track." : '';
+  } else if (needs! > 50) {
+    verdict = " You're off track: essentials are above 50%.";
+  } else if (wants! > 30) {
+    verdict = " You're off track: discretionary spending is above 30%.";
+  } else {
+    verdict = " You're on track.";
+  }
+
+  return '$name so far: $flow$rule$verdict';
 }
 
 /// A card with the month's one-sentence summary, at the top of the
@@ -618,6 +632,8 @@ class DashboardScreen extends StatelessWidget {
                     child: NetWorthSummary(
                       accounts: data.accounts,
                       history: data.netWorthHistory,
+                      historyDates: data.netWorthHistoryDates,
+                      asOf: data.updatedOn,
                     ),
                   ),
                 ),
@@ -2631,47 +2647,6 @@ class StatBlock extends StatelessWidget {
   }
 }
 
-/// A tiny line chart without axes, showing a trend at a glance.
-class Sparkline extends StatelessWidget {
-  const Sparkline({super.key, required this.values, required this.color});
-
-  final List<double> values; // Oldest first
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 160,
-      height: 56,
-      child: LineChart(
-        LineChartData(
-          gridData: const FlGridData(show: false),
-          titlesData: FlTitlesData(show: false),
-          borderData: FlBorderData(show: false),
-          lineTouchData: LineTouchData(enabled: false),
-          lineBarsData: [
-            LineChartBarData(
-              spots: [
-                for (var i = 0; i < values.length; i++)
-                  FlSpot(i.toDouble(), values[i]),
-              ],
-              isCurved: true,
-              preventCurveOverShooting: true,
-              color: color,
-              barWidth: 2,
-              dotData: const FlDotData(show: false),
-              belowBarData: BarAreaData(
-                show: true,
-                color: color.withValues(alpha: 0.12), // [STYLING] Soft fill
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 // ============================================================
 // SECTION 1: WHERE I STAND
 // ============================================================
@@ -2683,11 +2658,15 @@ class NetWorthSummary extends StatelessWidget {
     super.key,
     required this.accounts,
     required this.history,
+    this.historyDates = const [],
+    this.asOf,
   });
 
   final List<AccountBalance> accounts; // Current balances
   final List<double>
   history; // Net worth at each earlier month-end, oldest first
+  final List<DateTime> historyDates; // The month-end of each, if known
+  final DateTime? asOf; // The newest record: "today" on the trend
 
   @override
   Widget build(BuildContext context) {
@@ -2702,7 +2681,16 @@ class NetWorthSummary extends StatelessWidget {
     final available = availableNow(accounts);
     final change = history.isEmpty ? null : netWorth - history.last;
     final trend = [...history, netWorth];
-    final yearUp = trend.last >= trend.first;
+    final today = asOf ?? DateTime.now();
+    // Each point's date: the month-ends given, or counted back from today
+    final dates = [
+      if (historyDates.length == history.length)
+        ...historyDates
+      else
+        for (var k = history.length; k >= 1; k--)
+          DateTime(today.year, today.month - k + 1, 0),
+      today,
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2740,23 +2728,14 @@ class NetWorthSummary extends StatelessWidget {
                 below: Text('Checking + cash − card', style: muted),
               ),
             ),
-            if (trend.length >= 2) ...[
-              // A trend needs at least two points
-              const SizedBox(width: 16),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Sparkline(
-                    values: trend,
-                    color: yearUp ? palette.good : palette.bad,
-                  ),
-                  const SizedBox(height: 4),
-                  Text('Last 12 months', style: muted),
-                ],
-              ),
-            ],
           ],
         ),
+
+        // THE TREND: a full-width line with its change and what it tracks
+        if (trend.length >= 2) ...[
+          const SizedBox(height: 20),
+          NetWorthTrend(values: trend, dates: dates),
+        ],
         const SizedBox(height: 20),
 
         // WHAT THE ASSETS ARE MADE OF
@@ -2774,6 +2753,134 @@ class NetWorthSummary extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Net worth over the last 12 months, the way modern finance apps draw a
+/// balance: the change over the period (colored, with its percent), a note
+/// on what's tracked, and a clean line with a soft fade underneath, no axes.
+/// Hover anywhere to read that month's value.
+class NetWorthTrend extends StatelessWidget {
+  const NetWorthTrend({super.key, required this.values, required this.dates});
+
+  final List<double> values; // Oldest first; the last is today
+  final List<DateTime> dates; // One per value
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    final change = values.last - values.first;
+    final percent = values.first == 0
+        ? null
+        : change / values.first.abs() * 100;
+    final up = change >= 0;
+    final color = up ? palette.good : palette.bad;
+    final low = values.reduce(math.min), high = values.reduce(math.max);
+    final pad = math.max((high - low) * 0.15, 1.0);
+
+    String dateOf(int i) => i == values.length - 1
+        ? 'Today'
+        : DateFormat('MMM yyyy').format(dates[i]);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // THE CHANGE over the period, and what's tracked
+        Row(
+          children: [
+            Icon(
+              up ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+              size: 18,
+              color: color,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '${up ? '+' : '−'}${formatDollars(change.abs())}'
+              '${percent == null ? '' : ' (${formatPercent(percent.abs())})'}',
+              style: textTheme.titleSmall?.copyWith(color: color),
+            ),
+            const SizedBox(width: 6),
+            Text('past 12 months', style: muted),
+            const Spacer(),
+            Tooltip(
+              message:
+                  'Net worth: everything you own (accounts, retirement, HSA) '
+                  'minus what you owe, at each month-end',
+              child: Text('Net worth trend', style: muted),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        // THE LINE
+        SizedBox(
+          height: 96,
+          child: LineChart(
+            LineChartData(
+              minX: 0,
+              maxX: (values.length - 1).toDouble(),
+              minY: low - pad,
+              maxY: high + pad,
+              gridData: const FlGridData(show: false),
+              borderData: FlBorderData(show: false),
+              titlesData: const FlTitlesData(show: false),
+              lineTouchData: LineTouchData(
+                touchTooltipData: LineTouchTooltipData(
+                  getTooltipColor: (_) => tooltipColor(context),
+                  getTooltipItems: (spots) => [
+                    for (final spot in spots)
+                      LineTooltipItem(
+                        '${dateOf(spot.x.toInt())}\n'
+                        '${formatDollars(spot.y)}',
+                        tooltipTextStyle(context),
+                      ),
+                  ],
+                ),
+              ),
+              lineBarsData: [
+                LineChartBarData(
+                  spots: [
+                    for (final (i, v) in values.indexed)
+                      FlSpot(i.toDouble(), v),
+                  ],
+                  isCurved: true,
+                  preventCurveOverShooting: true,
+                  color: color,
+                  barWidth: 2,
+                  dotData: const FlDotData(show: false),
+                  // [STYLING] A soft fade under the line
+                  belowBarData: BarAreaData(
+                    show: true,
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        color.withValues(alpha: 0.18),
+                        color.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+
+        // THE ENDS of the period
+        Row(
+          children: [
+            Text(DateFormat('MMM yyyy').format(dates.first), style: muted),
+            const Spacer(),
+            Text('Today', style: muted),
+          ],
         ),
       ],
     );

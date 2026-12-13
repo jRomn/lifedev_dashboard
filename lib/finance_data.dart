@@ -819,10 +819,16 @@ FinanceSnapshot buildSnapshot(
   );
 
   // NET WORTH at each of the previous 11 month-ends, oldest first
-  final history = <double>[
-    for (var k = 11; k >= 1; k--)
-      ?netWorthOn(DateTime(updatedOn.year, updatedOn.month - k + 1, 0)),
-  ];
+  // (and the date of each, for the trend's hover)
+  final history = <double>[];
+  final historyDates = <DateTime>[];
+  for (var k = 11; k >= 1; k--) {
+    final monthEnd = DateTime(updatedOn.year, updatedOn.month - k + 1, 0);
+    if (netWorthOn(monthEnd) case final value?) {
+      history.add(value);
+      historyDates.add(monthEnd);
+    }
+  }
 
   // EACH DAY from the 1st of last month to the newest record: enough for the
   // last 7 days, and for this month vs the same days of last month.
@@ -860,6 +866,7 @@ FinanceSnapshot buildSnapshot(
   return FinanceSnapshot(
     accounts: accounts,
     netWorthHistory: history,
+    netWorthHistoryDates: historyDates,
     months: months,
     monthlyTotals: [
       for (final entry in months.entries.toList().reversed)

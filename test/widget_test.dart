@@ -147,7 +147,7 @@ void main() {
     expect(find.text('Net worth'), findsOneWidget);
     expect(find.text('Available now'), findsOneWidget);
     expect(find.text('Retirement \$86.7k'), findsOneWidget); // Asset bar legend
-    expect(find.text('Last 12 months'), findsOneWidget);
+    expect(find.text('past 12 months'), findsOneWidget); // Net worth trend
     expect(find.text('Accounts'), findsOneWidget);
     expect(find.text('Cash flow'), findsOneWidget);
     expect(find.text('Savings rate'), findsOneWidget);
@@ -517,6 +517,8 @@ void main() {
       DateTime(2026, 12, 13),
     );
     expect(plain, isNot(contains('Essentials are')));
+    // It ends with a verdict.
+    expect(text, anyOf(contains("You're on track."), contains("off track")));
   });
 
   testWidgets('Spending plan uses Essentials / Discretionary when marked', (
