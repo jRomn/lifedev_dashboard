@@ -1317,7 +1317,10 @@ class CashFlowStatement extends StatelessWidget {
             // With essentials marked, the same rows are grouped: essential
             // expenses, then what's left to decide about, then the rest.
             if (month.hasEssentials) ...[
-              FoldingSection(
+              Padding(
+                // [LAYOUT] The same left space as the tinted block below
+                padding: const EdgeInsets.only(left: 8),
+                child: FoldingSection(
                 label: projected && !inProgress
                     ? 'Expected essential expenses'
                     : 'Essential expenses',
@@ -1326,7 +1329,7 @@ class CashFlowStatement extends StatelessWidget {
                   month,
                   month.needsTotal,
                   50,
-                  rule: 'Essential expenses should be 50% or less of income',
+                  rule: 'Essential expenses should be 50% or less of after-tax income',
                 ),
                 children: [
                   for (final loan in month.loans)
@@ -1349,6 +1352,7 @@ class CashFlowStatement extends StatelessWidget {
                     ),
                 ],
               ),
+              ),
 
               // DISCRETIONARY SPENDING: tinted, so it stands apart as the
               // money that's yours to decide about
@@ -1360,8 +1364,9 @@ class CashFlowStatement extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child:               FoldingSection(
+                  // [LAYOUT] Left only, so the amounts stay in line
+                  padding: const EdgeInsets.only(left: 8),
+                  child: FoldingSection(
                 label: projected && !inProgress
                     ? 'Expected discretionary spending'
                     : 'Discretionary spending',
@@ -1373,7 +1378,7 @@ class CashFlowStatement extends StatelessWidget {
                   month,
                   month.wantsTotal,
                   30,
-                  rule: 'Discretionary spending should be 30% or less of income',
+                  rule: 'Discretionary spending should be 30% or less of after-tax income',
                 ),
                 children: [
                   for (final loan in month.loans)
@@ -1422,7 +1427,7 @@ class CashFlowStatement extends StatelessWidget {
                     month.savingsTotal,
                     20,
                     atMost: false,
-                    rule: 'Savings should be 20% or more of income',
+                    rule: 'Savings should be 20% or more of after-tax income',
                   ),
                 ),
             ] else ...[
@@ -1557,7 +1562,7 @@ class StatementRow extends StatelessWidget {
 
   final String label;
   final double amount;
-  final Widget? badge; // A small tag after the label (the 50/30/20 check)
+  final Widget? badge; // A 50/30/20 tag, shown left of the amount
   final String? note; // Small gray text after the label
   final String? percent; // Share of gross pay, for paycheck lines
   final String sign; // '+', '−', or '' (formatDollars adds '-' for negatives)
@@ -1586,27 +1591,23 @@ class StatementRow extends StatelessWidget {
               TextSpan(
                 children: [
                   TextSpan(text: label, style: style),
-                  if (badge case final tag?)
-                    WidgetSpan(
-                      alignment: PlaceholderAlignment.middle,
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 8),
-                        child: tag,
-                      ),
-                    ),
                   if (note != null) TextSpan(text: '   $note', style: muted),
                 ],
               ),
             ),
           ),
-          SizedBox(
-            width: 64, // [LAYOUT] Fixed width keeps the column aligned
-            child: Text(
-              percent ?? '',
-              textAlign: TextAlign.right,
-              style: muted,
+          // The percent column; a 50/30/20 tag takes its place when given
+          if (badge case final tag?)
+            Padding(padding: const EdgeInsets.only(left: 8), child: tag)
+          else
+            SizedBox(
+              width: 64, // [LAYOUT] Fixed width keeps the column aligned
+              child: Text(
+                percent ?? '',
+                textAlign: TextAlign.right,
+                style: muted,
+              ),
             ),
-          ),
           SizedBox(
             width: 120, // [LAYOUT] Fixed width keeps the amounts aligned
             child: Text(
