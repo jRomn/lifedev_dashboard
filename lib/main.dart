@@ -1165,10 +1165,14 @@ class CashFlowStatement extends StatelessWidget {
     final rule = [
       '$bucket: ${formatPercent(share)} of after-tax income '
           '(goal: ${target.round()}% or ${atMost ? 'less' : 'more'})',
+      // "A $1 + B $2 − C $3": parts with a negative value are taken away
       [
-        for (final (name, value) in counted)
-          if (value != 0) '$name ${formatDollars(value)}',
-      ].join(' + '),
+        for (final (i, (name, value)) in counted
+            .where((c) => c.$2 != 0)
+            .indexed)
+          '${i == 0 ? '' : value < 0 ? '− ' : '+ '}'
+              '$name ${formatDollars(value.abs())}',
+      ].join(' '),
     ].join('\n');
     return RuleBadge(
       share: share,
@@ -1406,7 +1410,7 @@ class CashFlowStatement extends StatelessWidget {
                   counted: [
                     ('Discretionary spending', month.discretionarySpendTotal),
                     (
-                      '− extra principal (counts as savings)',
+                      'extra principal (counts as savings)',
                       -month.loans.fold(0.0, (t, l) => t + l.extraPrincipal),
                     ),
                   ],
