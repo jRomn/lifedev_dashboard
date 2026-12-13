@@ -506,6 +506,32 @@ void main() {
     );
   });
 
+  test('Month summary: one sentence from the month so far', () {
+    final text = monthSummary(essentialsMonth(), DateTime(2026, 12, 13));
+    expect(text, startsWith('December so far: '));
+    expect(text, contains('came in'));
+    expect(text, contains('Essentials are'));
+    // Nothing marked: no 50/30/20 part.
+    final plain = monthSummary(
+      essentialsMonth(marked: false),
+      DateTime(2026, 12, 13),
+    );
+    expect(plain, isNot(contains('Essentials are')));
+  });
+
+  testWidgets('Spending plan uses Essentials / Discretionary when marked', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SpendingPlanView(detail: essentialsMonth())),
+      ),
+    );
+    expect(find.text('Essentials'), findsOneWidget);
+    expect(find.text('Discretionary'), findsOneWidget);
+    expect(find.text('Planned'), findsNothing);
+  });
+
   test('Money flow: Loans as before; only Expenses is split', () {
     final month = essentialsMonth();
     final steps = cashFlowSteps(month);

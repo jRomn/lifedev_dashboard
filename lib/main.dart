@@ -517,6 +517,59 @@ class Sidebar extends StatelessWidget {
 // SCREENS
 // ============================================================
 
+/// The month under way in one sentence, from its numbers:
+/// "December so far: $5,200 came in and $4,100 went out, leaving $1,100.
+/// Essentials are 47.9% of after-tax income (within 50%); discretionary
+/// spending is 31.2% (above 30%)."
+String monthSummary(MonthDetail month, DateTime asOf) {
+  final name = DateFormat('MMMM').format(asOf);
+  final incoming = month.totalIncome;
+  final outgoing =
+      month.loansTotal + month.categorySpendsTotal + month.transfersTotal;
+  final net = incoming - outgoing;
+
+  final flow = incoming > 0
+      ? '${formatDollars(incoming)} came in and ${formatDollars(outgoing)} '
+            'went out, ${net >= 0 ? 'leaving ${formatDollars(net)}' : '${formatDollars(-net)} more than came in'}.'
+      : '${formatDollars(outgoing)} went out, and no income yet.';
+
+  // The 50/30/20 shares, when there's income and essentials are marked
+  final needs = month.shareOfAfterTax(month.needsTotal);
+  final wants = month.shareOfAfterTax(month.wantsTotal);
+  final rule = (month.hasEssentials && needs != null && wants != null)
+      ? ' Essentials are ${formatPercent(needs)} of after-tax income '
+            '(${needs <= 50 ? 'within' : 'above'} 50%); discretionary '
+            'spending is ${formatPercent(wants)} '
+            '(${wants <= 30 ? 'within' : 'above'} 30%).'
+      : '';
+
+  return '$name so far: $flow$rule';
+}
+
+/// A card with the month's one-sentence summary, at the top of the
+/// Dashboard.
+class MonthSummaryCard extends StatelessWidget {
+  const MonthSummaryCard({super.key, required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    return AppCard(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.insights_rounded, color: colors.primary),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text, style: textTheme.bodyLarge)),
+        ],
+      ),
+    );
+  }
+}
+
 /// The main Dashboard, from overview to detail:
 /// where I stand → how I'm trending → this month.
 class DashboardScreen extends StatelessWidget {
@@ -539,6 +592,18 @@ class DashboardScreen extends StatelessWidget {
         children: [
           PageHeader(title: 'Dashboard', data: data, onReload: onReload),
           const SizedBox(height: 24),
+
+          // THE MONTH IN ONE SENTENCE (placeholder: the month under way only)
+          if (data.months[DateTime(
+                data.updatedOn.year,
+                data.updatedOn.month,
+              )]
+              case final current?) ...[
+            MonthSummaryCard(
+              text: monthSummary(current, data.updatedOn),
+            ),
+            const SizedBox(height: 24),
+          ],
 
           // SECTION 1: Where I stand
           const SectionHeader('Where I stand'),
@@ -3716,10 +3781,20 @@ class SpendingPlanView extends StatelessWidget {
     final transfers = detail.transfersTotal; // Positive = out, negative = in
     final other = detail.otherIncomeTotal;
 
+    // With essentials marked, the same words and colors as the statement
+    // and the money flow: Essentials (gray) and Discretionary (red).
+    // Without them, the original Planned / Spent.
+    final split = detail.hasEssentials;
+    final (firstName, firstAmount, firstColor) = split
+        ? ('Essentials', detail.essentialTotal, palette.flowDeduction)
+        : ('Planned', detail.plannedTotal, palette.expense);
+    final (secondName, secondAmount, secondColor) = split
+        ? ('Discretionary', detail.discretionarySpendTotal, palette.flowSpending)
+        : ('Spent', detail.spentTotal, palette.spent);
+
     final pieces = <PieChartSectionData>[
-      if (detail.plannedTotal > 0)
-        _piece(detail.plannedTotal, palette.expense),
-      if (detail.spentTotal > 0) _piece(detail.spentTotal, palette.spent),
+      if (firstAmount > 0) _piece(firstAmount, firstColor),
+      if (secondAmount > 0) _piece(secondAmount, secondColor),
       if (transfers > 0) _piece(transfers, palette.balance),
       if (detail.savingsGoal > 0) _piece(detail.savingsGoal, palette.savings),
       if (left > 0) _piece(left, palette.available),
@@ -3781,8 +3856,8 @@ class SpendingPlanView extends StatelessWidget {
         const SizedBox(height: 16),
 
         // BREAKDOWN: also serves as the legend
-        _row(textTheme, 'Planned', detail.plannedTotal, palette.expense),
-        _row(textTheme, 'Spent', detail.spentTotal, palette.spent),
+        _row(textTheme, firstName, firstAmount, firstColor),
+        _row(textTheme, secondName, secondAmount, secondColor),
         if (transfers != 0)
           _row(
             textTheme,
