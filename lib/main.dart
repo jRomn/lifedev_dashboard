@@ -2808,12 +2808,21 @@ class NetWorthTrend extends StatelessWidget {
             ),
             const SizedBox(width: 6),
             Text('past 12 months', style: muted),
-            const Spacer(),
-            Tooltip(
-              message:
-                  'Net worth: everything you own (accounts, retirement, HSA) '
-                  'minus what you owe, at each month-end',
-              child: Text('Net worth trend', style: muted),
+            const SizedBox(width: 12),
+            // [LAYOUT] Takes the space left, and shortens itself if tight
+            Expanded(
+              child: Tooltip(
+                message:
+                    'Net worth: everything you own (accounts, retirement, '
+                    'HSA) minus what you owe, at each month-end',
+                child: Text(
+                  'Net worth trend',
+                  style: muted,
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ),
           ],
         ),
