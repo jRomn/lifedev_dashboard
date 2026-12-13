@@ -631,13 +631,26 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             const AppCard(child: Text('No transactions or paychecks yet.'))
           else ...[
             // MONTH SELECTOR (left): actual months only
-            Align(
-              alignment: Alignment.centerLeft,
-              child: MonthPicker(
-                value: month,
-                available: data.months.keys.toSet(),
-                onChanged: (m) => setState(() => _month = m), // [STATE]
-              ),
+            Row(
+              children: [
+                MonthPicker(
+                  value: month,
+                  available: data.months.keys.toSet(),
+                  onChanged: (m) => setState(() => _month = m), // [STATE]
+                ),
+                // The month still under way: say its numbers are so far
+                if (month ==
+                    DateTime(data.updatedOn.year, data.updatedOn.month)) ...[
+                  const SizedBox(width: 12),
+                  Text(
+                    'Month to date · as of '
+                    '${DateFormat('MMM d').format(data.updatedOn)}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
             ),
             const SizedBox(height: 12),
             AppCard(child: WaterfallChart(steps: cashFlowSteps(detail))),
@@ -921,7 +934,7 @@ class WaterfallChart extends StatelessWidget {
             // Gray: what must be paid (deductions, essential expenses)
             LegendItem(color: palette.flowDeduction, label: 'Required'),
             LegendItem(color: palette.flowSaved, label: 'Saved'),
-            LegendItem(color: palette.flowSpending, label: 'Spending'),
+            LegendItem(color: palette.flowSpending, label: 'Discretionary'),
           ],
         ),
         const SizedBox(height: 16),
@@ -985,17 +998,6 @@ class WaterfallChart extends StatelessWidget {
                       minY: minY,
                       maxY: maxY,
                       alignment: BarChartAlignment.spaceAround,
-                      // The start level: a quiet dashed line across the chart
-                      extraLinesData: ExtraLinesData(
-                        horizontalLines: [
-                          HorizontalLine(
-                            y: base,
-                            color: palette.balance.withValues(alpha: 0.7),
-                            strokeWidth: 1,
-                            dashArray: [3, 4],
-                          ),
-                        ],
-                      ),
                       gridData: FlGridData(
                         drawVerticalLine: false,
                         horizontalInterval: interval,
@@ -1118,6 +1120,30 @@ class WaterfallChart extends StatelessWidget {
                       ],
                     ),
                   ),
+                  // CONNECTORS, the Expenses separator, and the start level
+                  // in Result: drawn over the bars, ignoring the pointer
+                  IgnorePointer(
+                    child: CustomPaint(
+                      size: Size.infinite,
+                      painter: _FlowOverlayPainter(
+                        steps: steps,
+                        froms: froms,
+                        tos: tos,
+                        minY: minY,
+                        maxY: maxY,
+                        slot: slot,
+                        barWidth: (slot * 0.5).clamp(8.0, 40.0).toDouble(),
+                        topSpace: 28, // The top titles' reserved size
+                        bottomSpace: 40, // The bottom titles' reserved size
+                        lineColor: colors.outline,
+                        gapColor: colors.surfaceContainerLowest,
+                        startLabel: 'Start ${formatShortDollars(base)}',
+                        labelStyle: textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               );
             },
@@ -1129,6 +1155,107 @@ class WaterfallChart extends StatelessWidget {
 }
 
 /// The statement table: every line of the month's cash flow, with groups
+
+/// The money flow's fine lines, the way financial waterfalls draw them:
+/// - connectors: a thin line from where each bar ends to where the next one
+///   starts, in the Pay and Spending blocks
+/// - on Expenses, a thin gap between the essential and discretionary parts
+/// - in Result only, a short dashed line at the starting level, labeled, to
+///   compare the end of the month with its start
+class _FlowOverlayPainter extends CustomPainter {
+  const _FlowOverlayPainter({
+    required this.steps,
+    required this.froms,
+    required this.tos,
+    required this.minY,
+    required this.maxY,
+    required this.slot,
+    required this.barWidth,
+    required this.topSpace,
+    required this.bottomSpace,
+    required this.lineColor,
+    required this.gapColor,
+    required this.startLabel,
+    this.labelStyle,
+  });
+
+  final List<FlowStep> steps;
+  final List<double> froms, tos; // Each bar's start and end levels
+  final double minY, maxY, slot, barWidth, topSpace, bottomSpace;
+  final Color lineColor, gapColor;
+  final String startLabel; // "Start $10.6k"
+  final TextStyle? labelStyle;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final plotHeight = size.height - topSpace - bottomSpace;
+    if (plotHeight <= 0 || maxY <= minY) return;
+    double y(double value) =>
+        topSpace + (maxY - value) / (maxY - minY) * plotHeight;
+    double center(int i) => (i + 0.5) * slot;
+    bool same(double a, double b) => (a - b).abs() < 0.01;
+
+    final thin = Paint()
+      ..color = lineColor.withValues(alpha: 0.6)
+      ..strokeWidth = 1;
+
+    // CONNECTORS between neighboring bars, outside the Result block
+    for (var i = 0; i < steps.length - 1; i++) {
+      if (steps[i].stage == 3 || steps[i + 1].stage == 3) continue;
+      final level = tos[i];
+      if (!same(level, froms[i + 1]) && !same(level, tos[i + 1])) continue;
+      canvas.drawLine(
+        Offset(center(i) + barWidth / 2, y(level)),
+        Offset(center(i + 1) - barWidth / 2, y(level)),
+        thin,
+      );
+    }
+
+    // EXPENSES: a thin gap where essential meets discretionary
+    for (final (i, step) in steps.indexed) {
+      if (step.essentialPart <= 0 || step.essentialPart >= step.amount) {
+        continue;
+      }
+      final split = y(froms[i] - step.essentialPart);
+      canvas.drawLine(
+        Offset(center(i) - barWidth / 2, split),
+        Offset(center(i) + barWidth / 2, split),
+        Paint()
+          ..color = gapColor
+          ..strokeWidth = 2,
+      );
+    }
+
+    // RESULT: the start level, dashed and labeled, across the block only
+    final result = [
+      for (final (i, step) in steps.indexed)
+        if (step.stage == 3) i,
+    ];
+    if (result.isEmpty) return;
+    final left = result.first * slot + 6;
+    final right = (result.last + 1) * slot - 6;
+    final startY = y(froms.first == tos.first ? froms.first : tos.first);
+    final dash = Paint()
+      ..color = lineColor
+      ..strokeWidth = 1;
+    for (var x = left; x < right; x += 7) {
+      canvas.drawLine(
+        Offset(x, startY),
+        Offset(math.min(x + 4, right), startY),
+        dash,
+      );
+    }
+    final label = TextPainter(
+      text: TextSpan(text: startLabel, style: labelStyle),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    label.paint(canvas, Offset(right - label.width, startY - label.height - 2));
+  }
+
+  @override
+  bool shouldRepaint(_FlowOverlayPainter old) => true;
+}
+
 /// that expand to show their items.
 class CashFlowStatement extends StatelessWidget {
   // Constructor
@@ -1280,7 +1407,7 @@ class CashFlowStatement extends StatelessWidget {
                 // Health Insurance
                 if (month.deductionsFor(PayGroup.insurance) > 0)
                   StatementGroup(
-                    label: 'Health Insurance',
+                    label: 'Health insurance',
                     total: month.deductionsFor(PayGroup.insurance),
                     items: month.deductionItems(PayGroup.insurance),
                     gross: gross,
@@ -1289,7 +1416,7 @@ class CashFlowStatement extends StatelessWidget {
                 // Retirement
                 if (month.deductionsFor(PayGroup.retirement) > 0)
                   StatementGroup(
-                    label: 'Retirement Contributions',
+                    label: 'Retirement contributions',
                     note: 'Builds net worth',
                     total: month.deductionsFor(PayGroup.retirement),
                     items: month.deductionItems(PayGroup.retirement),
@@ -1300,7 +1427,7 @@ class CashFlowStatement extends StatelessWidget {
                 // HSA
                 if (month.deductionsFor(PayGroup.hsa) > 0)
                   StatementGroup(
-                    label: 'HSA Contributions',
+                    label: 'HSA contributions',
                     note: 'Builds net worth',
                     total: month.deductionsFor(PayGroup.hsa),
                     items: month.deductionItems(PayGroup.hsa),
@@ -1327,7 +1454,7 @@ class CashFlowStatement extends StatelessWidget {
             // OTHER INCOME (money in that isn't a paycheck)
             if (month.otherIncome.isNotEmpty)
               StatementGroup(
-                label: 'Other Income',
+                label: 'Other income',
                 total: month.otherIncomeTotal,
                 items: month.otherIncome,
                 sign: '+',
@@ -1354,7 +1481,7 @@ class CashFlowStatement extends StatelessWidget {
                   counted: [
                     ('Essential expenses', month.essentialTotal),
                     (
-                      'Health Insurance (from Deductions)',
+                      'Health insurance (from Deductions)',
                       month.payGroupTotal(PayGroup.insurance),
                     ),
                   ],
@@ -1715,8 +1842,8 @@ Widget foldingTile({
 ///
 ///   ⌄ Deductions
 ///     ├─ Taxes
-///     ├─ Health Insurance
-///     └─ HSA Contributions
+///     ├─ Health insurance
+///     └─ HSA contributions
 class TreeBranches extends StatelessWidget {
   const TreeBranches({
     super.key,
