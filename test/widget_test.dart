@@ -328,8 +328,9 @@ void main() {
 
     await show(essentialsMonth());
     expect(find.textContaining('Essential expenses'), findsOneWidget);
-    // A row's label and gray note are one text: "Discretionary income   Left…"
-    expect(find.textContaining('Discretionary income'), findsOneWidget);
+    // What's left after essentials: a note on the discretionary line.
+    expect(find.textContaining('left after essentials'), findsOneWidget);
+    expect(find.textContaining('Discretionary income'), findsNothing);
     expect(find.textContaining('Discretionary spending'), findsOneWidget);
     // Folded by default: the groups inside appear when opened.
     expect(find.textContaining('Housing'), findsNothing);

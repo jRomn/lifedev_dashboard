@@ -1149,28 +1149,17 @@ class CashFlowStatement extends StatelessWidget {
   final DateTime? asOf; // The newest record's date: paid on or before it
 
   /// A loan's gray note: what's still owed. Null when the loan has no account.
-  /// "48%": a share of after-tax income, for the 50/30/20 column.
-  static String? _share(MonthDetail month, double amount) {
-    final share = month.shareOfAfterTax(amount);
-    return share == null ? null : formatPercent(share);
-  }
-
   /// The 50/30/20 tag, when the month has after-tax income.
   static Widget? _ruleBadge(
     MonthDetail month,
     double amount,
     double target, {
+    required String rule,
     bool atMost = true,
-    String? detail,
   }) {
     final share = month.shareOfAfterTax(amount);
     if (share == null) return null;
-    return RuleBadge(
-      share: share,
-      target: target,
-      atMost: atMost,
-      detail: detail,
-    );
+    return RuleBadge(share: share, target: target, atMost: atMost, rule: rule);
   }
 
   String? _owedNote(LoanPayment loan) {
@@ -1333,12 +1322,11 @@ class CashFlowStatement extends StatelessWidget {
                     ? 'Expected essential expenses'
                     : 'Essential expenses',
                 total: month.essentialTotal,
-                percent: _share(month, month.needsTotal),
                 badge: _ruleBadge(
                   month,
                   month.needsTotal,
                   50,
-                  detail: 'Needs include insurance from your paychecks.',
+                  rule: 'Essential expenses should be 50% or less of income',
                 ),
                 children: [
                   for (final loan in month.loans)
@@ -1362,25 +1350,30 @@ class CashFlowStatement extends StatelessWidget {
                 ],
               ),
 
-              // DISCRETIONARY INCOME: what's left after the essentials
-              StatementRow(
-                label: 'Discretionary income',
-                note: 'Left after essentials',
-                amount: month.discretionaryIncome,
-                bold: true,
-              ),
-
-              FoldingSection(
+              // DISCRETIONARY SPENDING: tinted, so it stands apart as the
+              // money that's yours to decide about
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.primaryContainer.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child:               FoldingSection(
                 label: projected && !inProgress
                     ? 'Expected discretionary spending'
                     : 'Discretionary spending',
                 total: month.discretionarySpendTotal,
-                percent: _share(month, month.wantsTotal),
+                note:
+                    '${formatDollars(month.discretionaryIncome)} left '
+                    'after essentials',
                 badge: _ruleBadge(
                   month,
                   month.wantsTotal,
                   30,
-                  detail: 'Extra principal counts as savings.',
+                  rule: 'Discretionary spending should be 30% or less of income',
                 ),
                 children: [
                   for (final loan in month.loans)
@@ -1415,14 +1408,22 @@ class CashFlowStatement extends StatelessWidget {
                 ],
               ),
 
+                ),
+              ),
+
               // SAVED: the 20% of the rule (only with income to compare to)
               if (month.afterTaxIncome > 0)
                 StatementRow(
                   label: 'Saved',
                   note: '401(k), HSA, extra principal, cash kept',
                   amount: month.savingsTotal,
-                  percent: _share(month, month.savingsTotal),
-                  badge: _ruleBadge(month, month.savingsTotal, 20, atMost: false),
+                  badge: _ruleBadge(
+                    month,
+                    month.savingsTotal,
+                    20,
+                    atMost: false,
+                    rule: 'Savings should be 20% or more of income',
+                  ),
                 ),
             ] else ...[
               // WHERE IT WENT
@@ -1742,9 +1743,11 @@ class FoldingSection extends StatelessWidget {
     required this.children,
     this.percent,
     this.badge,
+    this.note,
     this.sign = '−',
   });
 
+  final String? note; // Small gray text after the label
   final String label; // "Essential expenses"
   final double total;
   final List<Widget> children; // The groups inside
@@ -1757,6 +1760,7 @@ class FoldingSection extends StatelessWidget {
     return foldingTile(
       title: StatementRow(
         label: label,
+        note: note,
         amount: total,
         percent: percent,
         sign: sign,
@@ -1768,20 +1772,20 @@ class FoldingSection extends StatelessWidget {
   }
 }
 
-/// A small tag for a 50/30/20 target: a check when the share is on target,
-/// a warning when it isn't. "Goal ≤ 50%", "Goal ≥ 20%".
+/// A small tag for a 50/30/20 target: the month's share against the goal,
+/// "87.9% ≤ 50%", green when on target and red when not.
 class RuleBadge extends StatelessWidget {
   const RuleBadge({
     super.key,
     required this.share,
     required this.target,
+    required this.rule,
     this.atMost = true,
-    this.detail,
   });
 
-  final String? detail; // What the share counts, for the tooltip
   final double share; // Percent of after-tax income
   final double target; // 50, 30, or 20
+  final String rule; // The hover note: "Essential expenses: 50% or less…"
   final bool atMost; // true: stay at or under; false: reach at least
 
   @override
@@ -1790,13 +1794,10 @@ class RuleBadge extends StatelessWidget {
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final onTarget = atMost ? share <= target : share >= target;
+    final color = onTarget ? palette.good : palette.bad;
 
     return Tooltip(
-      message:
-          '50/30/20 rule: ${atMost ? 'at most' : 'at least'} '
-          '${target.round()}% of after-tax income. '
-          'This month: ${formatPercent(share)}.'
-          '${detail == null ? '' : ' $detail'}',
+      message: rule,
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: colors.surfaceContainerHighest,
@@ -1812,14 +1813,13 @@ class RuleBadge extends StatelessWidget {
                     ? Icons.check_circle_outline_rounded
                     : Icons.error_outline_rounded,
                 size: 14,
-                color: onTarget ? palette.good : palette.bad,
+                color: color,
               ),
               const SizedBox(width: 4),
               Text(
-                'Goal ${atMost ? '≤' : '≥'} ${target.round()}%',
-                style: textTheme.labelSmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
+                '${formatPercent(share)} ${atMost ? '≤' : '≥'} '
+                '${target.round()}%',
+                style: textTheme.labelSmall?.copyWith(color: color),
               ),
             ],
           ),
