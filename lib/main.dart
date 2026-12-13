@@ -1248,51 +1248,56 @@ class CashFlowStatement extends StatelessWidget {
               color: palette.income,
             ),
 
-            // DEDUCTIONS:
-            if (hasDeductions) const StatementHeading('Deductions'),
+            // DEDUCTIONS: one folding line (percent of gross and total),
+            // opening into a tree of taxes, insurance, and contributions
+            if (hasDeductions)
+              FoldingSection(
+                label: 'Deductions',
+                total: gross - month.income,
+                percent: gross > 0
+                    ? formatPercent((gross - month.income) / gross * 100)
+                    : null,
+                children: [
+                // Taxes
+                if (month.deductionsFor(PayGroup.taxes) > 0)
+                  StatementGroup(
+                    label: 'Taxes',
+                    total: month.deductionsFor(PayGroup.taxes),
+                    items: month.deductionItems(PayGroup.taxes),
+                    gross: gross,
+                  ),
 
-            // Taxes
-            if (month.deductionsFor(PayGroup.taxes) > 0)
-              StatementGroup(
-                label: 'Taxes',
-                total: month.deductionsFor(PayGroup.taxes),
-                items: month.deductionItems(PayGroup.taxes),
-                gross: gross,
-                indent: 16,
-              ),
+                // Health Insurance
+                if (month.deductionsFor(PayGroup.insurance) > 0)
+                  StatementGroup(
+                    label: 'Health Insurance',
+                    total: month.deductionsFor(PayGroup.insurance),
+                    items: month.deductionItems(PayGroup.insurance),
+                    gross: gross,
+                  ),
 
-            // Health Insurance
-            if (month.deductionsFor(PayGroup.insurance) > 0)
-              StatementGroup(
-                label: 'Health Insurance',
-                total: month.deductionsFor(PayGroup.insurance),
-                items: month.deductionItems(PayGroup.insurance),
-                gross: gross,
-                indent: 16,
-              ),
+                // Retirement
+                if (month.deductionsFor(PayGroup.retirement) > 0)
+                  StatementGroup(
+                    label: 'Retirement Contributions',
+                    note: 'Builds net worth',
+                    total: month.deductionsFor(PayGroup.retirement),
+                    items: month.deductionItems(PayGroup.retirement),
+                    gross: gross,
+                    color: palette.savings,
+                  ),
 
-            // Retirement
-            if (month.deductionsFor(PayGroup.retirement) > 0)
-              StatementGroup(
-                label: 'Retirement Contributions',
-                note: 'Builds net worth',
-                total: month.deductionsFor(PayGroup.retirement),
-                items: month.deductionItems(PayGroup.retirement),
-                gross: gross,
-                color: palette.savings,
-                indent: 16,
-              ),
-
-            // HSA
-            if (month.deductionsFor(PayGroup.hsa) > 0)
-              StatementGroup(
-                label: 'HSA Contributions',
-                note: 'Builds net worth',
-                total: month.deductionsFor(PayGroup.hsa),
-                items: month.deductionItems(PayGroup.hsa),
-                gross: gross,
-                color: palette.savings,
-                indent: 16,
+                // HSA
+                if (month.deductionsFor(PayGroup.hsa) > 0)
+                  StatementGroup(
+                    label: 'HSA Contributions',
+                    note: 'Builds net worth',
+                    total: month.deductionsFor(PayGroup.hsa),
+                    items: month.deductionItems(PayGroup.hsa),
+                    gross: gross,
+                    color: palette.savings,
+                  ),
+                ],
               ),
           ],
         ),
@@ -1343,7 +1348,6 @@ class CashFlowStatement extends StatelessWidget {
                         note: _owedNote(loan),
                         total: loan.payment,
                         items: [CategoryTotal('Payment', loan.payment)],
-                        indent: 16,
                       ),
                   for (final group in groupExpenses([
                     for (final s in month.categorySpends)
@@ -1354,7 +1358,6 @@ class CashFlowStatement extends StatelessWidget {
                       note: group.allPlanned ? 'Planned' : null,
                       total: group.total,
                       items: group.items,
-                      indent: 16,
                     ),
                 ],
               ),
@@ -1398,7 +1401,6 @@ class CashFlowStatement extends StatelessWidget {
                               loan.extraPrincipal,
                             ),
                         ],
-                        indent: 16,
                       ),
                   for (final group in groupExpenses([
                     for (final s in month.categorySpends)
@@ -1409,7 +1411,6 @@ class CashFlowStatement extends StatelessWidget {
                       note: group.allPlanned ? 'Planned' : null,
                       total: group.total,
                       items: group.items,
-                      indent: 16,
                     ),
                 ],
               ),
@@ -1619,6 +1620,118 @@ class StatementRow extends StatelessWidget {
   }
 }
 
+/// Height of a folding row's title, so the tree's branches meet its middle.
+const _foldRowHeight = 36.0;
+
+/// A folding row of the statement: a small arrow on the left, the [title]
+/// row, and [children] shown when opened. Material's ExpansionTile, made
+/// compact; starts folded.
+Widget foldingTile({
+  required Widget title,
+  required List<Widget> children,
+  double indent = 0,
+}) {
+  return ListTileTheme.merge(
+    dense: true,
+    minVerticalPadding: 0,
+    minLeadingWidth: 16,
+    horizontalTitleGap: 4,
+    child: IconTheme.merge(
+      data: const IconThemeData(size: 18), // [STYLING] A very small arrow
+      child: ExpansionTile(
+        tilePadding: EdgeInsets.only(left: indent),
+        childrenPadding: EdgeInsets.zero,
+        minTileHeight: _foldRowHeight,
+        controlAffinity: ListTileControlAffinity.leading, // Arrow on the left
+        shape: const Border(), // [STYLING] No lines when open
+        collapsedShape: const Border(),
+        title: title,
+        children: children,
+      ),
+    ),
+  );
+}
+
+/// What's inside an opened row, drawn as a tree: a thin vertical line under
+/// the arrow, and a short branch to each child.
+///
+///   ⌄ Deductions
+///     ├─ Taxes
+///     ├─ Health Insurance
+///     └─ HSA Contributions
+class TreeBranches extends StatelessWidget {
+  const TreeBranches({
+    super.key,
+    required this.children,
+    this.indent = 0,
+    this.branchAt = _foldRowHeight / 2,
+  });
+
+  final List<Widget> children;
+  final double indent; // Where the parent row starts
+  final double branchAt; // How far down each child's branch meets it
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.outlineVariant; // [STYLING]
+    return Padding(
+      // [LAYOUT] The line runs under the middle of the parent's arrow
+      padding: EdgeInsets.only(left: indent + 8),
+      child: Column(
+        children: [
+          for (final (i, child) in children.indexed)
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: 14,
+                    child: CustomPaint(
+                      painter: _BranchPainter(
+                        color: color,
+                        branchAt: branchAt,
+                        last: i == children.length - 1,
+                      ),
+                    ),
+                  ),
+                  Expanded(child: child),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One branch of the tree: the vertical line (stopping at the last child)
+/// and a short line across to the child.
+class _BranchPainter extends CustomPainter {
+  const _BranchPainter({
+    required this.color,
+    required this.branchAt,
+    required this.last,
+  });
+
+  final Color color;
+  final double branchAt;
+  final bool last;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1;
+    final y = branchAt.clamp(0.0, size.height);
+    canvas.drawLine(Offset(0.5, 0), Offset(0.5, last ? y : size.height), paint);
+    canvas.drawLine(Offset(0.5, y), Offset(size.width - 2, y), paint);
+  }
+
+  @override
+  bool shouldRepaint(_BranchPainter old) =>
+      old.color != color || old.branchAt != branchAt || old.last != last;
+}
+
 /// A section of the statement that folds open, like a group: its name and
 /// total on one line, its groups inside. Starts folded, to keep it short.
 class FoldingSection extends StatelessWidget {
@@ -1641,13 +1754,7 @@ class FoldingSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ExpansionTile(
-      tilePadding: EdgeInsets.zero,
-      childrenPadding: EdgeInsets.zero,
-      controlAffinity: ListTileControlAffinity.leading, // Arrow on the left
-      shape: const Border(), // [STYLING] No lines when open
-      collapsedShape: const Border(),
-      dense: true,
+    return foldingTile(
       title: StatementRow(
         label: label,
         amount: total,
@@ -1656,7 +1763,7 @@ class FoldingSection extends StatelessWidget {
         bold: true,
         badge: badge,
       ),
-      children: children,
+      children: [TreeBranches(children: children)],
     );
   }
 }
@@ -1754,16 +1861,8 @@ class StatementGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ExpansionTile(
-      // [CONTENT] Click to show or hide the items
-      tilePadding: EdgeInsets.only(
-        left: indent,
-      ), // [LAYOUT] Indent the group row
-      childrenPadding: EdgeInsets.zero,
-      controlAffinity: ListTileControlAffinity.leading, // Arrow on the left
-      shape: const Border(), // [STYLING] No lines when expanded
-      collapsedShape: const Border(),
-      dense: true,
+    return foldingTile(
+      indent: indent,
       title: StatementRow(
         label: label,
         note: note,
@@ -1773,15 +1872,20 @@ class StatementGroup extends StatelessWidget {
         color: color,
       ),
       children: [
-        for (final item in items)
-          StatementRow(
-            label: item.name,
-            amount: item.amount,
-            percent: _percentOf(item.amount),
-            sign: sign,
-            indent: indent + 24,
-            note: item.planned ? 'Planned' : null,
-          ),
+        TreeBranches(
+          indent: indent,
+          branchAt: 16, // The middle of a plain line
+          children: [
+            for (final item in items)
+              StatementRow(
+                label: item.name,
+                amount: item.amount,
+                percent: _percentOf(item.amount),
+                sign: sign,
+                note: item.planned ? 'Planned' : null,
+              ),
+          ],
+        ),
       ],
     );
   }
