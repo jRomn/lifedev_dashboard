@@ -1154,12 +1154,29 @@ class CashFlowStatement extends StatelessWidget {
     MonthDetail month,
     double amount,
     double target, {
-    required String rule,
+    required String bucket,
+    required List<(String, double)> counted,
     bool atMost = true,
   }) {
     final share = month.shareOfAfterTax(amount);
     if (share == null) return null;
-    return RuleBadge(share: share, target: target, atMost: atMost, rule: rule);
+    // "Needs: 47.9% of after-tax income (goal: 50% or less)", then what
+    // the bucket counts, with amounts
+    final rule = [
+      '$bucket: ${formatPercent(share)} of after-tax income '
+          '(goal: ${target.round()}% or ${atMost ? 'less' : 'more'})',
+      [
+        for (final (name, value) in counted)
+          if (value != 0) '$name ${formatDollars(value)}',
+      ].join(' + '),
+    ].join('\n');
+    return RuleBadge(
+      share: share,
+      target: target,
+      atMost: atMost,
+      bucket: bucket,
+      rule: rule,
+    );
   }
 
   String? _owedNote(LoanPayment loan) {
@@ -1329,7 +1346,14 @@ class CashFlowStatement extends StatelessWidget {
                   month,
                   month.needsTotal,
                   50,
-                  rule: 'Essential expenses should be 50% or less of after-tax income',
+                  bucket: 'Needs',
+                  counted: [
+                    ('Essential expenses', month.essentialTotal),
+                    (
+                      'Health Insurance (from Deductions)',
+                      month.payGroupTotal(PayGroup.insurance),
+                    ),
+                  ],
                 ),
                 children: [
                   for (final loan in month.loans)
@@ -1378,7 +1402,14 @@ class CashFlowStatement extends StatelessWidget {
                   month,
                   month.wantsTotal,
                   30,
-                  rule: 'Discretionary spending should be 30% or less of after-tax income',
+                  bucket: 'Wants',
+                  counted: [
+                    ('Discretionary spending', month.discretionarySpendTotal),
+                    (
+                      '− extra principal (counts as savings)',
+                      -month.loans.fold(0.0, (t, l) => t + l.extraPrincipal),
+                    ),
+                  ],
                 ),
                 children: [
                   for (final loan in month.loans)
@@ -1427,7 +1458,28 @@ class CashFlowStatement extends StatelessWidget {
                     month.savingsTotal,
                     20,
                     atMost: false,
-                    rule: 'Savings should be 20% or more of after-tax income',
+                    bucket: 'Savings',
+                    counted: [
+                      (
+                        '401(k)',
+                        month.payGroupTotal(PayGroup.retirement),
+                      ),
+                      ('HSA', month.payGroupTotal(PayGroup.hsa)),
+                      (
+                        'extra principal',
+                        month.loans.fold(0.0, (t, l) => t + l.extraPrincipal),
+                      ),
+                      (
+                        'cash kept',
+                        month.savingsTotal -
+                            month.payGroupTotal(PayGroup.retirement) -
+                            month.payGroupTotal(PayGroup.hsa) -
+                            month.loans.fold(
+                              0.0,
+                              (t, l) => t + l.extraPrincipal,
+                            ),
+                      ),
+                    ],
                   ),
                 ),
             ] else ...[
@@ -1781,12 +1833,14 @@ class RuleBadge extends StatelessWidget {
     required this.share,
     required this.target,
     required this.rule,
+    required this.bucket,
     this.atMost = true,
   });
 
+  final String bucket; // The rule's bucket: "Needs", "Wants", "Savings"
   final double share; // Percent of after-tax income
   final double target; // 50, 30, or 20
-  final String rule; // The hover note: "Essential expenses: 50% or less…"
+  final String rule; // The hover note: what's counted, and the goal
   final bool atMost; // true: stay at or under; false: reach at least
 
   @override
@@ -1818,7 +1872,7 @@ class RuleBadge extends StatelessWidget {
               ),
               const SizedBox(width: 4),
               Text(
-                '${formatPercent(share)} ${atMost ? '≤' : '≥'} '
+                '$bucket ${formatPercent(share)} ${atMost ? '≤' : '≥'} '
                 '${target.round()}%',
                 style: textTheme.labelSmall?.copyWith(color: color),
               ),
