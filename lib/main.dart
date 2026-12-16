@@ -465,7 +465,7 @@ class Sidebar extends StatelessWidget {
             // MENU ITEMS (visible whenever the sidebar is open)
             ListTile(
               leading: const Icon(Icons.home_outlined),
-              title: const Text('Dashboard'),
+              title: const Text('Overview'),
               selected: selectedIndex == 0,
               onTap: () => onItemSelected(0),
             ),
@@ -604,7 +604,7 @@ class DashboardScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PageHeader(title: 'Dashboard', data: data, onReload: onReload),
+          PageHeader(title: 'Overview', data: data, onReload: onReload),
           const SizedBox(height: 24),
 
           // THE MONTH IN ONE SENTENCE (placeholder: the month under way only)
@@ -1225,6 +1225,36 @@ class WaterfallChart extends StatelessWidget {
                       ),
                     ),
                   ),
+                  // THE TAKEAWAY: a callout on the Net change bar, so the
+                  // eye lands there first ("This month −$1.2k")
+                  for (final (i, step) in steps.indexed)
+                    if (step.kind == FlowKind.change)
+                      Positioned(
+                        left: i * slot - slot / 2,
+                        width: slot * 2,
+                        // Above the bar's top, below the block's name tag
+                        top: math.max(
+                          24.0,
+                          28 +
+                              (maxY - math.max(froms[i], tos[i])) /
+                                  (maxY - minY) *
+                                  (constraints.maxHeight - 68) -
+                              30,
+                        ),
+                        child: Center(
+                          child: FlowCallout(
+                            text:
+                                'This month ${step.amount >= 0 ? '+' : '−'}'
+                                '${formatShortDollars(step.amount.abs())}',
+                            color: step.amount >= 0 ? palette.good : palette.bad,
+                            onColor: step.amount >= 0
+                                ? (Theme.of(context).extension<CustomColors>()
+                                          ?.onSuccess ??
+                                      colors.onPrimary)
+                                : colors.onError,
+                          ),
+                        ),
+                      ),
                 ],
               );
             },
@@ -1236,6 +1266,68 @@ class WaterfallChart extends StatelessWidget {
 }
 
 /// The statement table: every line of the month's cash flow, with groups
+
+/// A small callout tag with a pointer underneath, marking the chart's
+/// takeaway. Same rounded-tag template as the block names, in the bar's
+/// color.
+class FlowCallout extends StatelessWidget {
+  const FlowCallout({
+    super.key,
+    required this.text,
+    required this.color,
+    required this.onColor,
+  });
+
+  final String text; // "This month −$1.2k"
+  final Color color; // The bar's color: green up, red down
+  final Color onColor; // Text on that color (the theme's "on" role)
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            child: Text(
+              text,
+              maxLines: 1,
+              style: textTheme.labelMedium?.copyWith(color: onColor),
+            ),
+          ),
+        ),
+        // The pointer: a small triangle down toward the bar
+        CustomPaint(size: const Size(10, 5), painter: _PointerPainter(color)),
+      ],
+    );
+  }
+}
+
+/// A small downward triangle, for a callout's pointer.
+class _PointerPainter extends CustomPainter {
+  const _PointerPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width / 2, size.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_PointerPainter old) => old.color != color;
+}
 
 /// The money flow's fine lines, the way financial waterfalls draw them:
 /// - connectors: a thin line from where each bar ends to where the next one

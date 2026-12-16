@@ -134,10 +134,10 @@ void main() {
   // WIDGET TESTS: build the app and check what appears
   // ============================================================
 
-  testWidgets('Dashboard shows every section and card', (tester) async {
+  testWidgets('Overview shows every section and card', (tester) async {
     await pumpApp(tester);
 
-    expect(find.text('Dashboard'), findsOneWidget);
+    expect(find.text('Overview'), findsOneWidget);
     expect(find.textContaining('Updated'), findsOneWidget);
 
     expect(find.widgetWithText(SectionHeader, 'Where I stand'), findsOneWidget);
@@ -192,7 +192,7 @@ void main() {
     await tester.tap(find.byTooltip('Close sidebar'));
     await tester.pumpAndSettle();
     expect(find.text('ROMN'), findsNothing);
-    expect(find.text('Dashboard'), findsNothing);
+    expect(find.text('Overview'), findsNothing);
   });
 
 
