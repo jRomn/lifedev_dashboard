@@ -1422,7 +1422,29 @@ class _FlowOverlayPainter extends CustomPainter {
       text: TextSpan(text: startLabel, style: labelStyle),
       textDirection: TextDirection.ltr,
     )..layout();
-    label.paint(canvas, Offset(right - label.width, startY - label.height - 2));
+    // The label on a chip in the card's color (a "halo"), so it stays
+    // readable when a bar passes behind it
+    final chip = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        right - label.width - 12,
+        startY - label.height / 2 - 3,
+        label.width + 12,
+        label.height + 6,
+      ),
+      Radius.circular((label.height + 6) / 2),
+    );
+    canvas.drawRRect(chip, Paint()..color = gapColor);
+    canvas.drawRRect(
+      chip,
+      Paint()
+        ..color = lineColor.withValues(alpha: 0.5)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+    label.paint(
+      canvas,
+      Offset(right - label.width - 6, startY - label.height / 2),
+    );
   }
 
   @override
