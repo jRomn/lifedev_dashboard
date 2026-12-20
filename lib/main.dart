@@ -76,25 +76,40 @@ ColorScheme appColorScheme() {
 /// Material 3 "custom colors": meanings the color scheme has no role for.
 /// Generated the Material way, as a tonal palette from a source color.
 class CustomColors extends ThemeExtension<CustomColors> {
-  const CustomColors({required this.success, required this.onSuccess});
+  const CustomColors({
+    required this.success,
+    required this.onSuccess,
+    required this.warning,
+  });
 
   final Color success; // Green: money in, a change in the right direction
   final Color onSuccess; // Text on a success color
+  final Color warning; // Amber: a vital sign to watch
 
-  /// The palette from a green source, for light or dark mode.
+  /// The palettes from green and amber sources, for light or dark mode.
   factory CustomColors.generate(Brightness brightness) {
-    final palette = ColorScheme.fromSeed(
+    final green = ColorScheme.fromSeed(
       seedColor: Colors.green,
       brightness: brightness,
     );
-    return CustomColors(success: palette.primary, onSuccess: palette.onPrimary);
+    final amber = ColorScheme.fromSeed(
+      seedColor: Colors.amber,
+      brightness: brightness,
+    );
+    return CustomColors(
+      success: green.primary,
+      onSuccess: green.onPrimary,
+      warning: amber.primary,
+    );
   }
 
   @override
-  CustomColors copyWith({Color? success, Color? onSuccess}) => CustomColors(
-    success: success ?? this.success,
-    onSuccess: onSuccess ?? this.onSuccess,
-  );
+  CustomColors copyWith({Color? success, Color? onSuccess, Color? warning}) =>
+      CustomColors(
+        success: success ?? this.success,
+        onSuccess: onSuccess ?? this.onSuccess,
+        warning: warning ?? this.warning,
+      );
 
   @override
   CustomColors lerp(CustomColors? other, double t) {
@@ -102,6 +117,7 @@ class CustomColors extends ThemeExtension<CustomColors> {
     return CustomColors(
       success: Color.lerp(success, other.success, t)!,
       onSuccess: Color.lerp(onSuccess, other.onSuccess, t)!,
+      warning: Color.lerp(warning, other.warning, t)!,
     );
   }
 }
@@ -119,6 +135,7 @@ class AppColors {
       balance = c.outline, // Account balances, transfers
       good = custom.success, // A change in the right direction
       bad = c.error, // A change in the wrong direction
+      watch = custom.warning, // A vital sign between good and bad
       cash = c.primary, // Also "Available now"
       hsa = c.tertiary,
       retirement = c.secondaryFixedDim,
@@ -146,7 +163,7 @@ class AppColors {
   }
 
   final Color income, expense, spent, savings, available, deficit, balance;
-  final Color good, bad;
+  final Color good, bad, watch;
   final Color cash, hsa, retirement, otherAsset; // Asset groups
   final List<Color> categories; // Expense categories, in order
   final Color otherCategory;
@@ -631,6 +648,8 @@ class DashboardScreen extends StatelessWidget {
               asOf: data.updatedOn,
             ),
           ),
+          const SizedBox(height: 16),
+          AppCard(child: VitalSignsCard(signs: vitalSigns(data))),
           const SizedBox(height: 32),
 
           // SECTION 2: How I'm trending
@@ -2750,6 +2769,140 @@ class StatBlock extends StatelessWidget {
 // ============================================================
 // SECTION 1: WHERE I STAND
 // ============================================================
+
+/// The vital signs behind financial health: eight tiles in the four
+/// pillars (Spend, Save, Borrow, Plan), each green, amber or red against
+/// its benchmark, or gray with what it needs. Hover a tile for how it's
+/// measured.
+class VitalSignsCard extends StatelessWidget {
+  const VitalSignsCard({super.key, required this.signs});
+
+  final List<VitalSign> signs;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final measured = signs.where((s) => s.status != SignStatus.unknown).length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const CardTitle('Vital signs'),
+            const Spacer(),
+            Text('$measured of ${signs.length} measured', style: muted),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final (i, pillar) in Pillar.values.indexed) ...[
+              if (i > 0) const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(pillar.label, style: textTheme.labelLarge),
+                    const SizedBox(height: 6),
+                    for (final sign in signs.where((s) => s.pillar == pillar))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: VitalSignTile(sign: sign),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// One vital sign: a status dot and its name, the value, and the benchmark
+/// (or, in gray, what it needs to be measured).
+class VitalSignTile extends StatelessWidget {
+  const VitalSignTile({super.key, required this.sign});
+
+  final VitalSign sign;
+
+  /// The value as it's read: "2.9 months", "$119.58", "12.4%".
+  static String format(VitalSign s) => switch ((s.value, s.unit)) {
+    (null, _) => '—',
+    (final v?, SignUnit.months) =>
+      '${v.toStringAsFixed(1)} ${v.toStringAsFixed(1) == '1.0' ? 'month' : 'months'}',
+    (final v?, SignUnit.dollars) => formatDollars(v),
+    (final v?, SignUnit.percent) => formatPercent(v),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    final dot = switch (sign.status) {
+      SignStatus.good => palette.good,
+      SignStatus.watch => palette.watch,
+      SignStatus.act => palette.bad,
+      SignStatus.unknown => colors.outlineVariant,
+    };
+    final unknown = sign.status == SignStatus.unknown;
+
+    return Tooltip(
+      message: sign.explain,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerLow, // [STYLING] A quiet tile
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    sign.name,
+                    style: muted,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              format(sign),
+              style: textTheme.titleMedium?.copyWith(
+                color: unknown ? colors.onSurfaceVariant : null,
+              ),
+            ),
+            Text(
+              unknown ? (sign.needs ?? sign.benchmark) : sign.benchmark,
+              style: muted,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// The ranges of the net worth trend, with their standard short labels.
 enum TrendRange {

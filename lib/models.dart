@@ -586,3 +586,199 @@ class FinanceSnapshot {
   final List<String> notices; // Problems found while reading the files
   final String? syncStatus; // "Synced 10:42 AM"; null when sync is off
 }
+// ============================================================
+// VITAL SIGNS: the indicators behind financial health, in the four
+// pillars of the FinHealth framework (Spend, Save, Borrow, Plan).
+// ============================================================
+
+/// The four pillars of financial health.
+enum Pillar {
+  spend('Spend'),
+  save('Save'),
+  borrow('Borrow'),
+  plan('Plan');
+
+  const Pillar(this.label);
+  final String label;
+}
+
+/// How a vital sign reads against its benchmark.
+enum SignStatus { good, watch, act, unknown }
+
+/// What a vital sign's value is measured in.
+enum SignUnit { months, dollars, percent }
+
+/// One vital sign: its value, benchmark and status, or what it needs.
+class VitalSign {
+  const VitalSign({
+    required this.pillar,
+    required this.name,
+    required this.status,
+    required this.benchmark,
+    required this.explain,
+    this.value,
+    this.unit = SignUnit.percent,
+    this.needs,
+  });
+
+  final Pillar pillar;
+  final String name; // "Emergency fund"
+  final SignStatus status;
+  final String benchmark; // "Goal 3–6 months"
+  final String explain; // How it's measured (the tooltip)
+  final double? value; // Null when it can't be measured yet
+  final SignUnit unit;
+  final String? needs; // What would let it be measured: "Needs your age"
+}
+
+/// The median of [values]; null when there are none.
+double? medianOf(List<double> values) {
+  if (values.isEmpty) return null;
+  final sorted = [...values]..sort();
+  final mid = sorted.length ~/ 2;
+  return sorted.length.isOdd ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/// The eight vital signs, from the snapshot. Months still under way are
+/// left out of the averages, so a half month can't skew them.
+List<VitalSign> vitalSigns(FinanceSnapshot data) {
+  final today = data.updatedOn;
+  final thisMonth = DateTime(today.year, today.month);
+
+  // Complete months, newest first
+  final complete = [
+    for (final e in data.months.entries)
+      if (e.key.isBefore(thisMonth)) e,
+  ]..sort((a, b) => b.key.compareTo(a.key));
+  final last3 = complete.take(3).map((e) => e.value).toList();
+
+  // SAVE: emergency fund = accessible money ÷ monthly essentials (the
+  // median of the last 6 complete months that have essentials marked)
+  final essentials = [
+    for (final e in complete.take(6))
+      if (e.value.essentialTotal > 0) e.value.essentialTotal,
+  ];
+  final monthlyEssentials = medianOf(essentials);
+  final accessible = accessibleOf(data.accounts);
+  final months = monthlyEssentials == null || monthlyEssentials <= 0
+      ? null
+      : accessible / monthlyEssentials;
+
+  // SPEND: card interest over the last 12 months, this month included
+  final yearAgo = DateTime(today.year, today.month - 11);
+  final interest = data.months.entries
+      .where((e) => !e.key.isBefore(yearAgo))
+      .expand((e) => e.value.categorySpends)
+      .where((s) => s.path.join(' > ') == 'Financial > Interest Charges')
+      .fold(0.0, (sum, s) => sum + s.amount);
+  final hasMonths = data.months.isNotEmpty;
+
+  // SPEND: savings rate = what was kept of income, last 3 complete months
+  // (the same figure as the Cash flow card's 3M savings rate)
+  final income3 = last3.fold(0.0, (sum, m) => sum + m.totalIncome);
+  final kept3 = last3.fold(
+    0.0,
+    (sum, m) => sum + m.totalIncome - m.expensesTotal,
+  );
+  final savingsRate = income3 > 0 ? kept3 / income3 * 100 : null;
+
+  // BORROW: debt-to-income = regular loan payments ÷ gross pay,
+  // last 3 complete months
+  final gross3 = last3.fold(0.0, (sum, m) => sum + m.grossIncome);
+  final payments3 = last3.fold(
+    0.0,
+    (sum, m) => sum + m.loans.fold(0.0, (s, l) => s + l.payment),
+  );
+  final dti = gross3 > 0 ? payments3 / gross3 * 100 : null;
+
+  SignStatus grade(double? v, {required double good, required double watch, bool lowIsGood = false}) {
+    if (v == null) return SignStatus.unknown;
+    if (lowIsGood) {
+      return v <= good ? SignStatus.good : v <= watch ? SignStatus.watch : SignStatus.act;
+    }
+    return v >= good ? SignStatus.good : v >= watch ? SignStatus.watch : SignStatus.act;
+  }
+
+  return [
+    VitalSign(
+      pillar: Pillar.spend,
+      name: 'Savings rate',
+      value: savingsRate,
+      status: grade(savingsRate, good: 15, watch: 5),
+      benchmark: 'Goal 15% or more',
+      explain: 'What you kept of your income over the last 3 complete months '
+          '(income − expenses) ÷ income',
+      needs: savingsRate == null ? 'Needs income in the last 3 months' : null,
+    ),
+    VitalSign(
+      pillar: Pillar.spend,
+      name: 'Card interest',
+      value: hasMonths ? interest : null,
+      unit: SignUnit.dollars,
+      status: !hasMonths
+          ? SignStatus.unknown
+          : interest <= 0
+          ? SignStatus.good
+          : SignStatus.act,
+      benchmark: 'Last 12 months · goal \$0',
+      explain: 'Interest charged on credit cards over the last 12 months. '
+          'Paying the full statement balance every month keeps it at \$0.',
+    ),
+    VitalSign(
+      pillar: Pillar.save,
+      name: 'Emergency fund',
+      value: months,
+      unit: SignUnit.months,
+      status: grade(months, good: 6, watch: 3),
+      benchmark: 'Goal 3–6 months',
+      explain: 'Accessible money ÷ monthly essentials (the median of the '
+          'last 6 complete months). How long you could cover the must-pay '
+          'bills with no income.',
+      needs: months == null ? 'Mark essentials in Categories' : null,
+    ),
+    const VitalSign(
+      pillar: Pillar.save,
+      name: 'Retirement saving',
+      status: SignStatus.unknown,
+      benchmark: 'Goal 15% with match',
+      explain: 'Your 401(k) and the employer match as a share of gross pay.',
+      needs: 'Add your 401(k) data',
+    ),
+    VitalSign(
+      pillar: Pillar.borrow,
+      name: 'Debt-to-income',
+      value: dti,
+      status: grade(dti, good: 36, watch: 43, lowIsGood: true),
+      benchmark: 'Goal 36% or less',
+      explain: 'Regular loan payments ÷ gross pay, last 3 complete months. '
+          'Lenders look for 36% or less; 43% is the usual limit for a mortgage.',
+      needs: dti == null ? 'Needs paychecks in the last 3 months' : null,
+    ),
+    const VitalSign(
+      pillar: Pillar.borrow,
+      name: 'Credit score',
+      status: SignStatus.unknown,
+      benchmark: 'Prime: 670 or more',
+      explain: 'Your FICO score, from your card or bank app.',
+      needs: 'You enter it',
+    ),
+    const VitalSign(
+      pillar: Pillar.plan,
+      name: 'Retirement on track',
+      status: SignStatus.unknown,
+      benchmark: 'Fidelity: 1× salary by 30',
+      explain: 'Retirement savings as a multiple of salary, against '
+          'Fidelity\'s milestones: 1× by 30, 3× by 40, 6× by 50, 8× by 60, '
+          '10× by 67.',
+      needs: 'Needs your age',
+    ),
+    const VitalSign(
+      pillar: Pillar.plan,
+      name: 'Insurance',
+      status: SignStatus.unknown,
+      benchmark: 'Health, auto, renter, life',
+      explain: 'Whether the coverage you need is in place.',
+      needs: 'You confirm it',
+    ),
+  ];
+}

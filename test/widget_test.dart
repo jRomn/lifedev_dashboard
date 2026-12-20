@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart'
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
+import 'package:lifedev_dashboard/sample_data.dart';
 import 'package:lifedev_dashboard/sheets_sync.dart';
 
 /// Builds the app in a desktop-sized test window (the default is only 800×600).
@@ -168,8 +169,17 @@ void main() {
     expect(find.text('−\$22,815.10'), findsOneWidget); // Owed: the car loan
     expect(find.text('Accounts'), findsNothing); // The placeholder is gone
     expect(find.text('Cash flow'), findsOneWidget);
-    expect(find.text('Savings rate'), findsOneWidget);
+    // Savings rate: the Cash flow card and its vital sign
+    expect(find.text('Savings rate'), findsNWidgets(2));
     expect(find.text('Spending plan'), findsOneWidget);
+
+    // Vital signs: four pillars, eight tiles
+    expect(find.text('Vital signs'), findsOneWidget);
+    expect(find.byType(VitalSignTile), findsNWidgets(8));
+    for (final pillar in ['Spend', 'Save', 'Borrow', 'Plan']) {
+      expect(find.text(pillar), findsOneWidget);
+    }
+    expect(find.text('Needs your age'), findsOneWidget);
     expect(find.text('Expenses overview'), findsOneWidget);
   });
 
@@ -539,6 +549,45 @@ void main() {
     await tester.tap(range('3M'));
     await tester.pumpAndSettle();
     expect(find.textContaining('past 3 months'), findsNWidgets(2));
+  });
+
+  test('Vital signs: measured from the data, or what they need', () {
+    expect(medianOf([4200, 6600, 3900, 4600]), 4400); // Even count: middle two
+    expect(medianOf([3, 1, 2]), 2);
+    expect(medianOf([]), isNull);
+
+    final signs = vitalSigns(sampleSnapshot());
+    expect(signs.length, 8);
+    expect(
+      [for (final p in Pillar.values) signs.where((s) => s.pillar == p).length],
+      [2, 2, 2, 2], // Two per pillar
+    );
+    VitalSign named(String name) => signs.firstWhere((s) => s.name == name);
+
+    // No card interest in the sample: green
+    expect(named('Card interest').value, 0);
+    expect(named('Card interest').status, SignStatus.good);
+    // What can't be measured yet says what it needs
+    expect(named('Retirement on track').status, SignStatus.unknown);
+    expect(named('Retirement on track').needs, 'Needs your age');
+    expect(named('Credit score').needs, 'You enter it');
+
+    // How values read
+    String read(double? v, SignUnit u) => VitalSignTile.format(
+      VitalSign(
+        pillar: Pillar.save,
+        name: 'x',
+        status: SignStatus.good,
+        benchmark: '',
+        explain: '',
+        value: v,
+        unit: u,
+      ),
+    );
+    expect(read(2.93, SignUnit.months), '2.9 months');
+    expect(read(119.58, SignUnit.dollars), '\$119.58');
+    expect(read(12.44, SignUnit.percent), '12.4%');
+    expect(read(null, SignUnit.percent), '—');
   });
 
   test('Trend scale: round steps of 1, 2 or 5', () {
