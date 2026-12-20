@@ -1,9 +1,10 @@
 import 'dart:ui' show Size;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/widgets.dart' show ColoredBox, SingleChildScrollView;
+import 'package:flutter/widgets.dart'
+    show ColoredBox, SingleChildScrollView, ValueKey;
 import 'package:material_ui/material_ui.dart'
-    show DropdownButton, MaterialApp, Scaffold, SegmentedButton, TextButton;
+    show ChoiceChip, DropdownButton, MaterialApp, Scaffold, SegmentedButton, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -144,18 +145,28 @@ void main() {
     expect(find.widgetWithText(SectionHeader, "How I'm trending"), findsOneWidget);
     expect(find.widgetWithText(SectionHeader, 'This month'), findsOneWidget);
 
-    // Where I stand: the headline, its range and measure, and the split
-    expect(find.text('Net worth'), findsNWidgets(2)); // Headline + switch
-    expect(find.textContaining('past year'), findsOneWidget); // 1Y change
-    expect(find.widgetWithText(SegmentedButton<TrendRange>, 'YTD'), findsOneWidget);
+    // Where I stand: Net worth | Accessible, the pills, and the split
+    expect(find.text('Net worth'), findsNWidgets(2)); // Figure + pill
+    expect(find.textContaining('past year'), findsNWidgets(2)); // Both figures
     expect(
-      find.widgetWithText(SegmentedButton<TrendMeasure>, 'Accessible'),
+      find.descendant(
+        of: find.byKey(const ValueKey('trend-range')),
+        matching: find.text('YTD'),
+      ),
       findsOneWidget,
     );
-    expect(find.text('\$12,242.53'), findsOneWidget); // Accessible: 12,097.53 + 145
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('trend-measure')),
+        matching: find.text('Accessible'),
+      ),
+      findsOneWidget,
+    );
+    // Accessible (12,097.53 + 145): the figure and the split's header
+    expect(find.text('\$12,242.53'), findsNWidgets(2));
     expect(find.text('\$90,513.31'), findsOneWidget); // Locked: 401(k) + HSA
     expect(find.text('−\$22,815.10'), findsOneWidget); // Owed: the car loan
-    expect(find.text('Accounts'), findsOneWidget);
+    expect(find.text('Accounts'), findsNothing); // The placeholder is gone
     expect(find.text('Cash flow'), findsOneWidget);
     expect(find.text('Savings rate'), findsOneWidget);
     expect(find.text('Spending plan'), findsOneWidget);
@@ -491,29 +502,46 @@ void main() {
     );
   });
 
-  testWidgets('Net worth card: the range and the measure switch the headline', (
+  testWidgets('Net worth card: the pills switch the range and the line', (
     tester,
   ) async {
     await pumpApp(tester);
 
-    await tester.tap(find.text('Accessible').first); // The switch
-    await tester.pumpAndSettle();
-    expect(find.text('\$12,242.53'), findsNWidgets(2)); // Headline + split
-
-    // Tap the segment itself (widgetWithText would find the whole button,
-    // and a tap lands on its middle segment).
+    // The pills, found inside their own group (3M is also a Cash flow range)
     Finder range(String label) => find.descendant(
-      of: find.byType(SegmentedButton<TrendRange>),
+      of: find.byKey(const ValueKey('trend-range')),
       matching: find.text(label),
     );
+    Finder measure(String label) => find.descendant(
+      of: find.byKey(const ValueKey('trend-measure')),
+      matching: find.text(label),
+    );
+    bool selected(Finder label) => tester
+        .widget<ChoiceChip>(
+          find.ancestor(of: label, matching: find.byType(ChoiceChip)),
+        )
+        .selected;
+
+    expect(selected(measure('Net worth')), isTrue); // By default
+    await tester.tap(measure('Accessible'));
+    await tester.pumpAndSettle();
+    expect(selected(measure('Accessible')), isTrue);
+    expect(selected(measure('Net worth')), isFalse);
 
     await tester.tap(range('All'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('since Dec 2025'), findsOneWidget);
+    expect(find.textContaining('since Dec 2025'), findsNWidgets(2));
 
-    await tester.tap(range('3M')); // 3M is also a Cash flow range
+    await tester.tap(range('3M'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('past 3 months'), findsOneWidget);
+    expect(find.textContaining('past 3 months'), findsNWidgets(2));
+  });
+
+  test('Trend scale: round steps of 1, 2 or 5', () {
+    expect(NetWorthTrend.niceStep(3300), 5000);
+    expect(NetWorthTrend.niceStep(1800), 2000);
+    expect(NetWorthTrend.niceStep(700), 1000);
+    expect(NetWorthTrend.niceStep(0), 1);
   });
 
   test('Paycheck: take-home is gross minus all deductions', () {

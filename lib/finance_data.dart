@@ -241,11 +241,17 @@ class Transaction {
 
 /// One row of the Balances tab.
 class _BalanceRecord {
-  const _BalanceRecord(this.date, this.account, this.balance);
+  const _BalanceRecord(
+    this.date,
+    this.account,
+    this.balance, {
+    this.estimated = false,
+  });
 
   final DateTime date;
   final String account;
   final double balance;
+  final bool estimated; // Its Note starts with "Estimated"
 }
 
 /// A change to one account's balance on one day: a purchase, a payment,
@@ -430,7 +436,14 @@ FinanceSnapshot buildSnapshot(
       problems.add('Balances row ${r['_row']}: unknown account "$account"');
       continue;
     }
-    balances.add(_BalanceRecord(date, account, balance));
+    balances.add(
+      _BalanceRecord(
+        date,
+        account,
+        balance,
+        estimated: (r['note'] ?? '').toLowerCase().startsWith('estimated'),
+      ),
+    );
   }
 
   // SETTINGS
@@ -540,6 +553,16 @@ FinanceSnapshot buildSnapshot(
     return known.isEmpty ? null : netWorthOf(known);
   }
 
+  // The last estimated balance (a Note starting with "Estimated"): the trend
+  // draws everything up to it dashed.
+  final estimatedDates = [
+    for (final b in balances)
+      if (b.estimated) b.date,
+  ];
+  final estimatedUntil = estimatedDates.isEmpty
+      ? null
+      : estimatedDates.reduce((a, b) => a.isAfter(b) ? a : b);
+
   /// Both measures on [date], or null before the first balance.
   TrendPoint? trendPointOn(DateTime date) {
     final known = [
@@ -560,6 +583,7 @@ FinanceSnapshot buildSnapshot(
       date,
       netWorthOf(known),
       accessible: hasAccessible ? accessibleOf(known) : null,
+      estimated: estimatedUntil != null && !date.isAfter(estimatedUntil),
     );
   }
 

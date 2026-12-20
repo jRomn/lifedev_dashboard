@@ -499,11 +499,17 @@ double accessibleOf(List<AccountBalance> accounts) =>
 
 /// One point of the net worth trend: both measures on one date.
 class TrendPoint {
-  const TrendPoint(this.date, this.netWorth, {this.accessible});
+  const TrendPoint(
+    this.date,
+    this.netWorth, {
+    this.accessible,
+    this.estimated = false,
+  });
 
   final DateTime date;
   final double netWorth;
   final double? accessible; // Null when no accessible account had a balance
+  final bool estimated; // Built on estimated balances, not statements
 }
 
 /// Everything owned: the sum of all asset balances.
