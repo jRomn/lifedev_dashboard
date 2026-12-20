@@ -782,3 +782,94 @@ List<VitalSign> vitalSigns(FinanceSnapshot data) {
     ),
   ];
 }
+
+/// The overall level, as the FinHealth framework names it.
+enum HealthLevel {
+  healthy('Healthy'),
+  coping('Coping'),
+  vulnerable('Vulnerable'),
+  unknown('Not enough data');
+
+  const HealthLevel(this.label);
+  final String label;
+}
+
+/// Am I okay? The level from the measured vital signs, a score once enough
+/// are measured, and one sentence on what needs attention.
+class HealthStatus {
+  const HealthStatus({
+    required this.level,
+    required this.measured,
+    required this.total,
+    required this.verdict,
+    this.score,
+  });
+
+  /// How many signs must be measured before a score is shown: with fewer,
+  /// a number would look more certain than it is.
+  static const scoreFrom = 6;
+
+  final HealthLevel level;
+  final int measured; // Signs with a value
+  final int total; // All the signs
+  final String verdict; // "Card interest needs attention; …"
+  final double? score; // 0–100, null until [scoreFrom] signs are measured
+}
+
+/// The health status from the vital signs. Each measured sign counts
+/// 100 (good), 50 (watch) or 0 (act); the average gives the level, on the
+/// FinHealth scale: 80+ Healthy, 40–79 Coping, under 40 Vulnerable.
+HealthStatus healthStatus(List<VitalSign> signs) {
+  final measured = signs.where((s) => s.status != SignStatus.unknown).toList();
+  if (measured.isEmpty) {
+    return HealthStatus(
+      level: HealthLevel.unknown,
+      measured: 0,
+      total: signs.length,
+      verdict: 'Add your data to see how your finances are doing.',
+    );
+  }
+
+  final points = measured.map(
+    (s) => switch (s.status) {
+      SignStatus.good => 100.0,
+      SignStatus.watch => 50.0,
+      _ => 0.0,
+    },
+  );
+  final average = points.reduce((a, b) => a + b) / measured.length;
+  final level = average >= 80
+      ? HealthLevel.healthy
+      : average >= 40
+      ? HealthLevel.coping
+      : HealthLevel.vulnerable;
+
+  // "A, B and C"
+  String names(List<VitalSign> list) {
+    final n = [for (final s in list) s.name.toLowerCase()];
+    return n.length == 1
+        ? n.first
+        : '${n.sublist(0, n.length - 1).join(', ')} and ${n.last}';
+  }
+
+  String plural(List<VitalSign> list, String one, String many) =>
+      list.length == 1 ? one : many;
+
+  final act = [for (final s in measured) if (s.status == SignStatus.act) s];
+  final watch = [for (final s in measured) if (s.status == SignStatus.watch) s];
+  final good = [for (final s in measured) if (s.status == SignStatus.good) s];
+  final parts = [
+    if (act.isNotEmpty) '${names(act)} ${plural(act, 'needs', 'need')} attention',
+    if (watch.isNotEmpty) '${names(watch)} ${plural(watch, 'is', 'are')} worth watching',
+    if (good.isNotEmpty) '${names(good)} ${plural(good, 'looks', 'look')} healthy',
+  ];
+  final sentence = '${parts.join('; ')}.';
+
+  return HealthStatus(
+    level: level,
+    measured: measured.length,
+    total: signs.length,
+    verdict: sentence[0].toUpperCase() + sentence.substring(1),
+    score: measured.length >= HealthStatus.scoreFrom ? average : null,
+  );
+}

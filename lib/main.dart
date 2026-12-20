@@ -624,6 +624,10 @@ class DashboardScreen extends StatelessWidget {
           PageHeader(title: 'Overview', data: data, onReload: onReload),
           const SizedBox(height: 24),
 
+          // AM I OKAY? The health status, from the vital signs
+          AppCard(child: HealthStatusCard(status: healthStatus(vitalSigns(data)))),
+          const SizedBox(height: 24),
+
           // THE MONTH IN ONE SENTENCE (placeholder: the month under way only)
           if (data.months[DateTime(
                 data.updatedOn.year,
@@ -2770,6 +2774,162 @@ class StatBlock extends StatelessWidget {
 // SECTION 1: WHERE I STAND
 // ============================================================
 
+/// Am I okay? The health status at the top of the Overview: a status
+/// color with a slow breathing dot, the level (Healthy, Coping,
+/// Vulnerable), the score once enough signs are measured, and one sentence
+/// naming what needs attention and what's healthy.
+class HealthStatusCard extends StatelessWidget {
+  const HealthStatusCard({super.key, required this.status});
+
+  final HealthStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    final color = switch (status.level) {
+      HealthLevel.healthy => palette.good,
+      HealthLevel.coping => palette.watch,
+      HealthLevel.vulnerable => palette.bad,
+      HealthLevel.unknown => colors.outlineVariant,
+    };
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // THE STATUS: label, level and score
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                BreathingDot(color: color),
+                const SizedBox(width: 8),
+                Text('Financial health', style: muted),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: color.withValues(alpha: 0.14), // [STYLING] A tint
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                    child: Text(
+                      status.level.label,
+                      style: textTheme.titleMedium?.copyWith(color: color),
+                    ),
+                  ),
+                ),
+                if (status.score case final score?) ...[
+                  const SizedBox(width: 12),
+                  Text('${score.round()}', style: textTheme.headlineMedium),
+                  Text(' / 100', style: muted),
+                ],
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(
+          height: 64,
+          child: VerticalDivider(width: 41),
+        ),
+
+        // THE VERDICT: what needs attention, what's healthy
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(status.verdict, style: textTheme.bodyLarge),
+              const SizedBox(height: 6),
+              Text(
+                'Based on ${status.measured} of ${status.total} vital signs'
+                '${status.score == null ? ' · the score shows once '
+                          '${HealthStatus.scoreFrom} are measured' : ''}',
+                style: muted,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A status dot that breathes slowly when the screen opens: three soft
+/// pulses (under 5 seconds, as accessibility guidelines ask), then still.
+/// No motion at all when the system asks for reduced motion.
+class BreathingDot extends StatefulWidget {
+  const BreathingDot({super.key, required this.color});
+
+  final Color color;
+
+  @override
+  State<BreathingDot> createState() => _BreathingDotState();
+}
+
+class _BreathingDotState extends State<BreathingDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 4500), // Three pulses of 1.5 s
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (!reduce && !_controller.isAnimating && _controller.value == 0) {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        // Where we are in the current pulse: 0 → 1, three times
+        final t = _controller.value;
+        final phase = t >= 1 ? 1.0 : (t * 3) % 1;
+        return Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: widget.color,
+            shape: BoxShape.circle,
+            boxShadow: [
+              // [STYLING] A halo that grows and fades
+              BoxShadow(
+                color: widget.color.withValues(alpha: 0.45 * (1 - phase)),
+                spreadRadius: 7 * phase,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// The vital signs behind financial health: eight tiles in the four
 /// pillars (Spend, Save, Borrow, Plan), each green, amber or red against
 /// its benchmark, or gray with what it needs. Hover a tile for how it's
@@ -3290,13 +3450,15 @@ class NetWorthTrend extends StatelessWidget {
             rightTitles: AxisTitles(
               sideTitles: SideTitles(
                 showTitles: true,
-                reservedSize: 52,
+                reservedSize: 64, // Room for "$100.0k" on one line
                 interval: step,
                 getTitlesWidget: (v, meta) => SideTitleWidget(
                   meta: meta,
                   child: Text(
                     '${v < 0 ? '−' : ''}${formatShortDollars(v)}',
                     style: muted,
+                    maxLines: 1,
+                    softWrap: false, // [LAYOUT] "k" stays on the line
                   ),
                 ),
               ),

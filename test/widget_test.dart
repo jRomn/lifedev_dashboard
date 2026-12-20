@@ -173,6 +173,11 @@ void main() {
     expect(find.text('Savings rate'), findsNWidgets(2));
     expect(find.text('Spending plan'), findsOneWidget);
 
+    // Health status at the top
+    expect(find.text('Financial health'), findsOneWidget);
+    expect(find.byType(BreathingDot), findsOneWidget);
+    expect(find.textContaining('vital signs'), findsWidgets); // "Based on …"
+
     // Vital signs: four pillars, eight tiles
     expect(find.text('Vital signs'), findsOneWidget);
     expect(find.byType(VitalSignTile), findsNWidgets(8));
@@ -588,6 +593,51 @@ void main() {
     expect(read(119.58, SignUnit.dollars), '\$119.58');
     expect(read(12.44, SignUnit.percent), '12.4%');
     expect(read(null, SignUnit.percent), '—');
+  });
+
+  test('Health status: level, verdict, and a score only from 6 signs', () {
+    VitalSign sign(String name, SignStatus status) => VitalSign(
+      pillar: Pillar.spend,
+      name: name,
+      status: status,
+      benchmark: '',
+      explain: '',
+    );
+
+    // Four measured: 0 + 0 + 100 + 100 → 50, Coping; no score yet
+    final four = healthStatus([
+      sign('Card interest', SignStatus.act),
+      sign('Emergency fund', SignStatus.act),
+      sign('Savings rate', SignStatus.good),
+      sign('Debt-to-income', SignStatus.good),
+      sign('Credit score', SignStatus.unknown),
+    ]);
+    expect(four.level, HealthLevel.coping);
+    expect(four.measured, 4);
+    expect(four.total, 5);
+    expect(four.score, isNull);
+    expect(
+      four.verdict,
+      'Card interest and emergency fund need attention; '
+      'savings rate and debt-to-income look healthy.',
+    );
+
+    // Six measured, all good: Healthy, with a score
+    final six = healthStatus([
+      for (var i = 0; i < 6; i++) sign('Sign $i', SignStatus.good),
+    ]);
+    expect(six.level, HealthLevel.healthy);
+    expect(six.score, 100);
+
+    // One watch alone: 50 → Coping, "is worth watching"
+    final watch = healthStatus([sign('Emergency fund', SignStatus.watch)]);
+    expect(watch.verdict, 'Emergency fund is worth watching.');
+
+    // Nothing measured
+    expect(
+      healthStatus([sign('Credit score', SignStatus.unknown)]).level,
+      HealthLevel.unknown,
+    );
   });
 
   test('Trend scale: round steps of 1, 2 or 5', () {
