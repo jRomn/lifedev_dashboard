@@ -633,6 +633,8 @@ class DashboardScreen extends StatelessWidget {
                       accounts: data.accounts,
                       history: data.netWorthHistory,
                       historyDates: data.netWorthHistoryDates,
+                      trend: data.trend,
+                      dailyTrend: data.dailyTrend,
                       asOf: data.updatedOn,
                     ),
                   ),
@@ -2765,22 +2767,104 @@ class StatBlock extends StatelessWidget {
 // SECTION 1: WHERE I STAND
 // ============================================================
 
-/// Net worth and Available now side by side, the 12-month trend, and a bar
-/// of assets split by how soon the money can be used.
-class NetWorthSummary extends StatelessWidget {
+/// The ranges of the net worth trend, with their standard short labels.
+enum TrendRange {
+  oneMonth('1M', 'past month'),
+  threeMonths('3M', 'past 3 months'),
+  yearToDate('YTD', 'year to date'),
+  oneYear('1Y', 'past year'),
+  all('All', 'all time');
+
+  const TrendRange(this.label, this.period);
+  final String label; // On the button
+  final String period; // After the change: "+$1,200 (1.5%) past year"
+}
+
+/// What the trend and the headline show.
+enum TrendMeasure {
+  netWorth('Net worth'),
+  accessible('Accessible');
+
+  const TrendMeasure(this.label);
+  final String label;
+}
+
+/// Where I stand: net worth (or accessible money) with its change over the
+/// chosen range, the trend line, and net worth split into Accessible,
+/// Locked and Owed. Accessible + Locked − Owed = Net worth.
+class NetWorthSummary extends StatefulWidget {
   const NetWorthSummary({
     super.key,
     required this.accounts,
     required this.history,
     this.historyDates = const [],
+    this.trend = const [],
+    this.dailyTrend = const [],
     this.asOf,
   });
 
   final List<AccountBalance> accounts; // Current balances
-  final List<double>
-  history; // Net worth at each earlier month-end, oldest first
+  final List<double> history; // Net worth at earlier month-ends (fallback)
   final List<DateTime> historyDates; // The month-end of each, if known
+  final List<TrendPoint> trend; // Month-ends since the first balance, then today
+  final List<TrendPoint> dailyTrend; // The last 92 days, ending today
   final DateTime? asOf; // The newest record: "today" on the trend
+
+  @override
+  State<NetWorthSummary> createState() => _NetWorthSummaryState();
+}
+
+class _NetWorthSummaryState extends State<NetWorthSummary> {
+  TrendRange _range = TrendRange.oneYear; // [STATE] The range picked
+  TrendMeasure _measure = TrendMeasure.netWorth; // [STATE] The line shown
+
+  /// Month-end points: the trend given, or the older history plus today.
+  List<TrendPoint> get _monthly {
+    if (widget.trend.isNotEmpty) return widget.trend;
+    final today = widget.asOf ?? DateTime.now();
+    final h = widget.history;
+    return [
+      for (final (i, v) in h.indexed)
+        TrendPoint(
+          widget.historyDates.length == h.length
+              ? widget.historyDates[i]
+              : DateTime(today.year, today.month - h.length + i + 1, 0),
+          v,
+        ),
+      TrendPoint(today, netWorthOf(widget.accounts),
+          accessible: accessibleOf(widget.accounts)),
+    ];
+  }
+
+  /// The points in the range picked.
+  List<TrendPoint> _pointsFor(TrendRange range) {
+    final today = widget.asOf ?? DateTime.now();
+    final daily = widget.dailyTrend;
+    bool after(TrendPoint p, DateTime from) => !p.date.isBefore(from);
+    return switch (range) {
+      TrendRange.oneMonth when daily.isNotEmpty => daily
+          .where((p) => after(p, DateTime(today.year, today.month - 1, today.day)))
+          .toList(),
+      TrendRange.threeMonths when daily.isNotEmpty => daily,
+      TrendRange.oneMonth => _monthly.length < 2
+          ? _monthly
+          : _monthly.sublist(_monthly.length - 2),
+      TrendRange.threeMonths => _monthly
+          .where((p) => after(p, DateTime(today.year, today.month - 3, 0)))
+          .toList(),
+      // Year to date starts from last year's closing balance (Dec 31).
+      TrendRange.yearToDate => _monthly
+          .where((p) => after(p, DateTime(today.year, 1, 0)))
+          .toList(),
+      TrendRange.oneYear => _monthly
+          .where((p) => after(p, DateTime(today.year, today.month - 11, 0)))
+          .toList(),
+      TrendRange.all => _monthly,
+    };
+  }
+
+  double? _valueOf(TrendPoint p) =>
+      _measure == TrendMeasure.netWorth ? p.netWorth : p.accessible;
 
   @override
   Widget build(BuildContext context) {
@@ -2788,100 +2872,140 @@ class NetWorthSummary extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
-    final bold = textTheme.labelLarge; // Amounts in the small print
-    final headline = textTheme.headlineMedium;
 
-    final netWorth = netWorthOf(accounts);
-    final available = availableNow(accounts);
-    final change = history.isEmpty ? null : netWorth - history.last;
-    final trend = [...history, netWorth];
-    final today = asOf ?? DateTime.now();
-    // Each point's date: the month-ends given, or counted back from today
-    final dates = [
-      if (historyDates.length == history.length)
-        ...historyDates
-      else
-        for (var k = history.length; k >= 1; k--)
-          DateTime(today.year, today.month - k + 1, 0),
-      today,
+    final accounts = widget.accounts;
+    final current = _measure == TrendMeasure.netWorth
+        ? netWorthOf(accounts)
+        : accessibleOf(accounts);
+
+    // The line: only points that have a value for the measure picked
+    final points = [
+      for (final p in _pointsFor(_range))
+        if (_valueOf(p) != null) p,
     ];
+    final values = [for (final p in points) _valueOf(p)!];
+    final daily = _range == TrendRange.oneMonth || _range == TrendRange.threeMonths
+        ? widget.dailyTrend.isNotEmpty
+        : false;
+
+    // The change over the range
+    final change = values.length < 2 ? null : values.last - values.first;
+    final percent = change == null || values.first == 0
+        ? null
+        : change / values.first.abs() * 100;
+    final period = _range == TrendRange.all && points.isNotEmpty
+        ? 'since ${DateFormat('MMM yyyy').format(points.first.date)}'
+        : _range.period;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // THE TWO HEADLINE FIGURES, and the trend
+        // THE HEADLINE | THE CONTROLS
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: HeadlineFigure(
-                value: formatDollars(netWorth),
-                label: 'Net worth',
-                style: headline,
-                below: change == null
-                    ? null
-                    : ChangeLine(
-                        // The arrow shows the direction, so no sign here.
-                        text: '${formatDollars(change.abs())} from last month',
-                        up: change >= 0,
-                        good: change >= 0,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Tooltip(
+                    message: _measure == TrendMeasure.netWorth
+                        ? 'Everything you own minus everything you owe'
+                        : 'Money you can use today: checking, savings, cash and '
+                            'taxable investments, minus credit card balances',
+                    child: Text(_measure.label, style: muted),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    formatDollars(current),
+                    style: textTheme.headlineMedium?.copyWith(
+                      color: _measure == TrendMeasure.accessible
+                          ? (current >= 0 ? palette.cash : palette.bad)
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  if (change != null)
+                    ChangeLine(
+                      text: '${change >= 0 ? '+' : '−'}'
+                          '${formatDollars(change.abs())}'
+                          '${percent == null ? '' : ' (${formatPercent(percent.abs())})'}'
+                          ' $period',
+                      up: change >= 0,
+                      good: change >= 0,
+                    )
+                  else
+                    Text('Not enough history yet', style: muted),
+                ],
+              ),
+            ),
+            const SizedBox(width: 16),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                SegmentedButton<TrendRange>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                  segments: [
+                    for (final r in TrendRange.values)
+                      ButtonSegment(
+                        value: r,
+                        label: Text(r.label),
+                        tooltip: r.period,
                       ),
-              ),
-            ),
-            const SizedBox(
-              height: 56,
-              child: VerticalDivider(width: 33), // Between the two figures
-            ),
-            Expanded(
-              child: HeadlineFigure(
-                value: formatDollars(available),
-                label: 'Available now',
-                style: headline?.copyWith(
-                  color: available >= 0 ? palette.cash : palette.bad,
+                  ],
+                  selected: {_range},
+                  onSelectionChanged: (picked) =>
+                      setState(() => _range = picked.first), // [STATE]
                 ),
-                below: Text('Checking + cash − card', style: muted),
-              ),
+                const SizedBox(height: 8),
+                SegmentedButton<TrendMeasure>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                  segments: [
+                    for (final m in TrendMeasure.values)
+                      ButtonSegment(value: m, label: Text(m.label)),
+                  ],
+                  selected: {_measure},
+                  onSelectionChanged: (picked) =>
+                      setState(() => _measure = picked.first), // [STATE]
+                ),
+              ],
             ),
           ],
         ),
 
-        // THE TREND: a full-width line with its change and what it tracks
-        if (trend.length >= 2) ...[
-          const SizedBox(height: 20),
-          NetWorthTrend(values: trend, dates: dates),
+        // THE TREND
+        if (values.length >= 2) ...[
+          const SizedBox(height: 16),
+          NetWorthTrend(
+            values: values,
+            dates: [for (final p in points) p.date],
+            daily: daily,
+          ),
         ],
         const SizedBox(height: 20),
 
-        // WHAT THE ASSETS ARE MADE OF
-        AssetBar(groups: assetsByGroup(accounts)),
-        const SizedBox(height: 10),
-        Text.rich(
-          TextSpan(
-            children: [
-              TextSpan(text: 'Assets ', style: muted),
-              TextSpan(text: formatDollars(totalAssets(accounts)), style: bold),
-              TextSpan(text: '   ·   Liabilities ', style: muted),
-              TextSpan(
-                text: formatDollars(totalLiabilities(accounts)),
-                style: bold,
-              ),
-            ],
-          ),
-        ),
+        // ACCESSIBLE · LOCKED · OWED
+        MoneySplit(accounts: accounts),
       ],
     );
   }
 }
 
-/// Net worth over the last 12 months, the way modern finance apps draw a
-/// balance: the change over the period (colored, with its percent), a note
-/// on what's tracked, and a clean line with a soft fade underneath, no axes.
-/// Hover anywhere to read that month's value.
+/// A trend line the way modern finance apps draw a balance: a clean line
+/// with a soft fade underneath, no axes. Hover anywhere to read a point.
 class NetWorthTrend extends StatelessWidget {
-  const NetWorthTrend({super.key, required this.values, required this.dates});
+  const NetWorthTrend({
+    super.key,
+    required this.values,
+    required this.dates,
+    this.daily = false,
+  });
 
   final List<double> values; // Oldest first; the last is today
   final List<DateTime> dates; // One per value
+  final bool daily; // Day points (1M, 3M) or month-ends
 
   @override
   Widget build(BuildContext context) {
@@ -2890,61 +3014,20 @@ class NetWorthTrend extends StatelessWidget {
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
-    final change = values.last - values.first;
-    final percent = values.first == 0
-        ? null
-        : change / values.first.abs() * 100;
-    final up = change >= 0;
+    final up = values.last >= values.first;
     final color = up ? palette.good : palette.bad;
     final low = values.reduce(math.min), high = values.reduce(math.max);
     final pad = math.max((high - low) * 0.15, 1.0);
+    final dateFormat = DateFormat(daily ? 'MMM d, yyyy' : 'MMM yyyy');
 
-    String dateOf(int i) => i == values.length - 1
-        ? 'Today'
-        : DateFormat('MMM yyyy').format(dates[i]);
+    String dateOf(int i) =>
+        i == values.length - 1 ? 'Today' : dateFormat.format(dates[i]);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // THE CHANGE over the period, and what's tracked
-        Row(
-          children: [
-            Icon(
-              up ? Icons.trending_up_rounded : Icons.trending_down_rounded,
-              size: 18,
-              color: color,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              '${up ? '+' : '−'}${formatDollars(change.abs())}'
-              '${percent == null ? '' : ' (${formatPercent(percent.abs())})'}',
-              style: textTheme.titleSmall?.copyWith(color: color),
-            ),
-            const SizedBox(width: 6),
-            Text('past 12 months', style: muted),
-            const SizedBox(width: 12),
-            // [LAYOUT] Takes the space left, and shortens itself if tight
-            Expanded(
-              child: Tooltip(
-                message:
-                    'Net worth: everything you own (accounts, retirement, '
-                    'HSA) minus what you owe, at each month-end',
-                child: Text(
-                  'Net worth trend',
-                  style: muted,
-                  textAlign: TextAlign.right,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-
-        // THE LINE
         SizedBox(
-          height: 96,
+          height: 110,
           child: LineChart(
             LineChartData(
               minX: 0,
@@ -3000,7 +3083,7 @@ class NetWorthTrend extends StatelessWidget {
         // THE ENDS of the period
         Row(
           children: [
-            Text(DateFormat('MMM yyyy').format(dates.first), style: muted),
+            Text(dateFormat.format(dates.first), style: muted),
             const Spacer(),
             Text('Today', style: muted),
           ],
@@ -3010,109 +3093,131 @@ class NetWorthTrend extends StatelessWidget {
   }
 }
 
-/// A large figure with its label and an optional line underneath.
-class HeadlineFigure extends StatelessWidget {
-  const HeadlineFigure({
-    super.key,
-    required this.value,
-    required this.label,
-    this.style,
-    this.below,
-  });
+/// Net worth split by how usable the money is: a bar of the assets
+/// (Accessible | Locked), then the three totals with what's in each.
+class MoneySplit extends StatelessWidget {
+  const MoneySplit({super.key, required this.accounts});
 
-  final String value; // "$80,194.57"
-  final String label; // "Net worth"
-  final TextStyle? style;
-  final Widget? below; // A change line or a short note
+  final List<AccountBalance> accounts;
 
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-    final colors = Theme.of(context).colorScheme; // [STYLING]
+  static const _meaning = {
+    MoneyGroup.accessible: 'Usable today',
+    MoneyGroup.locked: 'Retirement at 59½; HSA for medical',
+    MoneyGroup.owed: 'Paid monthly from essentials',
+  };
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        FittedBox(
-          // [LAYOUT] Shrinks the number rather than cutting it off
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(value, style: style),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          label,
-          style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-        ),
-        if (below case final line?) ...[const SizedBox(height: 6), line],
-      ],
-    );
-  }
-}
+  static const _tooltip = {
+    MoneyGroup.accessible:
+        'Checking, savings, cash and taxable investments, minus credit card '
+            'balances. This is what an emergency, a down payment or a degree '
+            'can be paid from.',
+    MoneyGroup.locked:
+        'Retirement accounts and the HSA. They grow your net worth, but the '
+            'money is meant for later or for medical costs.',
+    MoneyGroup.owed: 'Loans still to pay. Card balances are already taken '
+        'from Accessible.',
+  };
 
-/// One bar split into asset groups, with a legend of short amounts.
-class AssetBar extends StatelessWidget {
-  const AssetBar({super.key, required this.groups});
-
-  final Map<AssetGroup, double> groups; // Group → total, $0 groups left out
-
-  static Color colorOf(AssetGroup group, AppColors palette) => switch (group) {
-    AssetGroup.cash => palette.cash,
-    AssetGroup.hsa => palette.hsa,
-    AssetGroup.retirement => palette.retirement,
-    AssetGroup.other => palette.otherAsset,
+  static const _icons = {
+    MoneyGroup.accessible: Icons.account_balance_wallet_outlined,
+    MoneyGroup.locked: Icons.lock_outline,
+    MoneyGroup.owed: Icons.receipt_long_outlined,
   };
 
   @override
   Widget build(BuildContext context) {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
-    if (groups.isEmpty) return const SizedBox.shrink();
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    final legendStyle = textTheme.bodySmall?.copyWith(
-      color: colors.onSurfaceVariant,
-    );
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    Color colorOf(MoneyGroup g) => switch (g) {
+      MoneyGroup.accessible => palette.cash,
+      MoneyGroup.locked => palette.retirement,
+      MoneyGroup.owed => palette.bad,
+    };
+
+    final accessible = moneyIn(MoneyGroup.accessible, accounts);
+    final locked = moneyIn(MoneyGroup.locked, accounts);
+
+    // What each group holds: "Chase Checking $12.4k · Cash $112"
+    String holdings(MoneyGroup g) => [
+      for (final a in accounts)
+        if (moneyGroupOf(a) == g && a.amount != 0)
+          '${a.name} ${a.isLiability && g == MoneyGroup.accessible ? '−' : ''}'
+              '${formatShortDollars(a.amount)}',
+    ].join(' · ');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(6), // [STYLING] Rounded ends
-          child: SizedBox(
-            height: 12,
-            child: Row(
-              // [LAYOUT] Stretch: an empty ColoredBox is otherwise 0 px tall
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (i, entry) in groups.entries.indexed) ...[
-                  if (i > 0) const SizedBox(width: 2), // Gap between groups
-                  Expanded(
-                    // Each group's width is its share of the assets.
-                    flex: math.max(1, (entry.value * 100).round()),
-                    child: ColoredBox(color: colorOf(entry.key, palette)),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 18,
-          runSpacing: 4,
-          children: [
-            for (final MapEntry(key: group, value: amount) in groups.entries)
-              Row(
-                mainAxisSize: MainAxisSize.min,
+        // THE BAR: what the assets are made of
+        if (accessible > 0 || locked > 0)
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6), // [STYLING] Rounded ends
+            child: SizedBox(
+              height: 12,
+              child: Row(
+                // [LAYOUT] Stretch: an empty ColoredBox is otherwise 0 px tall
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.circle, size: 10, color: colorOf(group, palette)),
-                  const SizedBox(width: 6),
-                  Text(
-                    '${group.label} ${formatShortDollars(amount)}',
-                    style: legendStyle,
-                  ),
+                  if (accessible > 0)
+                    Expanded(
+                      flex: math.max(1, (accessible * 100).round()),
+                      child: ColoredBox(color: colorOf(MoneyGroup.accessible)),
+                    ),
+                  if (accessible > 0 && locked > 0) const SizedBox(width: 2),
+                  if (locked > 0)
+                    Expanded(
+                      flex: math.max(1, (locked * 100).round()),
+                      child: ColoredBox(color: colorOf(MoneyGroup.locked)),
+                    ),
                 ],
               ),
+            ),
+          ),
+        const SizedBox(height: 12),
+
+        // THE THREE TOTALS
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final (i, g) in MoneyGroup.values.indexed) ...[
+              if (i > 0) const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Tooltip(
+                      message: _tooltip[g]!,
+                      child: Row(
+                        children: [
+                          Icon(_icons[g], size: 16, color: colorOf(g)),
+                          const SizedBox(width: 6),
+                          Text(g.label, style: textTheme.labelLarge),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      g == MoneyGroup.owed && moneyIn(g, accounts) > 0
+                          ? '−${formatDollars(moneyIn(g, accounts))}'
+                          : formatDollars(moneyIn(g, accounts)),
+                      style: textTheme.titleMedium?.copyWith(
+                        color: g == MoneyGroup.locked ? null : colorOf(g),
+                      ),
+                    ),
+                    Text(
+                      holdings(g).isEmpty ? 'None' : holdings(g),
+                      style: muted,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(_meaning[g]!, style: muted),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ],

@@ -3,7 +3,7 @@ import 'dart:ui' show Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart' show ColoredBox, SingleChildScrollView;
 import 'package:material_ui/material_ui.dart'
-    show DropdownButton, MaterialApp, Scaffold, TextButton;
+    show DropdownButton, MaterialApp, Scaffold, SegmentedButton, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -144,10 +144,17 @@ void main() {
     expect(find.widgetWithText(SectionHeader, "How I'm trending"), findsOneWidget);
     expect(find.widgetWithText(SectionHeader, 'This month'), findsOneWidget);
 
-    expect(find.text('Net worth'), findsOneWidget);
-    expect(find.text('Available now'), findsOneWidget);
-    expect(find.text('Retirement \$86.7k'), findsOneWidget); // Asset bar legend
-    expect(find.text('past 12 months'), findsOneWidget); // Net worth trend
+    // Where I stand: the headline, its range and measure, and the split
+    expect(find.text('Net worth'), findsNWidgets(2)); // Headline + switch
+    expect(find.textContaining('past year'), findsOneWidget); // 1Y change
+    expect(find.widgetWithText(SegmentedButton<TrendRange>, 'YTD'), findsOneWidget);
+    expect(
+      find.widgetWithText(SegmentedButton<TrendMeasure>, 'Accessible'),
+      findsOneWidget,
+    );
+    expect(find.text('\$12,242.53'), findsOneWidget); // Accessible: 12,097.53 + 145
+    expect(find.text('\$90,513.31'), findsOneWidget); // Locked: 401(k) + HSA
+    expect(find.text('−\$22,815.10'), findsOneWidget); // Owed: the car loan
     expect(find.text('Accounts'), findsOneWidget);
     expect(find.text('Cash flow'), findsOneWidget);
     expect(find.text('Savings rate'), findsOneWidget);
@@ -155,14 +162,16 @@ void main() {
     expect(find.text('Expenses overview'), findsOneWidget);
   });
 
-  testWidgets('Asset bar is drawn: each group 12 px tall', (tester) async {
+  testWidgets('Money split bar is drawn: Accessible and Locked, 12 px tall', (
+    tester,
+  ) async {
     await pumpApp(tester);
 
     final segments = find.descendant(
-      of: find.byType(AssetBar),
+      of: find.byType(MoneySplit),
       matching: find.byType(ColoredBox),
     );
-    expect(segments, findsNWidgets(3)); // Cash, HSA, retirement
+    expect(segments, findsNWidgets(2)); // Accessible, Locked
     for (final segment in segments.evaluate()) {
       final size = tester.getSize(find.byWidget(segment.widget));
       expect(size.height, 12);
@@ -462,6 +471,37 @@ void main() {
     expect(groups.keys, [AssetGroup.cash, AssetGroup.hsa, AssetGroup.retirement]);
     expect(groups[AssetGroup.cash], closeTo(12600, 0.001)); // + savings
     expect(groups[AssetGroup.retirement], 86000);
+
+    // Accessible: checking + cash + savings − card. Locked: HSA + 401(k).
+    expect(accessibleOf(accounts), closeTo(12350, 0.001));
+    expect(moneyIn(MoneyGroup.locked, accounts), 89800);
+    expect(moneyIn(MoneyGroup.owed, accounts), 22000); // The loan only
+    // The three add up to net worth.
+    expect(
+      accessibleOf(accounts) +
+          moneyIn(MoneyGroup.locked, accounts) -
+          moneyIn(MoneyGroup.owed, accounts),
+      closeTo(netWorthOf(accounts), 0.001),
+    );
+  });
+
+  testWidgets('Net worth card: the range and the measure switch the headline', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+
+    await tester.tap(find.text('Accessible').first); // The switch
+    await tester.pumpAndSettle();
+    expect(find.text('\$12,242.53'), findsNWidgets(2)); // Headline + split
+
+    await tester.tap(find.widgetWithText(SegmentedButton<TrendRange>, 'All'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('since Dec 2025'), findsOneWidget);
+
+    // 3M is also a Cash flow range: tap the one in this card
+    await tester.tap(find.widgetWithText(SegmentedButton<TrendRange>, '3M'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('past 3 months'), findsOneWidget);
   });
 
   test('Paycheck: take-home is gross minus all deductions', () {
@@ -701,6 +741,15 @@ void main() {
     // Net worth from the latest balances: 6000 − 0 − 10000.
     expect(netWorthOf(data.accounts), -4000);
     expect(data.netWorthHistory, [5000]); // Oct 31: only checking known
+
+    // The trend: Oct 31, then today, with both measures
+    expect(data.trend.first.date, DateTime(2026, 10, 31));
+    expect(data.trend.first.netWorth, 5000);
+    expect(data.trend.first.accessible, 5000);
+    expect(data.trend.last.date, DateTime(2026, 11, 27));
+    expect(data.trend.last.netWorth, netWorthOf(data.accounts));
+    expect(data.trend.last.accessible, accessibleOf(data.accounts));
+    expect(data.dailyTrend.last.date, DateTime(2026, 11, 27));
 
     // Projection: November is in progress (the newest record is Nov 27).
     expect(data.projectionMonth, DateTime(2026, 11));

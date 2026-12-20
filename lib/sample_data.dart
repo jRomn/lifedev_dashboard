@@ -31,6 +31,31 @@ final sampleNetWorthHistory = [
     netWorthOf(sampleAccounts) - (11 - i) * 900 + (i.isEven ? 150 : -150),
 ];
 
+/// Sample trend: the month-ends above, then today, with an accessible line.
+final sampleTrend = [
+  for (var i = 0; i < 11; i++)
+    TrendPoint(
+      DateTime(sampleUpdatedOn.year, sampleUpdatedOn.month - 10 + i, 0),
+      sampleNetWorthHistory[i],
+      accessible: accessibleOf(sampleAccounts) - (11 - i) * 400 + (i.isEven ? 90 : -90),
+    ),
+  TrendPoint(
+    sampleUpdatedOn,
+    netWorthOf(sampleAccounts),
+    accessible: accessibleOf(sampleAccounts),
+  ),
+];
+
+/// Sample daily trend: the last 92 days, with paydays every two weeks.
+final sampleDailyTrend = [
+  for (var k = 91; k >= 0; k--)
+    TrendPoint(
+      DateTime(sampleUpdatedOn.year, sampleUpdatedOn.month, sampleUpdatedOn.day - k),
+      netWorthOf(sampleAccounts) - k * 25 + (k % 14) * 60,
+      accessible: accessibleOf(sampleAccounts) - k * 12 + (k % 14) * 80,
+    ),
+];
+
 /// Fixed monthly expenses (real).
 const _fixedExpenses = [
   CategoryTotal('Housing', 2463.90), // Rent
@@ -188,6 +213,8 @@ final sampleDays = [
 FinanceSnapshot sampleSnapshot({String? notice}) => FinanceSnapshot(
       accounts: sampleAccounts,
       netWorthHistory: sampleNetWorthHistory,
+      trend: sampleTrend,
+      dailyTrend: sampleDailyTrend,
       months: sampleMonthDetails,
       monthlyTotals: sampleMonthlyTotals,
       days: sampleDays,

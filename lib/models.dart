@@ -458,6 +458,54 @@ double availableNow(List<AccountBalance> accounts) => accounts.fold(0.0, (
   };
 });
 
+/// How usable money is: the Overview's split of net worth.
+/// Accessible + Locked − Owed = Net worth.
+enum MoneyGroup {
+  accessible('Accessible'), // Cash, savings, taxable investments − card balances
+  locked('Locked'), // Retirement, HSA, any other asset: not for everyday needs
+  owed('Owed'); // Loans (card balances are already taken from Accessible)
+
+  const MoneyGroup(this.label);
+  final String label;
+}
+
+/// The asset kinds you can use today.
+const accessibleKinds = {'checking', 'savings', 'cash', 'investment'};
+
+/// The group an account belongs to. A credit card balance belongs to
+/// Accessible: it's paid from the cash you have.
+MoneyGroup moneyGroupOf(AccountBalance account) {
+  final kind = account.kind.toLowerCase();
+  if (account.isLiability) {
+    return kind == 'credit card' ? MoneyGroup.accessible : MoneyGroup.owed;
+  }
+  return accessibleKinds.contains(kind)
+      ? MoneyGroup.accessible
+      : MoneyGroup.locked;
+}
+
+/// The total of one group. Accessible is net of card balances; Owed is
+/// positive (what you owe).
+double moneyIn(MoneyGroup group, List<AccountBalance> accounts) => accounts
+    .where((a) => moneyGroupOf(a) == group)
+    .fold(0.0, (sum, a) {
+      if (group == MoneyGroup.owed) return sum + a.amount;
+      return a.isLiability ? sum - a.amount : sum + a.amount;
+    });
+
+/// Accessible money: cash, savings, taxable investments − card balances.
+double accessibleOf(List<AccountBalance> accounts) =>
+    moneyIn(MoneyGroup.accessible, accounts);
+
+/// One point of the net worth trend: both measures on one date.
+class TrendPoint {
+  const TrendPoint(this.date, this.netWorth, {this.accessible});
+
+  final DateTime date;
+  final double netWorth;
+  final double? accessible; // Null when no accessible account had a balance
+}
+
 /// Everything owned: the sum of all asset balances.
 double totalAssets(List<AccountBalance> accounts) => accounts
     .where((a) => !a.isLiability)
@@ -502,6 +550,8 @@ class FinanceSnapshot {
     required this.accounts,
     required this.netWorthHistory,
     this.netWorthHistoryDates = const [],
+    this.trend = const [],
+    this.dailyTrend = const [],
     required this.months,
     required this.monthlyTotals,
     required this.days,
@@ -516,6 +566,10 @@ class FinanceSnapshot {
   final List<AccountBalance> accounts; // Latest balance of each account
   final List<double> netWorthHistory; // Earlier month-ends, oldest first
   final List<DateTime> netWorthHistoryDates; // The month-end of each
+  // Every month-end since the first balance, then today: for YTD, 1Y, All
+  final List<TrendPoint> trend;
+  // Each of the last 92 days, ending today: for 1M and 3M
+  final List<TrendPoint> dailyTrend;
   final Map<DateTime, MonthDetail> months; // Actual months, newest first
   final List<PeriodTotals> monthlyTotals; // Actual months, oldest first
   final List<PeriodTotals> days; // Each day since the 1st of last month

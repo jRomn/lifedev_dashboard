@@ -540,6 +540,29 @@ FinanceSnapshot buildSnapshot(
     return known.isEmpty ? null : netWorthOf(known);
   }
 
+  /// Both measures on [date], or null before the first balance.
+  TrendPoint? trendPointOn(DateTime date) {
+    final known = [
+      for (final account in isLiability.keys)
+        if (balanceOn(account, date) case final balance?)
+          AccountBalance(
+            account,
+            balance,
+            isLiability: isLiability[account]!,
+            kind: kindOf[account] ?? '',
+          ),
+    ];
+    if (known.isEmpty) return null;
+    final hasAccessible = known.any(
+      (a) => moneyGroupOf(a) == MoneyGroup.accessible && !a.isLiability,
+    );
+    return TrendPoint(
+      date,
+      netWorthOf(known),
+      accessible: hasAccessible ? accessibleOf(known) : null,
+    );
+  }
+
   // ACCOUNTS NOW
   final accounts = <AccountBalance>[];
   final noBalance = <String>[];
@@ -830,6 +853,29 @@ FinanceSnapshot buildSnapshot(
     }
   }
 
+  // THE TREND: every month-end since the first balance, then today
+  final trend = <TrendPoint>[];
+  final dailyTrend = <TrendPoint>[];
+  if (balances.isNotEmpty) {
+    final first = balances
+        .map((b) => b.date)
+        .reduce((a, b) => a.isBefore(b) ? a : b);
+    for (
+      var monthEnd = DateTime(first.year, first.month + 1, 0);
+      monthEnd.isBefore(updatedOn);
+      monthEnd = DateTime(monthEnd.year, monthEnd.month + 2, 0)
+    ) {
+      if (trendPointOn(monthEnd) case final point?) trend.add(point);
+    }
+    if (trendPointOn(updatedOn) case final point?) trend.add(point);
+
+    // Each of the last 92 days, for the short ranges
+    for (var k = 91; k >= 0; k--) {
+      final day = DateTime(updatedOn.year, updatedOn.month, updatedOn.day - k);
+      if (trendPointOn(day) case final point?) dailyTrend.add(point);
+    }
+  }
+
   // EACH DAY from the 1st of last month to the newest record: enough for the
   // last 7 days, and for this month vs the same days of last month.
   final days = <PeriodTotals>[];
@@ -867,6 +913,8 @@ FinanceSnapshot buildSnapshot(
     accounts: accounts,
     netWorthHistory: history,
     netWorthHistoryDates: historyDates,
+    trend: trend,
+    dailyTrend: dailyTrend,
     months: months,
     monthlyTotals: [
       for (final entry in months.entries.toList().reversed)
