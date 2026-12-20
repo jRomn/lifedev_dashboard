@@ -637,17 +637,18 @@ class DashboardScreen extends StatelessWidget {
               case final current?) ...[
             MonthSummaryCard(
               text: monthSummary(current, data.updatedOn),
-              health: healthStatus(vitalSigns(data)),
             ),
-            const SizedBox(height: 24),
-          ] else ...[
-            // No month under way: the health badge on its own
-            AppCard(child: HealthBadge(status: healthStatus(vitalSigns(data)))),
             const SizedBox(height: 24),
           ],
 
           // SECTION 1: Where I stand
           const SectionHeader('Where I stand'),
+          // AM I OKAY? A small health badge, from the vital signs
+          Align(
+            alignment: Alignment.centerLeft,
+            child: HealthBadge(status: healthStatus(vitalSigns(data))),
+          ),
+          const SizedBox(height: 12),
           AppCard(
             child: NetWorthSummary(
               accounts: data.accounts,
