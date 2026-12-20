@@ -580,9 +580,10 @@ String monthSummary(MonthDetail month, DateTime asOf) {
 /// A card with the month's one-sentence summary, at the top of the
 /// Dashboard.
 class MonthSummaryCard extends StatelessWidget {
-  const MonthSummaryCard({super.key, required this.text});
+  const MonthSummaryCard({super.key, required this.text, this.health});
 
   final String text;
+  final HealthStatus? health; // Shown small on the left, when given
 
   @override
   Widget build(BuildContext context) {
@@ -590,8 +591,11 @@ class MonthSummaryCard extends StatelessWidget {
     final colors = Theme.of(context).colorScheme; // [STYLING]
     return AppCard(
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (health case final status?) ...[
+            HealthBadge(status: status),
+            const SizedBox(height: 28, child: VerticalDivider(width: 33)),
+          ],
           Icon(Icons.insights_rounded, color: colors.primary),
           const SizedBox(width: 12),
           Expanded(child: Text(text, style: textTheme.bodyLarge)),
@@ -624,9 +628,6 @@ class DashboardScreen extends StatelessWidget {
           PageHeader(title: 'Overview', data: data, onReload: onReload),
           const SizedBox(height: 24),
 
-          // AM I OKAY? The health status, from the vital signs
-          AppCard(child: HealthStatusCard(status: healthStatus(vitalSigns(data)))),
-          const SizedBox(height: 24),
 
           // THE MONTH IN ONE SENTENCE (placeholder: the month under way only)
           if (data.months[DateTime(
@@ -636,7 +637,12 @@ class DashboardScreen extends StatelessWidget {
               case final current?) ...[
             MonthSummaryCard(
               text: monthSummary(current, data.updatedOn),
+              health: healthStatus(vitalSigns(data)),
             ),
+            const SizedBox(height: 24),
+          ] else ...[
+            // No month under way: the health badge on its own
+            AppCard(child: HealthBadge(status: healthStatus(vitalSigns(data)))),
             const SizedBox(height: 24),
           ],
 
@@ -2774,12 +2780,11 @@ class StatBlock extends StatelessWidget {
 // SECTION 1: WHERE I STAND
 // ============================================================
 
-/// Am I okay? The health status at the top of the Overview: a status
-/// color with a slow breathing dot, the level (Healthy, Coping,
-/// Vulnerable), the score once enough signs are measured, and one sentence
-/// naming what needs attention and what's healthy.
-class HealthStatusCard extends StatelessWidget {
-  const HealthStatusCard({super.key, required this.status});
+/// Am I okay? A small health badge: a breathing dot, "Financial health" and
+/// the level (Healthy, Coping, Vulnerable) in its color, plus the score once
+/// enough signs are measured. Hover for how many signs it's based on.
+class HealthBadge extends StatelessWidget {
+  const HealthBadge({super.key, required this.status});
 
   final HealthStatus status;
 
@@ -2797,73 +2802,34 @@ class HealthStatusCard extends StatelessWidget {
       HealthLevel.unknown => colors.outlineVariant,
     };
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // THE STATUS: label, level and score
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                BreathingDot(color: color),
-                const SizedBox(width: 8),
-                Text('Financial health', style: muted),
-              ],
+    return Tooltip(
+      message:
+          'Based on ${status.measured} of ${status.total} vital signs'
+          '${status.score == null ? '. The score shows once ${HealthStatus.scoreFrom} are measured.' : ''}',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          BreathingDot(color: color),
+          const SizedBox(width: 8),
+          Text('Financial health', style: muted),
+          const SizedBox(width: 8),
+          DecoratedBox(
+            decoration: ShapeDecoration(
+              color: color.withValues(alpha: 0.14), // [STYLING] A soft tint
+              shape: const StadiumBorder(),
             ),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: color.withValues(alpha: 0.14), // [STYLING] A tint
-                    shape: const StadiumBorder(),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 4,
-                    ),
-                    child: Text(
-                      status.level.label,
-                      style: textTheme.titleMedium?.copyWith(color: color),
-                    ),
-                  ),
-                ),
-                if (status.score case final score?) ...[
-                  const SizedBox(width: 12),
-                  Text('${score.round()}', style: textTheme.headlineMedium),
-                  Text(' / 100', style: muted),
-                ],
-              ],
-            ),
-          ],
-        ),
-        const SizedBox(
-          height: 64,
-          child: VerticalDivider(width: 41),
-        ),
-
-        // THE VERDICT: what needs attention, what's healthy
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(status.verdict, style: textTheme.bodyLarge),
-              const SizedBox(height: 6),
-              Text(
-                'Based on ${status.measured} of ${status.total} vital signs'
-                '${status.score == null ? ' · the score shows once '
-                          '${HealthStatus.scoreFrom} are measured' : ''}',
-                style: muted,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              child: Text(
+                status.score == null
+                    ? status.level.label
+                    : '${status.level.label} · ${status.score!.round()}',
+                style: textTheme.labelLarge?.copyWith(color: color),
               ),
-            ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

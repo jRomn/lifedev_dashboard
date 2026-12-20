@@ -173,10 +173,16 @@ void main() {
     expect(find.text('Savings rate'), findsNWidgets(2));
     expect(find.text('Spending plan'), findsOneWidget);
 
-    // Health status at the top
+    // Health badge: small, beside the month's insight
     expect(find.text('Financial health'), findsOneWidget);
     expect(find.byType(BreathingDot), findsOneWidget);
-    expect(find.textContaining('vital signs'), findsWidgets); // "Based on …"
+    expect(
+      find.descendant(
+        of: find.byType(MonthSummaryCard),
+        matching: find.byType(HealthBadge),
+      ),
+      findsOneWidget,
+    );
 
     // Vital signs: four pillars, eight tiles
     expect(find.text('Vital signs'), findsOneWidget);
