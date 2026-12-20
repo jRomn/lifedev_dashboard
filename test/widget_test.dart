@@ -253,7 +253,13 @@ void main() {
     expect(find.text('Nov 1 – 27'), findsOneWidget);
     expect(find.textContaining('vs Oct 1 – 27'), findsWidgets);
 
-    await tester.tap(find.text('3M'));
+    // 3M is also a range of the net worth card: tap the Cash flow one
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<CashFlowRange>),
+        matching: find.text('3M'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.byType(MirroredCashFlowChart), findsOneWidget);
     // Complete months only: November (still under way) is left out.
@@ -494,12 +500,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('\$12,242.53'), findsNWidgets(2)); // Headline + split
 
-    await tester.tap(find.widgetWithText(SegmentedButton<TrendRange>, 'All'));
+    // Tap the segment itself (widgetWithText would find the whole button,
+    // and a tap lands on its middle segment).
+    Finder range(String label) => find.descendant(
+      of: find.byType(SegmentedButton<TrendRange>),
+      matching: find.text(label),
+    );
+
+    await tester.tap(range('All'));
     await tester.pumpAndSettle();
     expect(find.textContaining('since Dec 2025'), findsOneWidget);
 
-    // 3M is also a Cash flow range: tap the one in this card
-    await tester.tap(find.widgetWithText(SegmentedButton<TrendRange>, '3M'));
+    await tester.tap(range('3M')); // 3M is also a Cash flow range
     await tester.pumpAndSettle();
     expect(find.textContaining('past 3 months'), findsOneWidget);
   });
