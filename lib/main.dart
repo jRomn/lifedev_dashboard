@@ -3306,8 +3306,15 @@ class MoneySplit extends StatelessWidget {
               children: [
                 Icon(_icons[g], size: 16, color: colorOf(g)),
                 const SizedBox(width: 6),
-                Text(g.label, style: textTheme.labelLarge),
-                const Spacer(),
+                // [LAYOUT] The name gives way ("Accessi…"); the total never does
+                Expanded(
+                  child: Text(
+                    g.label,
+                    style: textTheme.labelLarge,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
                 Text(
                   g == MoneyGroup.owed && total > 0
                       ? '−${formatDollars(total)}'

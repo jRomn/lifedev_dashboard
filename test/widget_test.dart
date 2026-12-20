@@ -264,19 +264,23 @@ void main() {
     expect(find.text('Nov 1 – 27'), findsOneWidget);
     expect(find.textContaining('vs Oct 1 – 27'), findsWidgets);
 
-    // 3M is also a range of the net worth card: tap the Cash flow one
-    await tester.tap(
-      find.descendant(
-        of: find.byType(SegmentedButton<CashFlowRange>),
-        matching: find.text('3M'),
-      ),
+    // 3M is also a range of the net worth card: tap the Cash flow one,
+    // scrolled into view first (the card sits below the fold)
+    final threeMonths = find.descendant(
+      of: find.byType(SegmentedButton<CashFlowRange>),
+      matching: find.text('3M'),
     );
+    await tester.ensureVisible(threeMonths);
+    await tester.pumpAndSettle();
+    await tester.tap(threeMonths);
     await tester.pumpAndSettle();
     expect(find.byType(MirroredCashFlowChart), findsOneWidget);
     // Complete months only: November (still under way) is left out.
     expect(find.textContaining('– Oct 2026'), findsOneWidget);
     expect(find.textContaining('vs prior 3 months'), findsWidgets);
 
+    await tester.ensureVisible(find.text('7D'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('7D'));
     await tester.pumpAndSettle();
     expect(find.byType(DailyCashFlowChart), findsOneWidget);
