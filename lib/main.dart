@@ -3179,9 +3179,8 @@ class _NetWorthSummaryState extends State<NetWorthSummary> {
           ? 'since ${dateFormat.format(series.first.date)}'
           : _range.period;
 
-      // The figure the chart draws is marked: its label takes its color and
-      // a thin line runs under it, like a selected tab. Click a figure to
-      // draw it.
+      // The figure the chart draws is marked: its label takes its color.
+      // Click a figure to draw it.
       final selected = m == _measure;
       final accent = m == TrendMeasure.accessible
           ? palette.cash
@@ -3192,17 +3191,8 @@ class _NetWorthSummaryState extends State<NetWorthSummary> {
           _measure = m; // [STATE]
           _hover = null;
         }),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+        child: Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: selected ? accent : Colors.transparent,
-                width: 2,
-              ),
-            ),
-          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
