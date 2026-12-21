@@ -556,6 +556,13 @@ void main() {
     expect(selected(measure('Accessible')), isTrue);
     expect(selected(measure('Net worth')), isFalse);
 
+    // Clicking a figure draws it too: the Net worth figure, not its pill
+    await tester.tap(find.text('Net worth').first);
+    await tester.pumpAndSettle();
+    expect(selected(measure('Net worth')), isTrue);
+    await tester.tap(measure('Accessible'));
+    await tester.pumpAndSettle();
+
     await tester.tap(range('All'));
     await tester.pumpAndSettle();
     expect(find.textContaining('since Dec 2025'), findsNWidgets(2));

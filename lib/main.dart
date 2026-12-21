@@ -3179,34 +3179,68 @@ class _NetWorthSummaryState extends State<NetWorthSummary> {
           ? 'since ${dateFormat.format(series.first.date)}'
           : _range.period;
 
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Tooltip(
-            message: m == TrendMeasure.netWorth
-                ? 'Everything you own minus everything you owe'
-                : 'Money you can use today: checking, savings, cash and '
-                      'taxable investments, minus credit card balances',
-            child: Text(m.label, style: muted),
+      // The figure the chart draws is marked: its label takes its color and
+      // a thin line runs under it, like a selected tab. Click a figure to
+      // draw it.
+      final selected = m == _measure;
+      final accent = m == TrendMeasure.accessible
+          ? palette.cash
+          : colors.onSurface;
+      return InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => setState(() {
+          _measure = m; // [STATE]
+          _hover = null;
+        }),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.only(bottom: 8),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selected ? accent : Colors.transparent,
+                width: 2,
+              ),
+            ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            formatDollars(value),
-            style: textTheme.headlineMedium?.copyWith(color: color),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Tooltip(
+                message: m == TrendMeasure.netWorth
+                    ? 'Everything you own minus everything you owe'
+                    : 'Money you can use today: checking, savings, cash and '
+                          'taxable investments, minus credit card balances',
+                child: Text(
+                  m.label,
+                  style: selected
+                      ? textTheme.bodySmall?.copyWith(
+                          color: accent,
+                          fontWeight: FontWeight.w600,
+                        )
+                      : muted,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                formatDollars(value),
+                style: textTheme.headlineMedium?.copyWith(color: color),
+              ),
+              const SizedBox(height: 4),
+              if (change != null)
+                ChangeLine(
+                  text:
+                      '${change >= 0 ? '+' : '−'}${formatDollars(change.abs())}'
+                      '${percent == null ? '' : ' (${formatPercent(percent.abs())})'}'
+                      ' $period',
+                  up: change >= 0,
+                  good: change >= 0,
+                )
+              else
+                Text('Not enough history yet', style: muted),
+            ],
           ),
-          const SizedBox(height: 4),
-          if (change != null)
-            ChangeLine(
-              text:
-                  '${change >= 0 ? '+' : '−'}${formatDollars(change.abs())}'
-                  '${percent == null ? '' : ' (${formatPercent(percent.abs())})'}'
-                  ' $period',
-              up: change >= 0,
-              good: change >= 0,
-            )
-          else
-            Text('Not enough history yet', style: muted),
-        ],
+        ),
       );
     }
 
