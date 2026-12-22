@@ -656,6 +656,74 @@ void main() {
     );
   });
 
+  test('Forecast: plan items, paychecks, balance and outlook', () {
+    // A class every 6 months from January, 3 times
+    final cls = PlanItem(
+      label: 'Class',
+      amount: 5620,
+      start: DateTime(2027, 1),
+      every: 6,
+      times: 3,
+    );
+    expect(cls.amountIn(DateTime(2026, 12)), 0); // Before it starts
+    expect(cls.amountIn(DateTime(2027, 1)), 5620);
+    expect(cls.amountIn(DateTime(2027, 4)), 0);
+    expect(cls.amountIn(DateTime(2027, 7)), 5620);
+    expect(cls.amountIn(DateTime(2028, 7)), 0); // After 3 times
+    final once = PlanItem(label: 'Car', amount: 3000, start: DateTime(2027, 3));
+    expect(once.amountIn(DateTime(2027, 3)), 3000);
+    expect(once.amountIn(DateTime(2027, 4)), 0);
+
+    final basis = ForecastBasis(
+      start: DateTime(2026, 12, 24),
+      startBalance: 11000,
+      netPay: 3000,
+      lastPayDate: DateTime(2026, 12, 24),
+      essentials: 4000,
+      otherSpending: 2000,
+    );
+    // Every 14 days from Dec 24: April and September 2027 have 3 paychecks
+    expect(basis.paychecksIn(DateTime(2027, 1)), 2);
+    expect(basis.paychecksIn(DateTime(2027, 4)), 3);
+    expect(basis.paychecksIn(DateTime(2027, 9)), 3);
+
+    // As you're going: +6,000 − 6,000 = 0 in a 2-paycheck month
+    final asIs = forecast(basis, months: 4);
+    expect(asIs.first.month, DateTime(2027, 1));
+    expect(asIs.first.balance, 11000);
+    expect(asIs[3].balance, 14000); // April: a third paycheck
+    expect(asIs.first.monthsCovered, closeTo(2.75, 0.001));
+
+    // With the class in January and July: 5,380, then 8,380 after April's
+    // third paycheck, then 2,760 in July: under 1 month → Risky
+    final withClass = forecast(basis, plan: [cls], months: 12);
+    expect(withClass.first.balance, 5380);
+    final summary = ForecastSummary.of(withClass);
+    expect(summary.lowest.month, DateTime(2027, 7));
+    expect(summary.lowest.balance, 2760);
+    expect(summary.outlook, Outlook.risky);
+    expect(summary.threeMonths, isNull); // Never back to 12,000 in a year
+
+    // A saving (negative amount) raises the balance
+    final cut = PlanItem(
+      label: 'Cuts',
+      amount: -1000,
+      start: DateTime(2027, 1),
+      every: 1,
+    );
+    final withCut = forecast(basis, plan: [cut], months: 2);
+    expect(withCut[1].balance, 13000);
+    expect(ForecastSummary.of(withCut).threeMonths, DateTime(2027, 1)); // 12,000
+
+    // Running out of money
+    final broke = forecast(
+      basis,
+      plan: [PlanItem(label: 'Big', amount: 20000, start: DateTime(2027, 2))],
+      months: 3,
+    );
+    expect(ForecastSummary.of(broke).outlook, Outlook.notPossible);
+  });
+
   test('Trend scale: round steps of 1, 2 or 5', () {
     expect(NetWorthTrend.niceStep(3300), 5000);
     expect(NetWorthTrend.niceStep(1800), 2000);

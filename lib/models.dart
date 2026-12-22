@@ -873,3 +873,202 @@ HealthStatus healthStatus(List<VitalSign> signs) {
     score: measured.length >= HealthStatus.scoreFrom ? average : null,
   );
 }
+
+// ============================================================
+// FORECAST: where accessible money is heading, month by month, and what
+// a plan (a class, a home, a car, a rent change) does to it.
+// ============================================================
+
+/// One item of a plan. A positive amount is a cost (money out); a negative
+/// amount is a saving or extra income (money in).
+class PlanItem {
+  const PlanItem({
+    required this.label,
+    required this.amount,
+    required this.start,
+    this.every = 0,
+    this.times,
+  });
+
+  final String label; // "Master's class"
+  final double amount; // Per occurrence
+  final DateTime start; // The first month it happens
+  final int every; // 0 = once, 1 = monthly, 6 = every 6 months, …
+  final int? times; // How many times; null = with no end
+
+  /// The amount in [month] (any day of it).
+  double amountIn(DateTime month) {
+    final elapsed =
+        (month.year - start.year) * 12 + (month.month - start.month);
+    if (elapsed < 0) return 0;
+    if (every == 0) return elapsed == 0 ? amount : 0;
+    if (elapsed % every != 0) return 0;
+    if (times case final n? when elapsed ~/ every >= n) return 0;
+    return amount;
+  }
+}
+
+/// What the forecast assumes, taken from the data. Shown under the chart,
+/// so every number can be checked.
+class ForecastBasis {
+  const ForecastBasis({
+    required this.start,
+    required this.startBalance,
+    required this.netPay,
+    required this.lastPayDate,
+    required this.essentials,
+    required this.otherSpending,
+  });
+
+  final DateTime start; // Today: the forecast begins after this
+  final double startBalance; // Accessible money today
+  final double netPay; // Take-home per paycheck (the latest)
+  final DateTime? lastPayDate; // Pay repeats every 14 days from here
+  final double essentials; // Per month: median of the last 6 complete months
+  final double otherSpending; // Per month: median of the last 3 complete months
+
+  /// The pay dates in [month], every 14 days after the last paycheck.
+  int paychecksIn(DateTime month) {
+    final last = lastPayDate;
+    if (last == null) return 0;
+    var count = 0;
+    for (var d = last.add(const Duration(days: 14));
+        !d.isAfter(DateTime(month.year, month.month + 1, 0));
+        d = d.add(const Duration(days: 14))) {
+      if (d.year == month.year && d.month == month.month) count++;
+    }
+    return count;
+  }
+}
+
+/// One month of the forecast.
+class ForecastMonth {
+  const ForecastMonth({
+    required this.month,
+    required this.paychecks,
+    required this.income,
+    required this.planned,
+    required this.balance,
+    required this.monthsCovered,
+  });
+
+  final DateTime month;
+  final int paychecks; // Usually 2; 3 in two months a year
+  final double income; // Take-home pay
+  final double planned; // The plan's items this month (+ cost, − saving)
+  final double balance; // Accessible money at the month's end
+  final double? monthsCovered; // Balance ÷ monthly essentials
+}
+
+/// The assumptions, from the snapshot: today's accessible money, the latest
+/// paycheck repeated every 14 days, and typical monthly spending. One-time
+/// income is left out of the future.
+ForecastBasis forecastBasis(FinanceSnapshot data) {
+  final today = data.updatedOn;
+  final thisMonth = DateTime(today.year, today.month);
+  final complete = [
+    for (final e in data.months.entries)
+      if (e.key.isBefore(thisMonth)) e,
+  ]..sort((a, b) => b.key.compareTo(a.key));
+
+  final paychecks = [
+    for (final m in data.months.values) ...m.paychecks,
+  ]..sort((a, b) => a.payDate.compareTo(b.payDate));
+
+  final essentials = medianOf([
+    for (final e in complete.take(6))
+      if (e.value.essentialTotal > 0) e.value.essentialTotal,
+  ]);
+  final other = medianOf([
+    for (final e in complete.take(3)) e.value.discretionarySpendTotal,
+  ]);
+
+  return ForecastBasis(
+    start: today,
+    startBalance: accessibleOf(data.accounts),
+    netPay: paychecks.isEmpty ? 0 : paychecks.last.netPay,
+    lastPayDate: paychecks.isEmpty ? null : paychecks.last.payDate,
+    essentials: essentials ?? 0,
+    otherSpending: other ?? 0,
+  );
+}
+
+/// The forecast for the [months] after today, with the [plan]'s items.
+List<ForecastMonth> forecast(
+  ForecastBasis basis, {
+  List<PlanItem> plan = const [],
+  int months = 12,
+}) {
+  final result = <ForecastMonth>[];
+  var balance = basis.startBalance;
+  for (var i = 1; i <= months; i++) {
+    final month = DateTime(basis.start.year, basis.start.month + i);
+    final paychecks = basis.paychecksIn(month);
+    final income = paychecks * basis.netPay;
+    final planned = plan.fold(0.0, (sum, p) => sum + p.amountIn(month));
+    balance += income - basis.essentials - basis.otherSpending - planned;
+    result.add(
+      ForecastMonth(
+        month: month,
+        paychecks: paychecks,
+        income: income,
+        planned: planned,
+        balance: balance,
+        monthsCovered: basis.essentials > 0 ? balance / basis.essentials : null,
+      ),
+    );
+  }
+  return result;
+}
+
+/// How realistic a forecast is, from its lowest point and its safety net.
+enum Outlook {
+  realistic('Realistic'), // Never below 3 months of essentials
+  tight('Tight'), // Dips below 3 months, never below 1
+  risky('Risky'), // Dips below 1 month
+  notPossible('Not possible'); // Runs out of money
+
+  const Outlook(this.label);
+  final String label;
+}
+
+/// What a forecast says: its lowest point, when the 3- and 6-month funds are
+/// reached (null = not within the forecast), and the outlook.
+class ForecastSummary {
+  const ForecastSummary({
+    required this.lowest,
+    required this.outlook,
+    this.threeMonths,
+    this.sixMonths,
+  });
+
+  final ForecastMonth lowest;
+  final Outlook outlook;
+  final DateTime? threeMonths; // First month at 3 months of essentials
+  final DateTime? sixMonths; // First month at 6 months of essentials
+
+  factory ForecastSummary.of(List<ForecastMonth> months) {
+    final lowest = months.reduce((a, b) => b.balance < a.balance ? b : a);
+    DateTime? reached(double target) {
+      for (final m in months) {
+        if ((m.monthsCovered ?? 0) >= target) return m.month;
+      }
+      return null;
+    }
+
+    final low = lowest.monthsCovered;
+    final outlook = lowest.balance < 0
+        ? Outlook.notPossible
+        : low != null && low < 1
+        ? Outlook.risky
+        : low != null && low < 3
+        ? Outlook.tight
+        : Outlook.realistic;
+    return ForecastSummary(
+      lowest: lowest,
+      outlook: outlook,
+      threeMonths: reached(3),
+      sixMonths: reached(6),
+    );
+  }
+}
