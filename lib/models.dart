@@ -623,12 +623,15 @@ List<MonthDetail> completeMonths(FinanceSnapshot data) {
   return [for (final e in entries) e.value];
 }
 
-/// Essentials in a typical month: the median of the last 3 complete months
+/// Essentials in a typical month: the average of the last 3 complete months
 /// that have essentials marked. One figure for the whole app.
-double? typicalEssentials(FinanceSnapshot data) => medianOf([
-  for (final m in completeMonths(data).take(3))
-    if (m.essentialTotal > 0) m.essentialTotal,
-]);
+double? typicalEssentials(FinanceSnapshot data) {
+  final recent = [
+    for (final m in completeMonths(data).take(3))
+      if (m.essentialTotal > 0) m.essentialTotal,
+  ];
+  return recent.isEmpty ? null : recent.reduce((a, b) => a + b) / recent.length;
+}
 
 // ============================================================
 // VITAL SIGNS: the indicators behind financial health, in the four
@@ -771,7 +774,7 @@ List<VitalSign> vitalSigns(FinanceSnapshot data) {
       unit: SignUnit.months,
       status: grade(months, good: 6, watch: 3),
       benchmark: 'Goal 3–6 months',
-      explain: 'Accessible money ÷ monthly essentials (the median of the '
+      explain: 'Accessible money ÷ monthly essentials (the average of the '
           'last 3 complete months). How long you could cover the must-pay '
           'bills with no income.',
       needs: months == null ? 'Mark essentials in Categories' : null,
@@ -960,6 +963,8 @@ class ForecastBasis {
     required this.otherSpending,
     this.leftOut = const [],
     this.extraPrincipal = 0,
+    this.latestNetPay,
+    this.months = 3,
   });
 
   final DateTime start; // Today: the forecast begins after this
@@ -970,6 +975,8 @@ class ForecastBasis {
   final double otherSpending; // Per month: median of the last 3 complete months
   final List<OneTimePurchase> leftOut; // One-time purchases not repeated
   final double extraPrincipal; // Typical extra loan principal, not repeated
+  final double? latestNetPay; // The newest paycheck, to compare with the average
+  final int months; // How many complete months the averages cover
 
   /// The same basis with the user's own numbers where given (keys:
   /// startBalance, netPay, essentials, otherSpending).
@@ -982,6 +989,8 @@ class ForecastBasis {
     otherSpending: numbers['otherSpending'] ?? otherSpending,
     leftOut: leftOut,
     extraPrincipal: extraPrincipal,
+    latestNetPay: latestNetPay,
+    months: this.months,
   );
 
   /// Take-home in a usual month: two paychecks.
@@ -1030,22 +1039,28 @@ class ForecastMonth {
 /// The assumptions, from the snapshot: today's accessible money, the latest
 /// paycheck repeated every 14 days, and typical monthly spending. One-time
 /// income is left out of the future.
-ForecastBasis forecastBasis(FinanceSnapshot data) {
-  final recent = completeMonths(data).take(3).toList();
-  final paychecks = [
+ForecastBasis forecastBasis(FinanceSnapshot data, {int months = 3}) {
+  final recent = completeMonths(data).take(months).toList();
+  final all = [
     for (final m in data.months.values) ...m.paychecks,
   ]..sort((a, b) => a.payDate.compareTo(b.payDate));
+  final inWindow = [for (final m in recent) ...m.paychecks];
+  double average(Iterable<double> v) =>
+      v.isEmpty ? 0 : v.reduce((a, b) => a + b) / v.length;
 
   return ForecastBasis(
     start: data.updatedOn,
     startBalance: accessibleOf(data.accounts),
-    netPay: paychecks.isEmpty ? 0 : paychecks.last.netPay,
-    lastPayDate: paychecks.isEmpty ? null : paychecks.last.payDate,
-    essentials: typicalEssentials(data) ?? 0,
-    otherSpending:
-        medianOf([for (final m in recent) m.typicalOtherSpending]) ?? 0,
-    leftOut: [for (final m in recent) ...m.oneTimePurchases],
-    extraPrincipal: medianOf([for (final m in recent) m.extraDebtPayment]) ?? 0,
+    // Take-home: the average paycheck in the window (the latest, if none)
+    netPay: inWindow.isNotEmpty
+        ? average(inWindow.map((p) => p.netPay))
+        : (all.isEmpty ? 0 : all.last.netPay),
+    latestNetPay: all.isEmpty ? null : all.last.netPay,
+    lastPayDate: all.isEmpty ? null : all.last.payDate,
+    // Spending: the monthly average in the window, everything included
+    essentials: average(recent.map((m) => m.essentialTotal)),
+    otherSpending: average(recent.map((m) => m.discretionarySpendTotal)),
+    months: recent.length,
   );
 }
 
@@ -1076,6 +1091,50 @@ List<ForecastMonth> forecast(
   }
   return result;
 }
+
+/// The answer in one sentence, "At this pace you'll …": the next milestone
+/// still ahead, or the risk when there is one. [range] is "1Y", "2Y" or "5Y".
+String forecastHeadline(
+  List<ForecastMonth> months,
+  ForecastBasis basis, {
+  String within = 'a year',
+}) {
+  String when(DateTime d) => '${_monthNames[d.month - 1]} ${d.year}';
+  final s = ForecastSummary.of(months);
+  final firstBelowZero = months.where((m) => m.balance < 0).firstOrNull;
+  if (firstBelowZero != null) {
+    return "At this pace you'll run out of money in ${when(firstBelowZero.month)}.";
+  }
+  final firstBelowOne = months
+      .where((m) => (m.monthsCovered ?? 1) < 1)
+      .firstOrNull;
+  if (firstBelowOne != null) {
+    return "At this pace you'll fall below 1 month of essentials in "
+        '${when(firstBelowOne.month)}.';
+  }
+  final now = basis.essentials > 0 ? basis.startBalance / basis.essentials : null;
+  if (now == null) {
+    return months.last.balance >= basis.startBalance
+        ? "At this pace you'll keep growing your Accessible money."
+        : "At this pace you'll spend down your Accessible money.";
+  }
+  if (now < 3) {
+    return s.threeMonths == null
+        ? "At this pace you'll stay below a 3-month safety net for $within."
+        : "At this pace you'll reach a 3-month safety net in ${when(s.threeMonths!)}.";
+  }
+  if (now < 6) {
+    return s.sixMonths == null
+        ? "At this pace you'll stay below a 6-month safety net for $within."
+        : "At this pace you'll reach a 6-month safety net in ${when(s.sixMonths!)}.";
+  }
+  return "At this pace you'll keep more than a 6-month safety net.";
+}
+
+const _monthNames = [
+  'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+  'September', 'October', 'November', 'December',
+];
 
 /// How realistic a forecast is, from its lowest point and its safety net.
 enum Outlook {

@@ -267,11 +267,11 @@ void main() {
     await pumpApp(tester);
     await openScreen(tester, 'Projection');
 
-    // The forecast on top: chart, milestones in words, range pills
+    // The forecast: the answer first, the chart, the milestone steps
+    expect(find.textContaining("At this pace you'll"), findsOneWidget);
     expect(find.byType(ForecastChart), findsOneWidget);
+    expect(find.byType(MilestoneSteps), findsOneWidget);
     expect(find.text('Tightest month'), findsOneWidget);
-    expect(find.text('Safety net at 3 months'), findsOneWidget);
-    expect(find.text('Safety net at 6 months'), findsOneWidget);
     await tester.tap(
       find.descendant(
         of: find.byKey(const ValueKey('forecast-range')),
@@ -281,13 +281,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Accessible in 2 years'), findsOneWidget);
 
-    // Your numbers: four tiles; change one, and it says so
-    expect(find.text('Your numbers'), findsOneWidget);
-    expect(find.textContaining('In a usual month:'), findsOneWidget);
-    final other = find.text('Other spending a month');
-    await tester.ensureVisible(other);
+    // The drivers: based on 3 months by default; switch to last month
+    expect(find.byType(DriversPanel), findsOneWidget);
+    expect(find.textContaining('Average of the last 3 months'), findsWidgets);
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('based-on')),
+        matching: find.text('Last month'),
+      ),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(other);
+    expect(find.textContaining('Average of last month'), findsWidgets);
+
+    // Change a driver, and it says so
+    final discretionary = find.text('Discretionary spending a month');
+    await tester.ensureVisible(discretionary);
+    await tester.pumpAndSettle();
+    await tester.tap(discretionary);
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('number-field')), '2500');
     await tester.tap(find.text('Save'));
@@ -860,6 +870,35 @@ void main() {
     // Typical: 1,665 − 465 extra principal − 805 one-time = 395
     expect(month.typicalOtherSpending, 395);
     expect(month.oneTimeTotal, 805);
+  });
+
+  test('Forecast headline: "At this pace you\'ll" and the next milestone', () {
+    ForecastBasis basis(double start, double other) => ForecastBasis(
+      start: DateTime(2026, 12, 24),
+      startBalance: start,
+      netPay: 3000,
+      lastPayDate: DateTime(2026, 12, 24),
+      essentials: 4000,
+      otherSpending: other,
+    );
+    // Growing from 2.75 months: the 3-month net is next
+    final up = basis(11000, 1000);
+    expect(
+      forecastHeadline(forecast(up), up),
+      "At this pace you'll reach a 3-month safety net in January 2027.",
+    );
+    // Spending down: below 1 month first
+    final down = basis(5000, 4000);
+    expect(
+      forecastHeadline(forecast(down), down),
+      "At this pace you'll fall below 1 month of essentials in January 2027.",
+    );
+    // Flat at 2.75 months: stays below 3
+    final flat = basis(11000, 2000);
+    expect(
+      forecastHeadline(forecast(flat, months: 3), flat, within: 'the next year'),
+      "At this pace you'll stay below a 3-month safety net for the next year.",
+    );
   });
 
   test('Trend scale: round steps of 1, 2 or 5', () {

@@ -823,7 +823,8 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final data = widget.data;
-    final fromData = forecastBasis(data);
+    final basedOn = (_numbers['basedOn'] ?? 3).round(); // 1, 3 or 6 months
+    final fromData = forecastBasis(data, months: basedOn);
     final basis = fromData.withNumbers(_numbers);
 
     return SingleChildScrollView(
@@ -842,24 +843,25 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
           ),
           const SizedBox(height: 24),
 
-          // THE FORECAST
+          // THE FORECAST, with its drivers
           AppCard(
             child: ForecastCard(
               basis: basis,
+              fromData: fromData,
+              numbers: _numbers,
+              onNumbersChanged: (numbers) => _updateNumbers({
+                ...numbers,
+                'basedOn': basedOn.toDouble(),
+              }),
+              basedOn: basedOn,
+              onBasedOnChanged: (months) => _updateNumbers({
+                ..._numbers,
+                'basedOn': months.toDouble(),
+              }),
               plan: [
                 for (final p in _plans)
                   if (p.on) ...p.items,
               ],
-            ),
-          ),
-          const SizedBox(height: 24),
-
-          // YOUR NUMBERS: what the forecast runs on, editable
-          AppCard(
-            child: YourNumbersCard(
-              fromData: fromData,
-              numbers: _numbers,
-              onChanged: _updateNumbers,
             ),
           ),
           const SizedBox(height: 24),
@@ -878,193 +880,6 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// Your numbers: what the forecast runs on, as four tiles. Each shows the
-/// value from your data, or your own number with a way back to the data,
-/// then the monthly result in words.
-class YourNumbersCard extends StatelessWidget {
-  const YourNumbersCard({
-    super.key,
-    required this.fromData,
-    required this.numbers,
-    required this.onChanged,
-  });
-
-  final ForecastBasis fromData; // The numbers from the data
-  final Map<String, double> numbers; // The user's own, by key
-  final ValueChanged<Map<String, double>> onChanged; // The new map, to save
-
-  Future<void> _edit(
-    BuildContext context,
-    String key,
-    String label,
-    double dataValue,
-    String help,
-  ) async {
-    final result = await showDialog<double?>(
-      context: context,
-      builder: (_) => NumberDialog(
-        label: label,
-        initial: numbers[key] ?? dataValue,
-        dataValue: dataValue,
-        help: help,
-      ),
-    );
-    if (result == null) return;
-    onChanged({
-      for (final e in numbers.entries)
-        if (e.key != key) e.key: e.value,
-      if (!result.isNaN) key: result,
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppColors.of(context); // [STYLING] Colors by meaning
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-    final colors = Theme.of(context).colorScheme; // [STYLING]
-    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
-    final basis = fromData.withNumbers(numbers);
-
-    final tiles = [
-      (
-        key: 'startBalance',
-        label: 'Accessible today',
-        value: basis.startBalance,
-        shown: formatDollars(basis.startBalance),
-        data: fromData.startBalance,
-        source: 'Checking + cash − cards',
-      ),
-      (
-        key: 'netPay',
-        label: 'Take-home per paycheck',
-        value: basis.netPay,
-        shown: formatDollars(basis.netPay),
-        data: fromData.netPay,
-        source: 'Your latest paycheck, every 2 weeks',
-      ),
-      (
-        key: 'essentials',
-        label: 'Essentials a month',
-        value: basis.essentials,
-        shown: formatDollars(basis.essentials),
-        data: fromData.essentials,
-        source: 'Median of the last 3 complete months',
-      ),
-      (
-        key: 'otherSpending',
-        label: 'Other spending a month',
-        value: basis.otherSpending,
-        shown: formatDollars(basis.otherSpending),
-        data: fromData.otherSpending,
-        source: 'Median of 3 months, without one-time purchases',
-      ),
-    ];
-    final net = basis.monthlyNet;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const CardTitle('Your numbers'),
-            const Spacer(),
-            Text('What the forecast runs on · click one to change it', style: muted),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final (i, t) in tiles.indexed) ...[
-              if (i > 0) const SizedBox(width: 12),
-              Expanded(
-                child: Material(
-                  color: colors.surfaceContainerLow, // [STYLING] A quiet tile
-                  borderRadius: BorderRadius.circular(8),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () => _edit(context, t.key, t.label, t.data, t.source),
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(child: Text(t.label, style: muted)),
-                              Icon(Icons.edit_outlined, size: 14, color: colors.onSurfaceVariant),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(t.shown, style: textTheme.titleMedium),
-                          const SizedBox(height: 2),
-                          Text(
-                            numbers.containsKey(t.key)
-                                ? 'Your number · data says ${formatDollars(t.data)}'
-                                : t.source,
-                            style: numbers.containsKey(t.key)
-                                ? muted?.copyWith(color: palette.cash)
-                                : muted,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-        const SizedBox(height: 12),
-
-        // THE MONTHLY RESULT, in words
-        Text.rich(
-          TextSpan(
-            style: textTheme.bodyMedium,
-            children: [
-              const TextSpan(text: 'In a usual month: '),
-              TextSpan(text: '+${formatDollars(basis.monthlyPay)} take-home'),
-              TextSpan(text: ' − ${formatDollars(basis.essentials)} essentials'),
-              TextSpan(text: ' − ${formatDollars(basis.otherSpending)} other = '),
-              TextSpan(
-                text: '${net >= 0 ? '+' : '−'}${formatDollars(net.abs())}',
-                style: TextStyle(
-                  color: net >= 0 ? palette.good : palette.bad,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              TextSpan(
-                text: ' a month, before any plan. Two months a year have a '
-                    'third paycheck.',
-                style: muted,
-              ),
-            ],
-          ),
-        ),
-
-        // WHAT'S LEFT OUT, so the numbers can be checked
-        if (fromData.leftOut.isNotEmpty || fromData.extraPrincipal > 0) ...[
-          const SizedBox(height: 8),
-          Text(
-            [
-              if (fromData.leftOut.isNotEmpty)
-                'Left out as one-time (\$${oneTimeThreshold.round()} or more): '
-                    '${[for (final p in fromData.leftOut.take(6)) '${p.label} ${formatDollars(p.amount)} (${DateFormat('MMM').format(p.date)})'].join(' · ')}'
-                    '${fromData.leftOut.length > 6 ? ' · and ${fromData.leftOut.length - 6} more' : ''}.',
-              if (fromData.extraPrincipal > 0)
-                'Extra loan principal (about ${formatDollars(fromData.extraPrincipal)} '
-                    'a month) is a choice: add it in Your plan to count it.',
-            ].join(' '),
-            style: muted,
-          ),
-        ],
-      ],
     );
   }
 }
@@ -1564,13 +1379,27 @@ enum ForecastRange {
   final int months;
 }
 
-/// Where accessible money is heading: the forecast's end value, its outlook
-/// (top right), the line with the 3- and 6-month safety-net lines, range
-/// pills under it, milestones in words, and the assumptions it's built on.
+/// Where Accessible money is heading, answer first: "At this pace you'll …"
+/// with the outlook pill; the chart with the Drivers panel beside it; range
+/// pills; then the milestones as a row of steps.
 class ForecastCard extends StatefulWidget {
-  const ForecastCard({super.key, required this.basis, this.plan = const []});
+  const ForecastCard({
+    super.key,
+    required this.basis,
+    required this.fromData,
+    required this.numbers,
+    required this.onNumbersChanged,
+    required this.basedOn,
+    required this.onBasedOnChanged,
+    this.plan = const [],
+  });
 
-  final ForecastBasis basis; // What the forecast assumes, from the data
+  final ForecastBasis basis; // What the forecast runs on (with your numbers)
+  final ForecastBasis fromData; // The same, from your data only
+  final Map<String, double> numbers; // Your own numbers, by key
+  final ValueChanged<Map<String, double>> onNumbersChanged;
+  final int basedOn; // Months the averages cover: 1, 3 or 6
+  final ValueChanged<int> onBasedOnChanged;
   final List<PlanItem> plan; // The plan's items that are switched on
 
   @override
@@ -1588,13 +1417,17 @@ class _ForecastCardState extends State<ForecastCard> {
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
     final basis = widget.basis;
-    final hasPlan = widget.plan.isNotEmpty;
     final asIs = forecast(basis, months: _range.months);
-    final withPlan = hasPlan
-        ? forecast(basis, plan: widget.plan, months: _range.months)
-        : null;
-    final shown = withPlan ?? asIs; // The line the summary reads
+    final withPlan = widget.plan.isEmpty
+        ? null
+        : forecast(basis, plan: widget.plan, months: _range.months);
+    final shown = withPlan ?? asIs;
     final summary = ForecastSummary.of(shown);
+    final within = switch (_range) {
+      ForecastRange.oneYear => 'the next year',
+      ForecastRange.twoYears => 'the next 2 years',
+      ForecastRange.fiveYears => 'the next 5 years',
+    };
     final monthFormat = DateFormat('MMM yyyy');
 
     final outlookColor = switch (summary.outlook) {
@@ -1603,78 +1436,40 @@ class _ForecastCardState extends State<ForecastCard> {
       Outlook.risky || Outlook.notPossible => palette.bad,
     };
 
-    Widget figure(String label, List<ForecastMonth> f, {Color? color}) {
-      final s = ForecastSummary.of(f);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: muted?.copyWith(color: color)),
-          const SizedBox(height: 2),
-          Text(
-            formatDollars(f.last.balance),
-            style: textTheme.headlineMedium?.copyWith(color: color),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            s.threeMonths == null
-                ? '3-month safety net not reached'
-                : '3-month safety net by ${monthFormat.format(s.threeMonths!)}',
-            style: muted,
-          ),
-        ],
-      );
-    }
-
-    // THE MILESTONES, in words
-    final lowest = summary.lowest;
-    final milestones = [
-      (
-        Icons.trending_down_rounded,
-        'Tightest month',
-        '${monthFormat.format(lowest.month)} · ${formatDollars(lowest.balance)} left'
-            '${lowest.monthsCovered == null ? '' : ' = ${lowest.monthsCovered!.toStringAsFixed(1)} months of essentials'}',
-      ),
-      (
-        Icons.shield_outlined,
-        'Safety net at 3 months',
-        summary.threeMonths == null
-            ? 'Not within ${_range.label} (${formatDollars(basis.essentials * 3)} needed)'
-            : 'By ${monthFormat.format(summary.threeMonths!)} (${formatDollars(basis.essentials * 3)})',
-      ),
-      (
-        Icons.verified_user_outlined,
-        'Safety net at 6 months',
-        summary.sixMonths == null
-            ? 'Not within ${_range.label} (${formatDollars(basis.essentials * 6)} needed)'
-            : 'By ${monthFormat.format(summary.sixMonths!)} (${formatDollars(basis.essentials * 6)})',
-      ),
-    ];
+    final endLabel = switch (_range) {
+      ForecastRange.oneYear => 'in 12 months',
+      ForecastRange.twoYears => 'in 2 years',
+      ForecastRange.fiveYears => 'in 5 years',
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // THE HEADLINE | THE OUTLOOK
+        // THE ANSWER | THE OUTLOOK
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: figure(
-                'Accessible in ${_range.label == '1Y' ? '12 months' : _range.label == '2Y' ? '2 years' : '5 years'}'
-                ' · as you\'re going',
-                asIs,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    forecastHeadline(shown, basis, within: within),
+                    style: textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${formatDollars(shown.last.balance)} Accessible $endLabel'
+                    '${withPlan == null ? '' : ' with your plan · ${formatDollars(asIs.last.balance)} without it'}',
+                    style: muted,
+                  ),
+                ],
               ),
             ),
-            if (withPlan != null) ...[
-              const SizedBox(height: 72, child: VerticalDivider(width: 33)),
-              Expanded(
-                child: figure('With your plan', withPlan, color: palette.cash),
-              ),
-            ],
             const SizedBox(width: 16),
             Tooltip(
               message: switch (summary.outlook) {
-                Outlook.realistic =>
-                  'Never below 3 months of essentials',
+                Outlook.realistic => 'Never below 3 months of essentials',
                 Outlook.tight =>
                   'Dips below 3 months of essentials, never below 1',
                 Outlook.risky => 'Dips below 1 month of essentials',
@@ -1701,84 +1496,400 @@ class _ForecastCardState extends State<ForecastCard> {
         ),
         const SizedBox(height: 16),
 
-        // THE CHART
-        ForecastChart(
-          basis: basis,
-          asIs: asIs,
-          withPlan: withPlan,
-          lowest: lowest,
-          threeMonths: summary.threeMonths,
-          sixMonths: summary.sixMonths,
-        ),
-        const SizedBox(height: 8),
-
-        // THE RANGE PILLS | THE LEGEND
+        // THE CHART | THE DRIVERS
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              key: const ValueKey('forecast-range'),
-              spacing: 4,
-              children: [
-                for (final r in ForecastRange.values)
-                  ChoiceChip(
-                    label: Text(r.label),
-                    selected: r == _range,
-                    onSelected: (_) => setState(() => _range = r), // [STATE]
-                    showCheckmark: false,
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    labelStyle: textTheme.labelMedium,
-                    side: BorderSide.none,
-                    shape: const StadiumBorder(),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ForecastChart(
+                    basis: basis,
+                    asIs: asIs,
+                    withPlan: withPlan,
+                    lowest: summary.lowest,
+                    threeMonths: summary.threeMonths,
+                    sixMonths: summary.sixMonths,
                   ),
-              ],
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Wrap(
+                        key: const ValueKey('forecast-range'),
+                        spacing: 4,
+                        children: [
+                          for (final r in ForecastRange.values)
+                            ChoiceChip(
+                              label: Text(r.label),
+                              selected: r == _range,
+                              onSelected: (_) =>
+                                  setState(() => _range = r), // [STATE]
+                              showCheckmark: false,
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              labelStyle: textTheme.labelMedium,
+                              side: BorderSide.none,
+                              shape: const StadiumBorder(),
+                            ),
+                        ],
+                      ),
+                      const Spacer(),
+                      if (withPlan != null)
+                        Text(
+                          "- - -  As you're going     ——  With your plan",
+                          style: muted,
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-            const Spacer(),
-            if (withPlan != null)
-              Text('- - -  As you\'re going     ——  With your plan', style: muted),
-          ],
-        ),
-        const SizedBox(height: 16),
-
-        // THE MILESTONES
-        for (final (icon, title, text) in milestones)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              children: [
-                Icon(icon, size: 18, color: colors.onSurfaceVariant),
-                const SizedBox(width: 10),
-                SizedBox(
-                  width: 170,
-                  child: Text(title, style: textTheme.bodyMedium),
-                ),
-                Expanded(child: Text(text, style: textTheme.bodyMedium)),
-              ],
-            ),
-          ),
-        const SizedBox(height: 8),
-
-        // THE ASSUMPTIONS, open on request
-        foldingTile(
-          title: Text('Assumptions', style: textTheme.labelLarge),
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                'Starts from Accessible today: ${formatDollars(basis.startBalance)}\n'
-                'Take-home ${formatDollars(basis.netPay)} per paycheck, every 2 weeks '
-                '(some months have 3)\n'
-                'Essentials ${formatDollars(basis.essentials)} a month '
-                '(median of the last 3 complete months)\n'
-                'Other spending ${formatDollars(basis.otherSpending)} a month '
-                '(median of the last 3 complete months, without one-time '
-                'purchases of \$${oneTimeThreshold.round()}+ or extra principal)\n'
-                'One-time income is left out of the future',
-                style: muted?.copyWith(height: 1.6),
+            const SizedBox(width: 24),
+            SizedBox(
+              width: 260,
+              child: DriversPanel(
+                basis: basis,
+                fromData: widget.fromData,
+                numbers: widget.numbers,
+                onChanged: widget.onNumbersChanged,
+                basedOn: widget.basedOn,
+                onBasedOnChanged: widget.onBasedOnChanged,
               ),
             ),
           ],
         ),
+        const SizedBox(height: 24),
+
+        // THE MILESTONES, as steps in date order
+        MilestoneSteps(
+          today: basis.startBalance,
+          todayMonths: basis.essentials > 0
+              ? basis.startBalance / basis.essentials
+              : null,
+          summary: summary,
+          essentials: basis.essentials,
+          within: _range.label,
+          monthFormat: monthFormat,
+        ),
+      ],
+    );
+  }
+}
+
+/// The drivers: what the forecast runs on, beside the chart. "Based on"
+/// picks the months the averages cover; take-home, essentials and
+/// discretionary can be changed (your number), Accessible today can't.
+class DriversPanel extends StatelessWidget {
+  const DriversPanel({
+    super.key,
+    required this.basis,
+    required this.fromData,
+    required this.numbers,
+    required this.onChanged,
+    required this.basedOn,
+    required this.onBasedOnChanged,
+  });
+
+  final ForecastBasis basis; // With your numbers
+  final ForecastBasis fromData; // From your data only
+  final Map<String, double> numbers;
+  final ValueChanged<Map<String, double>> onChanged;
+  final int basedOn;
+  final ValueChanged<int> onBasedOnChanged;
+
+  Future<void> _edit(
+    BuildContext context,
+    String key,
+    String label,
+    double dataValue,
+    String help,
+  ) async {
+    final result = await showDialog<double?>(
+      context: context,
+      builder: (_) => NumberDialog(
+        label: label,
+        initial: numbers[key] ?? dataValue,
+        dataValue: dataValue,
+        help: help,
+      ),
+    );
+    if (result == null) return;
+    onChanged({
+      for (final e in numbers.entries)
+        if (e.key != key) e.key: e.value,
+      if (!result.isNaN) key: result,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    final window = basedOn == 1 ? 'last month' : 'the last $basedOn months';
+    final latest = fromData.latestNetPay;
+    final net = basis.monthlyNet;
+
+    // One driver: label (and pencil when editable), value, where it's from
+    Widget driver({
+      required String label,
+      required double value,
+      required String source,
+      String? key,
+      double? dataValue,
+      String? note,
+    }) {
+      final mine = key != null && numbers.containsKey(key);
+      final body = Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text(label, style: muted)),
+                if (key != null)
+                  Icon(Icons.edit_outlined, size: 14, color: colors.onSurfaceVariant),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(formatDollars(value), style: textTheme.titleMedium),
+            Text(
+              mine ? 'Your number · data says ${formatDollars(dataValue!)}' : source,
+              style: mine ? muted?.copyWith(color: palette.cash) : muted,
+            ),
+            if (note != null) Text(note, style: muted),
+          ],
+        ),
+      );
+      return Column(
+        children: [
+          const Divider(height: 1),
+          key == null
+              ? body
+              : InkWell(
+                  onTap: () => _edit(context, key, label, dataValue!, source),
+                  child: body,
+                ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text('Drivers', style: textTheme.titleSmall),
+            const Spacer(),
+            Text('click one to change it', style: muted),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text('Based on', style: muted),
+        const SizedBox(height: 4),
+        Wrap(
+          key: const ValueKey('based-on'),
+          spacing: 4,
+          children: [
+            for (final (months, label) in const [
+              (1, 'Last month'),
+              (3, '3 months'),
+              (6, '6 months'),
+            ])
+              ChoiceChip(
+                label: Text(label),
+                selected: months == basedOn,
+                onSelected: (_) => onBasedOnChanged(months),
+                showCheckmark: false,
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                labelStyle: textTheme.labelMedium,
+                side: BorderSide.none,
+                shape: const StadiumBorder(),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        driver(
+          label: 'Accessible today',
+          value: basis.startBalance,
+          source: 'From your accounts',
+        ),
+        driver(
+          label: 'Take-home per paycheck',
+          value: basis.netPay,
+          key: 'netPay',
+          dataValue: fromData.netPay,
+          source: 'Average paycheck over $window',
+          note: latest != null && (latest - fromData.netPay).abs() >= 1
+              ? 'Your latest paycheck: ${formatDollars(latest)}'
+              : null,
+        ),
+        driver(
+          label: 'Essential expenses a month',
+          value: basis.essentials,
+          key: 'essentials',
+          dataValue: fromData.essentials,
+          source: 'Average of $window',
+        ),
+        driver(
+          label: 'Discretionary spending a month',
+          value: basis.otherSpending,
+          key: 'otherSpending',
+          dataValue: fromData.otherSpending,
+          source: 'Average of $window, everything included',
+        ),
+        const Divider(height: 1),
+        const SizedBox(height: 8),
+        Text.rich(
+          TextSpan(
+            style: textTheme.bodySmall,
+            children: [
+              TextSpan(
+                text: '${net >= 0 ? '+' : '−'}${formatDollars(net.abs())}',
+                style: TextStyle(
+                  color: net >= 0 ? palette.good : palette.bad,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              TextSpan(
+                text: ' in a 2-paycheck month · '
+                    '${formatDollars(net + basis.netPay)} with 3',
+                style: muted,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The milestones as a row of steps in date order, like a progress
+/// tracker: today, the tightest month, and the 3- and 6-month safety nets.
+/// A milestone reached in the range is a filled dot; one not reached is
+/// hollow, at the end.
+class MilestoneSteps extends StatelessWidget {
+  const MilestoneSteps({
+    super.key,
+    required this.today,
+    required this.todayMonths,
+    required this.summary,
+    required this.essentials,
+    required this.within,
+    required this.monthFormat,
+  });
+
+  final double today; // Accessible today
+  final double? todayMonths; // Months of essentials it covers
+  final ForecastSummary summary;
+  final double essentials; // A month of essentials
+  final String within; // "1Y": for milestones not reached
+  final DateFormat monthFormat;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    String covered(double? m) =>
+        m == null ? '' : ' · ${m.toStringAsFixed(1)} months';
+
+    // (date or null if not reached, title, detail, color)
+    final lowest = summary.lowest;
+    final steps = <(DateTime?, String, String, Color)>[
+      (null, 'Today', '${formatDollars(today)}${covered(todayMonths)}', colors.primary),
+      (
+        lowest.month,
+        'Tightest month',
+        '${formatDollars(lowest.balance)}${covered(lowest.monthsCovered)}',
+        (lowest.monthsCovered ?? 3) < 1 ? palette.bad : palette.watch,
+      ),
+      if (essentials > 0) ...[
+        (
+          summary.threeMonths,
+          '3-month safety net',
+          formatDollars(essentials * 3),
+          palette.watch,
+        ),
+        (
+          summary.sixMonths,
+          '6-month safety net',
+          formatDollars(essentials * 6),
+          palette.good,
+        ),
+      ],
+    ];
+    // Today first, then by date; milestones not reached at the end
+    final ordered = [
+      steps.first,
+      ...steps.skip(1).where((s) => s.$1 != null).toList()
+        ..sort((a, b) => a.$1!.compareTo(b.$1!)),
+      ...steps.skip(1).where((s) => s.$1 == null),
+    ];
+
+    return Row(
+      key: const ValueKey('milestones'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (i, (date, title, detail, color)) in ordered.indexed)
+          Expanded(
+            child: Column(
+              children: [
+                // The track: a line through the dot, joining the steps
+                SizedBox(
+                  height: 16,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: i == 0
+                            ? const SizedBox()
+                            : Divider(color: colors.outlineVariant, thickness: 2),
+                      ),
+                      Container(
+                        width: 14,
+                        height: 14,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: date != null || i == 0
+                              ? color
+                              : colors.surfaceContainerLowest,
+                          border: Border.all(color: color, width: 2),
+                        ),
+                      ),
+                      Expanded(
+                        child: i == ordered.length - 1
+                            ? const SizedBox()
+                            : Divider(color: colors.outlineVariant, thickness: 2),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(title, style: textTheme.labelLarge, textAlign: TextAlign.center),
+                Text(
+                  i == 0
+                      ? 'Now'
+                      : date == null
+                      ? 'Not within $within'
+                      : monthFormat.format(date),
+                  style: textTheme.bodySmall?.copyWith(
+                    color: date == null && i > 0 ? colors.onSurfaceVariant : color,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                Text(detail, style: muted, textAlign: TextAlign.center),
+              ],
+            ),
+          ),
       ],
     );
   }
