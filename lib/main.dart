@@ -1555,7 +1555,7 @@ class _ForecastCardState extends State<ForecastCard> {
             ),
             const SizedBox(width: 24),
             SizedBox(
-              width: 260,
+              width: 300, // [LAYOUT] Room for the three "Based on" pills
               child: DriversPanel(
                 basis: basis,
                 fromData: widget.fromData,
@@ -1696,7 +1696,7 @@ class DriversPanel extends StatelessWidget {
         const SizedBox(height: 4),
         Wrap(
           key: const ValueKey('based-on'),
-          spacing: 4,
+          spacing: 2,
           children: [
             for (final (months, label) in const [
               (1, 'Last month'),
@@ -1708,6 +1708,8 @@ class DriversPanel extends StatelessWidget {
                 selected: months == basedOn,
                 onSelected: (_) => onBasedOnChanged(months),
                 showCheckmark: false,
+                labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
                 visualDensity: VisualDensity.compact,
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 labelStyle: textTheme.labelMedium,
@@ -1990,7 +1992,7 @@ class ForecastChart extends StatelessWidget {
     };
 
     return SizedBox(
-      height: 220,
+      height: 330, // [LAYOUT] About the Drivers panel's height
       child: LineChart(
         LineChartData(
           minX: 0,
