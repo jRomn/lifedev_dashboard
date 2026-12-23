@@ -309,7 +309,7 @@ void main() {
     // Your plan: empty, with the templates as chips
     expect(find.text('Your plan'), findsOneWidget);
     expect(find.text('Next month in detail'), findsNothing);
-    expect(find.byType(ActionChip), findsNWidgets(5));
+    expect(find.byType(ActionChip), findsNWidgets(6)); // The templates
     expect(find.textContaining('with your plan'), findsNothing);
 
     // Add a monthly saving of $700
@@ -834,6 +834,29 @@ void main() {
     final withCut = forecast(basis, plan: [cut], months: 2);
     expect(withCut[1].balance, 13000);
     expect(ForecastSummary.of(withCut).threeMonths, DateTime(2027, 1)); // 12,000
+
+    // A raise of 10% from February: +600 in a 2-paycheck month
+    final raise = Plan(
+      name: 'Raise',
+      kind: PlanKind.payChange,
+      start: DateTime(2027, 2),
+      values: {'amount': 10, 'unit': 1},
+    );
+    final withRaise = forecast(basis, plan: raise.items, months: 4);
+    expect(withRaise[0].balance, 11000); // January: before it starts
+    expect(withRaise[1].balance, 11600); // February: 2 × 3,000 × 10%
+    expect(withRaise[3].balance, 11600 + 3000 + 900); // April: 3 paychecks
+    // $200 more per paycheck: counted 3 times in April
+    final perCheck = Plan(
+      name: 'Raise',
+      kind: PlanKind.payChange,
+      start: DateTime(2027, 4),
+      values: {'amount': 200, 'unit': 0},
+    );
+    expect(
+      forecast(basis, plan: perCheck.items, months: 4)[3].balance,
+      11000 + 3000 + 600,
+    );
 
     // Running out of money
     final broke = forecast(

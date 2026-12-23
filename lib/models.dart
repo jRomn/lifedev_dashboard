@@ -931,7 +931,17 @@ class PlanItem {
     required this.start,
     this.every = 0,
     this.times,
+    this.payPercent,
+    this.perPaycheck = false,
   });
+
+  /// A pay change in percent of take-home (+8 = a raise of 8%), applied to
+  /// every paycheck from [start]; [amount] is then unused.
+  final double? payPercent;
+
+  /// [amount] applies to each paycheck (so a 3-paycheck month counts it 3
+  /// times), not once a month. Negative = more pay.
+  final bool perPaycheck;
 
   final String label; // "Master's class"
   final double amount; // Per occurrence
@@ -939,14 +949,26 @@ class PlanItem {
   final int every; // 0 = once, 1 = monthly, 6 = every 6 months, …
   final int? times; // How many times; null = with no end
 
-  /// The amount in [month] (any day of it).
-  double amountIn(DateTime month) {
+  /// Whether it happens in [month] (any day of it).
+  bool activeIn(DateTime month) {
     final elapsed =
         (month.year - start.year) * 12 + (month.month - start.month);
-    if (elapsed < 0) return 0;
-    if (every == 0) return elapsed == 0 ? amount : 0;
-    if (elapsed % every != 0) return 0;
-    if (times case final n? when elapsed ~/ every >= n) return 0;
+    if (elapsed < 0) return false;
+    if (every == 0) return elapsed == 0;
+    if (elapsed % every != 0) return false;
+    if (times case final n? when elapsed ~/ every >= n) return false;
+    return true;
+  }
+
+  /// The amount in [month] (any day of it).
+  double amountIn(DateTime month) => activeIn(month) ? amount : 0;
+
+  /// What it takes from [month] (+ cost, − money in), given that month's
+  /// paychecks and the take-home per paycheck.
+  double costIn(DateTime month, {required int paychecks, required double netPay}) {
+    if (!activeIn(month)) return 0;
+    if (payPercent case final pct?) return -paychecks * netPay * pct / 100;
+    if (perPaycheck) return paychecks * amount;
     return amount;
   }
 }
@@ -1076,7 +1098,11 @@ List<ForecastMonth> forecast(
     final month = DateTime(basis.start.year, basis.start.month + i);
     final paychecks = basis.paychecksIn(month);
     final income = paychecks * basis.netPay;
-    final planned = plan.fold(0.0, (sum, p) => sum + p.amountIn(month));
+    final planned = plan.fold(
+      0.0,
+      (sum, p) =>
+          sum + p.costIn(month, paychecks: paychecks, netPay: basis.netPay),
+    );
     balance += income - basis.essentials - basis.otherSpending - planned;
     result.add(
       ForecastMonth(
@@ -1199,6 +1225,7 @@ enum PlanKind {
   education('Education'),
   home('Home'),
   car('Car'),
+  payChange('Pay change'),
   monthly('Monthly change'),
   oneTime('One-time');
 
@@ -1224,6 +1251,8 @@ enum PlanKind {
 /// - home: down (down payment and closing costs), monthly (new housing cost),
 ///   rent (today's rent, which it replaces)
 /// - car: down, monthly (payment), months (loan term)
+/// - payChange: amount (+ a raise, − a cut), unit (1 = percent of take-home,
+///   0 = dollars per paycheck)
 /// - monthly: amount (+ costs more, − saves), months (0 = with no end)
 /// - oneTime: amount (+ a cost, − money in)
 class Plan {
@@ -1297,6 +1326,18 @@ class Plan {
               every: 1,
               times: months > 0 ? months : null,
             ),
+        ];
+      case PlanKind.payChange:
+        final percent = value('unit', 1) == 1;
+        return [
+          PlanItem(
+            label: name,
+            amount: percent ? 0 : -value('amount'), // A raise is money in
+            payPercent: percent ? value('amount') : null,
+            perPaycheck: !percent,
+            start: start,
+            every: 1,
+          ),
         ];
       case PlanKind.monthly:
         final months = value('months').round();

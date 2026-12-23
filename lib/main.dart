@@ -862,6 +862,10 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                 for (final p in _plans)
                   if (p.on) ...p.items,
               ],
+              events: [
+                for (final p in _plans)
+                  if (p.on) (p.start, YourPlanCard.markerOf(p)),
+              ],
             ),
           ),
           const SizedBox(height: 24),
@@ -977,6 +981,7 @@ class YourPlanCard extends StatelessWidget {
     PlanKind.education => Icons.school_outlined,
     PlanKind.home => Icons.home_outlined,
     PlanKind.car => Icons.directions_car_outlined,
+    PlanKind.payChange => Icons.payments_outlined,
     PlanKind.monthly => Icons.event_repeat_outlined,
     PlanKind.oneTime => Icons.event_outlined,
   };
@@ -1003,6 +1008,12 @@ class YourPlanCard extends StatelessWidget {
         return '${money(p.value('down'))} down in $from, then '
             '${money(p.value('monthly'))} a month'
             '${months > 0 ? ' for $months months' : ''}';
+      case PlanKind.payChange:
+        final amount = p.value('amount');
+        final sign = amount < 0 ? '−' : '+';
+        return p.value('unit', 1) == 1
+            ? '$sign${amount.abs().toStringAsFixed(amount % 1 == 0 ? 0 : 1)}% take-home from $from'
+            : '$sign${money(amount)} per paycheck from $from';
       case PlanKind.monthly:
         final months = p.value('months').round();
         final amount = p.value('amount');
@@ -1012,6 +1023,22 @@ class YourPlanCard extends StatelessWidget {
         final amount = p.value('amount');
         return '${amount < 0 ? 'Brings in' : 'Costs'} ${money(amount)} in $from';
     }
+  }
+
+  /// A few characters for the chart, where the plan starts: "+8% pay".
+  static String markerOf(Plan p) {
+    String short(double v) => formatShortDollars(v.abs());
+    final amount = p.value('amount');
+    return switch (p.kind) {
+      PlanKind.education => 'Class',
+      PlanKind.home => 'Home',
+      PlanKind.car => 'Car',
+      PlanKind.payChange => p.value('unit', 1) == 1
+          ? '${amount < 0 ? '−' : '+'}${amount.abs().round()}% pay'
+          : '${amount < 0 ? '−' : '+'}${short(amount)} pay',
+      PlanKind.monthly => '${amount < 0 ? '+' : '−'}${short(amount)}/mo',
+      PlanKind.oneTime => '${amount < 0 ? '+' : '−'}${short(amount)}',
+    };
   }
 
   Future<void> _edit(BuildContext context, PlanKind kind, {int? index}) async {
@@ -1163,7 +1190,8 @@ typedef _Field = ({String key, String label, String help, double initial});
 class _PlanEditorState extends State<PlanEditor> {
   late final TextEditingController _name;
   late DateTime _start;
-  late bool _saves; // Monthly change / one-time: money in (true) or out
+  late bool _saves; // Money in (true): saves, money in, or a raise
+  late bool _percent; // Pay change: % of take-home (true) or $ per paycheck
   final _numbers = <String, TextEditingController>{};
   String? _error;
 
@@ -1184,6 +1212,9 @@ class _PlanEditorState extends State<PlanEditor> {
       (key: 'monthly', label: 'Monthly payment', help: 'Loan payment', initial: 0),
       (key: 'months', label: 'Loan term in months', help: 'Leave 0 for no end', initial: 60),
     ],
+    PlanKind.payChange => const [
+      (key: 'amount', label: 'Change', help: 'From the start month on', initial: 0),
+    ],
     PlanKind.monthly => const [
       (key: 'amount', label: 'Amount a month', help: 'A change to your spending', initial: 0),
       (key: 'months', label: 'For how many months', help: 'Leave 0 for no end', initial: 0),
@@ -1194,7 +1225,11 @@ class _PlanEditorState extends State<PlanEditor> {
   };
 
   bool get _hasDirection =>
-      widget.kind == PlanKind.monthly || widget.kind == PlanKind.oneTime;
+      widget.kind == PlanKind.monthly ||
+      widget.kind == PlanKind.oneTime ||
+      widget.kind == PlanKind.payChange;
+
+  bool get _isPay => widget.kind == PlanKind.payChange;
 
   @override
   void initState() {
@@ -1205,13 +1240,17 @@ class _PlanEditorState extends State<PlanEditor> {
         PlanKind.education => 'Education',
         PlanKind.home => 'Buy a home',
         PlanKind.car => 'Car',
+        PlanKind.payChange => 'Raise',
         PlanKind.monthly => 'Monthly change',
         PlanKind.oneTime => 'One-time cost',
       },
     );
     _start = plan?.start ?? widget.firstMonth;
-    _saves = (plan?.value('amount') ?? 0) < 0 ||
-        (plan == null && widget.kind == PlanKind.monthly);
+    _saves = _isPay
+        ? (plan?.value('amount') ?? 1) >= 0 // A raise is positive
+        : (plan?.value('amount') ?? 0) < 0 ||
+              (plan == null && widget.kind == PlanKind.monthly);
+    _percent = (plan?.value('unit', 1) ?? 1) == 1;
     for (final f in _fields) {
       final v = plan?.values[f.key] ?? f.initial;
       final shown = _hasDirection && f.key == 'amount' ? v.abs() : v;
@@ -1246,7 +1285,13 @@ class _PlanEditorState extends State<PlanEditor> {
       setState(() => _error = 'Enter the ${_fields.first.label.toLowerCase()}');
       return;
     }
-    if (_hasDirection && _saves) values['amount'] = -values['amount']!;
+    if (_isPay) {
+      // A raise is positive, a cut negative; the unit is saved with it
+      if (!_saves) values['amount'] = -values['amount']!;
+      values['unit'] = _percent ? 1 : 0;
+    } else if (_hasDirection && _saves) {
+      values['amount'] = -values['amount']!;
+    }
     Navigator.pop(
       context,
       Plan(
@@ -1312,20 +1357,38 @@ class _PlanEditorState extends State<PlanEditor> {
                   segments: [
                     ButtonSegment(
                       value: true,
-                      label: Text(
-                        widget.kind == PlanKind.monthly ? 'Saves' : 'Money in',
-                      ),
+                      label: Text(switch (widget.kind) {
+                        PlanKind.monthly => 'Saves',
+                        PlanKind.payChange => 'Raise',
+                        _ => 'Money in',
+                      }),
                     ),
                     ButtonSegment(
                       value: false,
-                      label: Text(
-                        widget.kind == PlanKind.monthly ? 'Costs more' : 'Costs',
-                      ),
+                      label: Text(switch (widget.kind) {
+                        PlanKind.monthly => 'Costs more',
+                        PlanKind.payChange => 'Pay cut',
+                        _ => 'Costs',
+                      }),
                     ),
                   ],
                   selected: {_saves},
                   onSelectionChanged: (v) => setState(() => _saves = v.first),
                 ),
+                if (_isPay) ...[
+                  const SizedBox(height: 8),
+                  SegmentedButton<bool>(
+                    key: const ValueKey('pay-unit'),
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: true, label: Text('% of take-home')),
+                      ButtonSegment(value: false, label: Text('\$ per paycheck')),
+                    ],
+                    selected: {_percent},
+                    onSelectionChanged: (v) =>
+                        setState(() => _percent = v.first),
+                  ),
+                ],
               ],
               for (final f in _fields) ...[
                 const SizedBox(height: 12),
@@ -1339,9 +1402,11 @@ class _PlanEditorState extends State<PlanEditor> {
                     prefixText: f.key == 'perTerm' ||
                             f.key == 'termsPerYear' ||
                             f.key == 'total' ||
-                            f.key == 'months'
+                            f.key == 'months' ||
+                            (_isPay && _percent)
                         ? null
                         : '\$ ',
+                    suffixText: _isPay && _percent ? '%' : null,
                   ),
                   onChanged: (_) => setState(() => _error = null),
                 ),
@@ -1392,8 +1457,10 @@ class ForecastCard extends StatefulWidget {
     required this.basedOn,
     required this.onBasedOnChanged,
     this.plan = const [],
+    this.events = const [],
   });
 
+  final List<(DateTime, String)> events; // Where each plan starts: "+8% pay"
   final ForecastBasis basis; // What the forecast runs on (with your numbers)
   final ForecastBasis fromData; // The same, from your data only
   final Map<String, double> numbers; // Your own numbers, by key
@@ -1508,6 +1575,7 @@ class _ForecastCardState extends State<ForecastCard> {
                     basis: basis,
                     asIs: asIs,
                     withPlan: withPlan,
+                    events: widget.events,
                     lowest: summary.lowest,
                     threeMonths: summary.threeMonths,
                     sixMonths: summary.sixMonths,
@@ -1911,8 +1979,10 @@ class ForecastChart extends StatelessWidget {
     required this.lowest,
     this.threeMonths,
     this.sixMonths,
+    this.events = const [],
   });
 
+  final List<(DateTime, String)> events; // Plan starts, marked on the line
   final ForecastBasis basis;
   final List<ForecastMonth> asIs;
   final List<ForecastMonth>? withPlan;
@@ -2053,6 +2123,29 @@ class ForecastChart extends StatelessWidget {
             ),
           ),
           extraLinesData: ExtraLinesData(
+            // Where each plan starts: a thin line with a short label
+            verticalLines: [
+              for (final (start, label) in events)
+                if (indexOf(start) > 0)
+                  VerticalLine(
+                    x: indexOf(start).toDouble(),
+                    color: palette.cash.withValues(alpha: 0.6),
+                    strokeWidth: 1,
+                    dashArray: [3, 3],
+                    label: VerticalLineLabel(
+                      show: true,
+                      alignment: Alignment.topRight,
+                      padding: const EdgeInsets.only(left: 4, top: 2),
+                      labelResolver: (_) => label,
+                      style: muted?.copyWith(
+                        color: palette.cash,
+                        fontWeight: FontWeight.w600,
+                        background: Paint()
+                          ..color = colors.surfaceContainerLowest,
+                      ),
+                    ),
+                  ),
+            ],
             horizontalLines: [
               if (basis.essentials > 0) ...[
                 safetyLine(three, '3 months', palette.watch),
