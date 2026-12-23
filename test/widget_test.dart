@@ -272,24 +272,27 @@ void main() {
     expect(find.byType(ForecastChart), findsOneWidget);
     expect(find.byType(MilestoneSteps), findsOneWidget);
     expect(find.text('Tightest month'), findsOneWidget);
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('forecast-range')),
-        matching: find.text('2Y'),
-      ),
+    // The pills sit under the chart, below the fold: scroll to them first
+    final twoYears = find.descendant(
+      of: find.byKey(const ValueKey('forecast-range')),
+      matching: find.text('2Y'),
     );
+    await tester.ensureVisible(twoYears);
+    await tester.pumpAndSettle();
+    await tester.tap(twoYears);
     await tester.pumpAndSettle();
     expect(find.textContaining('Accessible in 2 years'), findsOneWidget);
 
     // The drivers: based on 3 months by default; switch to last month
     expect(find.byType(DriversPanel), findsOneWidget);
     expect(find.textContaining('Average of the last 3 months'), findsWidgets);
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('based-on')),
-        matching: find.text('Last month'),
-      ),
+    final lastMonth = find.descendant(
+      of: find.byKey(const ValueKey('based-on')),
+      matching: find.text('Last month'),
     );
+    await tester.ensureVisible(lastMonth);
+    await tester.pumpAndSettle();
+    await tester.tap(lastMonth);
     await tester.pumpAndSettle();
     expect(find.textContaining('Average of last month'), findsWidgets);
 
