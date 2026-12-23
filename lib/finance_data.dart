@@ -1014,6 +1014,28 @@ class FilePlanStore implements PlanStore {
     await file.writeAsString(numbersToCsv(numbers));
   }
 
+  /// The tracked forecast: tracking.csv, next to plans.csv.
+  String get _trackingPath =>
+      [File(path).parent.path, 'tracking.csv'].join(Platform.pathSeparator);
+
+  @override
+  Future<Tracking?> loadTracking() async {
+    final file = File(_trackingPath);
+    if (!await file.exists()) return null;
+    return trackingFromCsv(await file.readAsString());
+  }
+
+  @override
+  Future<void> saveTracking(Tracking? tracking) async {
+    final file = File(_trackingPath);
+    if (tracking == null) {
+      if (await file.exists()) await file.delete();
+      return;
+    }
+    await file.parent.create(recursive: true);
+    await file.writeAsString(trackingToCsv(tracking));
+  }
+
   @override
   String get location => path;
 }

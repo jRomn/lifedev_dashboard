@@ -1437,10 +1437,69 @@ List<Plan> plansFromCsv(String text) {
   return plans;
 }
 
+/// A saved forecast: what was expected each month from the day tracking
+/// started, to compare with what actually happens.
+class Tracking {
+  const Tracking({required this.started, required this.expected});
+
+  final DateTime started; // The day the forecast was saved
+  final Map<DateTime, double> expected; // Month → expected Accessible at its end
+
+  /// The latest month with both an expected and an actual value, and the
+  /// difference (actual − expected; positive = ahead). Null before the first.
+  ({DateTime month, double difference})? latestCheck(
+    Map<DateTime, double> actuals,
+  ) {
+    final months = [
+      for (final m in expected.keys)
+        if (actuals.containsKey(m)) m,
+    ]..sort();
+    if (months.isEmpty) return null;
+    final m = months.last;
+    return (month: m, difference: actuals[m]! - expected[m]!);
+  }
+}
+
+/// A tracking as CSV: a "Started" row, then Month,Expected rows.
+String trackingToCsv(Tracking t) {
+  String ym(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
+  final day = t.started.day.toString().padLeft(2, '0');
+  return [
+    'Started,${ym(t.started)}-$day',
+    'Month,Expected',
+    for (final e in t.expected.entries) '${ym(e.key)},${e.value}',
+  ].join('\n');
+}
+
+Tracking? trackingFromCsv(String text) {
+  final lines = text.split(RegExp(r'\r?\n')).where((l) => l.trim().isNotEmpty);
+  DateTime? started;
+  final expected = <DateTime, double>{};
+  for (final line in lines) {
+    final c = line.split(',');
+    if (c.length < 2) continue;
+    if (c[0] == 'Started') {
+      started = DateTime.tryParse(c[1].trim());
+      continue;
+    }
+    final ym = c[0].trim().split('-');
+    final value = double.tryParse(c[1].trim());
+    if (ym.length < 2 || value == null) continue;
+    final y = int.tryParse(ym[0]), m = int.tryParse(ym[1]);
+    if (y == null || m == null) continue;
+    expected[DateTime(y, m)] = value;
+  }
+  return started == null ? null : Tracking(started: started, expected: expected);
+}
+
 /// Where plans are kept between visits.
 abstract class PlanStore {
   Future<List<Plan>> load();
   Future<void> save(List<Plan> plans);
+
+  /// The saved forecast being tracked, or null; saving null stops it.
+  Future<Tracking?> loadTracking();
+  Future<void> saveTracking(Tracking? tracking);
 
   /// The user's own forecast numbers, replacing the ones from the data.
   Future<Map<String, double>> loadNumbers();
@@ -1468,6 +1527,13 @@ class MemoryPlanStore implements PlanStore {
   MemoryPlanStore([List<Plan>? plans]) : _plans = [...?plans];
   List<Plan> _plans;
   Map<String, double> _numbers = {};
+  Tracking? _tracking;
+
+  @override
+  Future<Tracking?> loadTracking() async => _tracking;
+
+  @override
+  Future<void> saveTracking(Tracking? tracking) async => _tracking = tracking;
 
   @override
   Future<List<Plan>> load() async => [..._plans];

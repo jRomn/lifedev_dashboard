@@ -306,6 +306,16 @@ void main() {
     expect(find.textContaining('Your number · data says'), findsOneWidget);
     expect(find.textContaining('kept until the app closes'), findsOneWidget);
 
+    // Expected vs. actual: start tracking today's forecast
+    expect(find.text('Expected vs. actual'), findsOneWidget);
+    final start = find.text('Start tracking');
+    await tester.ensureVisible(start);
+    await tester.pumpAndSettle();
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Tracking since'), findsOneWidget);
+    expect(find.text('First check at the end of December'), findsOneWidget);
+
     // Your plan: empty, with the templates as chips
     expect(find.text('Your plan'), findsOneWidget);
     expect(find.text('Next month in detail'), findsNothing);
@@ -929,6 +939,30 @@ void main() {
       forecastHeadline(forecast(flat, months: 3), flat, within: 'the next year'),
       "At this pace you'll stay below a 3-month safety net for the next year.",
     );
+  });
+
+  test('Tracking: ahead or behind the saved forecast, saved as CSV', () {
+    final t = Tracking(
+      started: DateTime(2026, 12, 23),
+      expected: {
+        DateTime(2027, 1): 11800,
+        DateTime(2027, 2): 12100,
+        DateTime(2027, 3): 12400,
+      },
+    );
+    expect(t.latestCheck({}), isNull); // Nothing to compare yet
+    final behind = t.latestCheck({
+      DateTime(2027, 1): 12000,
+      DateTime(2027, 2): 11460,
+    });
+    expect(behind!.month, DateTime(2027, 2));
+    expect(behind.difference, -640); // Behind by $640 in February
+    expect(t.latestCheck({DateTime(2027, 1): 12000})!.difference, 200);
+
+    final back = trackingFromCsv(trackingToCsv(t))!;
+    expect(back.started, DateTime(2026, 12, 23));
+    expect(back.expected, t.expected);
+    expect(trackingFromCsv('nonsense'), isNull);
   });
 
   test('Trend scale: round steps of 1, 2 or 5', () {

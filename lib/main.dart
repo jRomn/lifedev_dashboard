@@ -22,6 +22,7 @@
 // ============================================================
 
 import 'dart:math' as math; // max(), for the asset bar's widths
+import 'dart:ui' show FontFeature; // Tabular figures for amounts
 
 // Material widgets (Material Design 3), a separate package since Flutter 3.47
 import 'package:material_ui/material_ui.dart';
@@ -794,6 +795,7 @@ class ProjectionScreen extends StatefulWidget {
 class _ProjectionScreenState extends State<ProjectionScreen> {
   List<Plan> _plans = const []; // [STATE] The plans entered
   Map<String, double> _numbers = const {}; // [STATE] The user's own numbers
+  Tracking? _tracking; // [STATE] The saved forecast being tracked
 
   @override
   void initState() {
@@ -804,6 +806,15 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     widget.plans.loadNumbers().then((loaded) {
       if (mounted) setState(() => _numbers = loaded); // [STATE]
     });
+    widget.plans.loadTracking().then((loaded) {
+      if (mounted) setState(() => _tracking = loaded); // [STATE]
+    });
+  }
+
+  /// Starts (a saved forecast) or stops (null) tracking, and saves it.
+  void _track(Tracking? tracking) {
+    setState(() => _tracking = tracking); // [STATE]
+    widget.plans.saveTracking(tracking);
   }
 
   /// Replaces the user's numbers and saves them.
@@ -866,6 +877,38 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                 for (final p in _plans)
                   if (p.on) (p.start, YourPlanCard.markerOf(p)),
               ],
+            ),
+          ),
+          const SizedBox(height: 24),
+
+          // EXPECTED VS. ACTUAL: does reality follow the plan?
+          AppCard(
+            child: TrackingCard(
+              tracking: _tracking,
+              actuals: {
+                // Accessible at each month's end, from the data
+                for (final p in data.trend)
+                  if (p.accessible != null &&
+                      p.date.day ==
+                          DateTime(p.date.year, p.date.month + 1, 0).day)
+                    DateTime(p.date.year, p.date.month): p.accessible!,
+              },
+              onStart: () {
+                final plan = [
+                  for (final p in _plans)
+                    if (p.on) ...p.items,
+                ];
+                _track(
+                  Tracking(
+                    started: data.updatedOn,
+                    expected: {
+                      for (final m in forecast(basis, plan: plan, months: 12))
+                        m.month: m.balance,
+                    },
+                  ),
+                );
+              },
+              onStop: () => _track(null),
             ),
           ),
           const SizedBox(height: 24),
@@ -955,6 +998,239 @@ class _NumberDialogState extends State<NumberDialog> {
           ),
           child: const Text('Save'),
         ),
+      ],
+    );
+  }
+}
+
+/// Expected vs. actual: the forecast saved on the day tracking started
+/// (dashed), your real month-end Accessible (solid), a "Started" marker,
+/// and how far ahead or behind you are. Before tracking: an invitation.
+class TrackingCard extends StatelessWidget {
+  const TrackingCard({
+    super.key,
+    required this.tracking,
+    required this.actuals,
+    required this.onStart,
+    required this.onStop,
+  });
+
+  final Tracking? tracking;
+  final Map<DateTime, double> actuals; // Month → Accessible at its end
+  final VoidCallback onStart; // Saves today's forecast
+  final VoidCallback onStop; // Forgets it
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final t = tracking;
+
+    // NOT TRACKING: what it does, and the button
+    if (t == null) {
+      return Row(
+        children: [
+          Icon(Icons.flag_outlined, color: colors.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const CardTitle('Expected vs. actual'),
+                Text(
+                  "Save today's forecast, then see each month whether reality "
+                  'follows.',
+                  style: muted,
+                ),
+              ],
+            ),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: onStart,
+            icon: const Icon(Icons.flag_outlined, size: 18),
+            label: const Text('Start tracking'),
+          ),
+        ],
+      );
+    }
+
+    // TRACKING: the saved line, the real one, the verdict
+    final startMonth = DateTime(t.started.year, t.started.month);
+    final months = [startMonth, ...(t.expected.keys.toList()..sort())];
+    double? expectedAt(int i) =>
+        i == 0 ? actuals[startMonth] ?? t.expected.values.first : t.expected[months[i]];
+    final check = t.latestCheck(actuals);
+    final dateFormat = DateFormat('MMM d, yyyy');
+    final nextCheck = months.length > 1 ? DateFormat('MMMM').format(months[1]) : '';
+
+    final verdict = check == null
+        ? 'First check at the end of $nextCheck'
+        : check.difference >= 0
+        ? 'Ahead by ${formatDollars(check.difference)} in ${DateFormat('MMM').format(check.month)}'
+        : 'Behind by ${formatDollars(-check.difference)} in ${DateFormat('MMM').format(check.month)}';
+    final verdictColor = check == null
+        ? colors.onSurfaceVariant
+        : check.difference >= 0
+        ? palette.good
+        : palette.bad;
+
+    final expectedSpots = [
+      for (var i = 0; i < months.length; i++)
+        if (expectedAt(i) case final v?) FlSpot(i.toDouble(), v),
+    ];
+    final actualSpots = [
+      for (var i = 1; i < months.length; i++)
+        if (actuals[months[i]] case final v?) FlSpot(i.toDouble(), v),
+    ];
+    final all = [...expectedSpots, ...actualSpots].map((s) => s.y);
+    final low = all.reduce(math.min), high = all.reduce(math.max);
+    final step = NetWorthTrend.niceStep(math.max(high - low, 1) / 3);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const CardTitle('Expected vs. actual'),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Tracking since ${dateFormat.format(t.started)}',
+                style: muted,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            Text(
+              verdict,
+              style: textTheme.titleSmall?.copyWith(
+                color: verdictColor,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: 8),
+            PopupMenuButton<String>(
+              tooltip: 'More',
+              onSelected: (action) => action == 'restart' ? onStart() : onStop(),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'restart', child: Text("Restart from today")),
+                PopupMenuItem(value: 'stop', child: Text('Stop tracking')),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 160,
+          child: LineChart(
+            LineChartData(
+              minX: 0,
+              maxX: (months.length - 1).toDouble(),
+              minY: (low / step).floor() * step.toDouble(),
+              maxY: math.max((high / step).ceil() * step, (low / step).floor() * step + step).toDouble(),
+              borderData: FlBorderData(show: false),
+              gridData: FlGridData(
+                drawVerticalLine: false,
+                horizontalInterval: step,
+                getDrawingHorizontalLine: (_) => FlLine(
+                  color: colors.outlineVariant.withValues(alpha: 0.6),
+                  strokeWidth: 1,
+                ),
+              ),
+              titlesData: FlTitlesData(
+                leftTitles: const AxisTitles(),
+                topTitles: const AxisTitles(),
+                rightTitles: AxisTitles(
+                  sideTitles: SideTitles(
+                    showTitles: true,
+                    reservedSize: 64,
+                    interval: step,
+                    getTitlesWidget: (v, meta) => SideTitleWidget(
+                      meta: meta,
+                      child: Text(
+                        formatShortDollars(v),
+                        style: muted,
+                        maxLines: 1,
+                        softWrap: false,
+                      ),
+                    ),
+                  ),
+                ),
+                bottomTitles: AxisTitles(
+                  sideTitles: SideTitles(
+                    showTitles: true,
+                    reservedSize: 24,
+                    interval: 3,
+                    getTitlesWidget: (v, meta) => SideTitleWidget(
+                      meta: meta,
+                      fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
+                      child: Text(
+                        DateFormat('MMM').format(months[v.round()]),
+                        style: muted,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              // The day tracking started
+              extraLinesData: ExtraLinesData(
+                verticalLines: [
+                  VerticalLine(
+                    x: 0,
+                    color: colors.outline,
+                    strokeWidth: 1,
+                    label: VerticalLineLabel(
+                      show: true,
+                      alignment: Alignment.topRight,
+                      padding: const EdgeInsets.only(left: 4, top: 2),
+                      labelResolver: (_) => 'Started',
+                      style: muted?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+              lineTouchData: LineTouchData(
+                touchTooltipData: LineTouchTooltipData(
+                  getTooltipColor: (_) => tooltipColor(context),
+                  fitInsideHorizontally: true,
+                  fitInsideVertically: true,
+                  getTooltipItems: (touched) => [
+                    for (final s in touched)
+                      LineTooltipItem(
+                        '${s.barIndex == 0 ? 'Expected' : 'Actual'} '
+                        '${DateFormat('MMM').format(months[s.x.round()])}: '
+                        '${formatDollars(s.y)}',
+                        tooltipTextStyle(context),
+                      ),
+                  ],
+                ),
+              ),
+              lineBarsData: [
+                LineChartBarData(
+                  spots: expectedSpots,
+                  color: colors.outline,
+                  barWidth: 2,
+                  dashArray: [5, 4],
+                  isCurved: true,
+                  preventCurveOverShooting: true,
+                  dotData: const FlDotData(show: false),
+                ),
+                if (actualSpots.isNotEmpty)
+                  LineChartBarData(
+                    spots: actualSpots,
+                    color: palette.cash,
+                    barWidth: 2.6,
+                    isCurved: true,
+                    preventCurveOverShooting: true,
+                    dotData: const FlDotData(show: true),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text("- - -  Expected (saved)     ——  Actual", style: muted),
       ],
     );
   }
@@ -1512,56 +1788,105 @@ class _ForecastCardState extends State<ForecastCard> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // THE ANSWER | THE OUTLOOK
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    forecastHeadline(shown, basis, within: within),
-                    style: textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${formatDollars(shown.last.balance)} Accessible $endLabel'
-                    '${withPlan == null ? '' : ' with your plan · ${formatDollars(asIs.last.balance)} without it'}',
-                    style: muted,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 16),
-            Tooltip(
-              message: switch (summary.outlook) {
-                Outlook.realistic => 'Never below 3 months of essentials',
-                Outlook.tight =>
-                  'Dips below 3 months of essentials, never below 1',
-                Outlook.risky => 'Dips below 1 month of essentials',
-                Outlook.notPossible => 'Runs out of money',
-              },
-              child: DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: outlookColor.withValues(alpha: 0.14),
-                  shape: const StadiumBorder(),
+        // THE HERO: the answer, the end value, the outlook, on the brand color
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: colors.primary, // [STYLING] The hero: brand color
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      forecastHeadline(shown, basis, within: within),
+                      style: textTheme.titleLarge?.copyWith(
+                        color: colors.onPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      formatDollars(shown.last.balance),
+                      style: textTheme.displaySmall?.copyWith(
+                        color: colors.onPrimary,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    Text(
+                      'Accessible $endLabel'
+                      '${withPlan == null ? '' : ' with your plan'}',
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: colors.onPrimary.withValues(alpha: 0.8),
+                      ),
+                    ),
+                    if (withPlan != null)
+                      Text(
+                        'Without your plan: ${formatDollars(asIs.last.balance)}',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colors.onPrimary.withValues(alpha: 0.7),
+                        ),
+                      ),
+                  ],
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 4,
+              ),
+              const SizedBox(width: 16),
+              // The outlook: a light pill with a colored dot
+              Tooltip(
+                message: switch (summary.outlook) {
+                  Outlook.realistic => 'Never below 3 months of essentials',
+                  Outlook.tight =>
+                    'Dips below 3 months of essentials, never below 1',
+                  Outlook.risky => 'Dips below 1 month of essentials',
+                  Outlook.notPossible => 'Runs out of money',
+                },
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: colors.onPrimary.withValues(alpha: 0.16),
+                    shape: const StadiumBorder(),
                   ),
-                  child: Text(
-                    summary.outlook.label,
-                    style: textTheme.labelLarge?.copyWith(color: outlookColor),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: outlookColor,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: colors.onPrimary,
+                              width: 1,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          summary.outlook.label,
+                          style: textTheme.labelLarge?.copyWith(
+                            color: colors.onPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 20),
 
         // THE CHART | THE DRIVERS
         Row(
@@ -1724,15 +2049,27 @@ class DriversPanel extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Label left, amount right: a tight, aligned list
             Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
               children: [
-                Expanded(child: Text(label, style: muted)),
-                if (key != null)
+                Expanded(child: Text(label, style: textTheme.bodyMedium)),
+                Text(
+                  formatDollars(value),
+                  style: textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: mine ? palette.cash : null,
+                  ),
+                ),
+                if (key != null) ...[
+                  const SizedBox(width: 6),
                   Icon(Icons.edit_outlined, size: 14, color: colors.onSurfaceVariant),
+                ],
               ],
             ),
             const SizedBox(height: 2),
-            Text(formatDollars(value), style: textTheme.titleMedium),
             Text(
               mine ? 'Your number · data says ${formatDollars(dataValue!)}' : source,
               style: mine ? muted?.copyWith(color: palette.cash) : muted,
@@ -2025,6 +2362,15 @@ class ForecastChart extends StatelessWidget {
           dashArray: dashed ? [5, 4] : null,
           isCurved: true,
           preventCurveOverShooting: true,
+          // [STYLING] A soft fade under the main line
+          belowBarData: BarAreaData(
+            show: !dashed,
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [color.withValues(alpha: 0.16), color.withValues(alpha: 0)],
+            ),
+          ),
           dotData: FlDotData(
             show: !dashed,
             checkToShowDot: (spot, _) => marked.contains(spot.x.round()),
