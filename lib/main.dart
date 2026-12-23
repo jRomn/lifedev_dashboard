@@ -904,49 +904,15 @@ class YourNumbersCard extends StatelessWidget {
     double dataValue,
     String help,
   ) async {
-    final controller = TextEditingController(
-      text: (numbers[key] ?? dataValue).toStringAsFixed(2),
-    );
     final result = await showDialog<double?>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(label),
-        content: SizedBox(
-          width: 360,
-          child: TextField(
-            key: const ValueKey('number-field'),
-            controller: controller,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(
-              prefixText: '\$ ',
-              helperText: 'From your data: ${formatDollars(dataValue)} · $help',
-              helperMaxLines: 2,
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, double.nan), // Reset
-            child: const Text('Use my data'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(
-              context,
-              double.tryParse(
-                controller.text.replaceAll(RegExp(r'[\$,\s]'), ''),
-              ),
-            ),
-            child: const Text('Save'),
-          ),
-        ],
+      builder: (_) => NumberDialog(
+        label: label,
+        initial: numbers[key] ?? dataValue,
+        dataValue: dataValue,
+        help: help,
       ),
     );
-    controller.dispose();
     if (result == null) return;
     onChanged({
       for (final e in numbers.entries)
@@ -1080,6 +1046,78 @@ class YourNumbersCard extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The dialog to change one forecast number. It owns its text field's
+/// controller and disposes it only when the dialog is gone (after its
+/// closing animation). Returns the number, NaN for "Use my data", or null.
+class NumberDialog extends StatefulWidget {
+  const NumberDialog({
+    super.key,
+    required this.label,
+    required this.initial,
+    required this.dataValue,
+    required this.help,
+  });
+
+  final String label;
+  final double initial; // The value shown when it opens
+  final double dataValue; // The value from the data
+  final String help; // Where the data's value comes from
+
+  @override
+  State<NumberDialog> createState() => _NumberDialogState();
+}
+
+class _NumberDialogState extends State<NumberDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial.toStringAsFixed(2),
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.label),
+      content: SizedBox(
+        width: 360,
+        child: TextField(
+          key: const ValueKey('number-field'),
+          controller: _controller,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            prefixText: '\$ ',
+            helperText:
+                'From your data: ${formatDollars(widget.dataValue)} · ${widget.help}',
+            helperMaxLines: 2,
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, double.nan), // Reset
+          child: const Text('Use my data'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(
+            context,
+            double.tryParse(_controller.text.replaceAll(RegExp(r'[\$,\s]'), '')),
+          ),
+          child: const Text('Save'),
         ),
       ],
     );
