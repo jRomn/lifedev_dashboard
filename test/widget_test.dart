@@ -845,7 +845,8 @@ void main() {
     final withRaise = forecast(basis, plan: raise.items, months: 4);
     expect(withRaise[0].balance, 11000); // January: before it starts
     expect(withRaise[1].balance, 11600); // February: 2 × 3,000 × 10%
-    expect(withRaise[3].balance, 11600 + 3000 + 900); // April: 3 paychecks
+    // March +600, then April: a third paycheck and 3 × 300 from the raise
+    expect(withRaise[3].balance, 11600 + 600 + 3000 + 900);
     // $200 more per paycheck: counted 3 times in April
     final perCheck = Plan(
       name: 'Raise',
