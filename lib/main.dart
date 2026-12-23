@@ -793,6 +793,7 @@ class ProjectionScreen extends StatefulWidget {
 
 class _ProjectionScreenState extends State<ProjectionScreen> {
   List<Plan> _plans = const []; // [STATE] The plans entered
+  Map<String, double> _numbers = const {}; // [STATE] The user's own numbers
 
   @override
   void initState() {
@@ -800,6 +801,15 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     widget.plans.load().then((loaded) {
       if (mounted) setState(() => _plans = loaded); // [STATE]
     });
+    widget.plans.loadNumbers().then((loaded) {
+      if (mounted) setState(() => _numbers = loaded); // [STATE]
+    });
+  }
+
+  /// Replaces the user's numbers and saves them.
+  void _updateNumbers(Map<String, double> numbers) {
+    setState(() => _numbers = numbers); // [STATE]
+    widget.plans.saveNumbers(numbers);
   }
 
   /// Replaces the plans and saves them.
@@ -813,7 +823,8 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final data = widget.data;
-    final basis = forecastBasis(data);
+    final fromData = forecastBasis(data);
+    final basis = fromData.withNumbers(_numbers);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
@@ -843,9 +854,20 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
           ),
           const SizedBox(height: 24),
 
+          // YOUR NUMBERS: what the forecast runs on, editable
+          AppCard(
+            child: YourNumbersCard(
+              fromData: fromData,
+              numbers: _numbers,
+              onChanged: _updateNumbers,
+            ),
+          ),
+          const SizedBox(height: 24),
+
           // YOUR PLAN: what the user enters
           AppCard(
             child: YourPlanCard(
+              location: widget.plans.location,
               plans: _plans,
               firstMonth: DateTime(
                 data.updatedOn.year,
@@ -860,6 +882,210 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
   }
 }
 
+/// Your numbers: what the forecast runs on, as four tiles. Each shows the
+/// value from your data, or your own number with a way back to the data,
+/// then the monthly result in words.
+class YourNumbersCard extends StatelessWidget {
+  const YourNumbersCard({
+    super.key,
+    required this.fromData,
+    required this.numbers,
+    required this.onChanged,
+  });
+
+  final ForecastBasis fromData; // The numbers from the data
+  final Map<String, double> numbers; // The user's own, by key
+  final ValueChanged<Map<String, double>> onChanged; // The new map, to save
+
+  Future<void> _edit(
+    BuildContext context,
+    String key,
+    String label,
+    double dataValue,
+    String help,
+  ) async {
+    final controller = TextEditingController(
+      text: (numbers[key] ?? dataValue).toStringAsFixed(2),
+    );
+    final result = await showDialog<double?>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(label),
+        content: SizedBox(
+          width: 360,
+          child: TextField(
+            key: const ValueKey('number-field'),
+            controller: controller,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              prefixText: '\$ ',
+              helperText: 'From your data: ${formatDollars(dataValue)} · $help',
+              helperMaxLines: 2,
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, double.nan), // Reset
+            child: const Text('Use my data'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(
+              context,
+              double.tryParse(
+                controller.text.replaceAll(RegExp(r'[\$,\s]'), ''),
+              ),
+            ),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (result == null) return;
+    onChanged({
+      for (final e in numbers.entries)
+        if (e.key != key) e.key: e.value,
+      if (!result.isNaN) key: result,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final basis = fromData.withNumbers(numbers);
+
+    final tiles = [
+      (
+        key: 'startBalance',
+        label: 'Accessible today',
+        value: basis.startBalance,
+        shown: formatDollars(basis.startBalance),
+        data: fromData.startBalance,
+        source: 'Checking + cash − cards',
+      ),
+      (
+        key: 'netPay',
+        label: 'Take-home per paycheck',
+        value: basis.netPay,
+        shown: formatDollars(basis.netPay),
+        data: fromData.netPay,
+        source: 'Your latest paycheck, every 2 weeks',
+      ),
+      (
+        key: 'essentials',
+        label: 'Essentials a month',
+        value: basis.essentials,
+        shown: formatDollars(basis.essentials),
+        data: fromData.essentials,
+        source: 'Median of the last 6 complete months',
+      ),
+      (
+        key: 'otherSpending',
+        label: 'Other spending a month',
+        value: basis.otherSpending,
+        shown: formatDollars(basis.otherSpending),
+        data: fromData.otherSpending,
+        source: 'Median of the last 3 complete months',
+      ),
+    ];
+    final net = basis.monthlyNet;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const CardTitle('Your numbers'),
+            const Spacer(),
+            Text('What the forecast runs on · click one to change it', style: muted),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final (i, t) in tiles.indexed) ...[
+              if (i > 0) const SizedBox(width: 12),
+              Expanded(
+                child: Material(
+                  color: colors.surfaceContainerLow, // [STYLING] A quiet tile
+                  borderRadius: BorderRadius.circular(8),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => _edit(context, t.key, t.label, t.data, t.source),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: Text(t.label, style: muted)),
+                              Icon(Icons.edit_outlined, size: 14, color: colors.onSurfaceVariant),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(t.shown, style: textTheme.titleMedium),
+                          const SizedBox(height: 2),
+                          Text(
+                            numbers.containsKey(t.key)
+                                ? 'Your number · data says ${formatDollars(t.data)}'
+                                : t.source,
+                            style: numbers.containsKey(t.key)
+                                ? muted?.copyWith(color: palette.cash)
+                                : muted,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // THE MONTHLY RESULT, in words
+        Text.rich(
+          TextSpan(
+            style: textTheme.bodyMedium,
+            children: [
+              const TextSpan(text: 'In a usual month: '),
+              TextSpan(text: '+${formatDollars(basis.monthlyPay)} take-home'),
+              TextSpan(text: ' − ${formatDollars(basis.essentials)} essentials'),
+              TextSpan(text: ' − ${formatDollars(basis.otherSpending)} other = '),
+              TextSpan(
+                text: '${net >= 0 ? '+' : '−'}${formatDollars(net.abs())}',
+                style: TextStyle(
+                  color: net >= 0 ? palette.good : palette.bad,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              TextSpan(
+                text: ' a month, before any plan. Two months a year have a '
+                    'third paycheck.',
+                style: muted,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// Your plan: the plans entered, each a row with a switch (counted in the
 /// forecast or not) and a menu to edit or delete it. "+ Add" starts one
 /// from a template.
@@ -869,8 +1095,10 @@ class YourPlanCard extends StatelessWidget {
     required this.plans,
     required this.firstMonth,
     required this.onChanged,
+    this.location,
   });
 
+  final String? location; // Where plans are saved, shown at the bottom
   final List<Plan> plans;
   final DateTime firstMonth; // The earliest month a plan can start
   final ValueChanged<List<Plan>> onChanged; // The new list, to save
@@ -895,7 +1123,7 @@ class YourPlanCard extends StatelessWidget {
         final total = p.value('total').round();
         return '${money(p.value('cost') * perTerm)} every $every months from '
             '$from · $perTerm ${perTerm == 1 ? 'course' : 'courses'} a term'
-            '${total > 0 ? ', $total in all' : ''}';
+            '${total > 0 ? ', $total to finish' : ''}';
       case PlanKind.home:
         final change = p.value('monthly') - p.value('rent');
         return '${money(p.value('down'))} down in $from, then '
@@ -1027,6 +1255,15 @@ class YourPlanCard extends StatelessWidget {
             ),
           ),
         ],
+
+        // WHERE IT'S SAVED
+        const SizedBox(height: 12),
+        Text(
+          location == null
+              ? 'Sample data: plans are kept until the app closes.'
+              : 'Saved on this computer: $location',
+          style: muted,
+        ),
       ],
     );
   }
@@ -1065,7 +1302,7 @@ class _PlanEditorState extends State<PlanEditor> {
       (key: 'cost', label: 'Cost per course', help: 'Tuition, fees and books', initial: 0),
       (key: 'perTerm', label: 'Courses per term', help: '1 for part-time', initial: 1),
       (key: 'termsPerYear', label: 'Terms per year', help: '2 = spring and fall; 3 adds summer', initial: 2),
-      (key: 'total', label: 'Courses in all', help: 'Leave 0 for no end', initial: 0),
+      (key: 'total', label: 'Courses to finish the degree', help: 'All the courses the program needs; 0 for no end', initial: 0),
     ],
     PlanKind.home => const [
       (key: 'down', label: 'Down payment and closing costs', help: 'Paid in the start month', initial: 0),

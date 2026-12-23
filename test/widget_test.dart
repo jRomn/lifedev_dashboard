@@ -281,6 +281,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Accessible in 2 years'), findsOneWidget);
 
+    // Your numbers: four tiles; change one, and it says so
+    expect(find.text('Your numbers'), findsOneWidget);
+    expect(find.textContaining('In a usual month:'), findsOneWidget);
+    final other = find.text('Other spending a month');
+    await tester.ensureVisible(other);
+    await tester.pumpAndSettle();
+    await tester.tap(other);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('number-field')), '2500');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('\$2,500.00'), findsOneWidget);
+    expect(find.textContaining('Your number · data says'), findsOneWidget);
+    expect(find.textContaining('kept until the app closes'), findsOneWidget);
+
     // Your plan: empty, with the templates as chips
     expect(find.text('Your plan'), findsOneWidget);
     expect(find.text('Next month in detail'), findsNothing);
@@ -352,6 +367,25 @@ void main() {
     expect(back[2].on, isFalse);
     expect(back[2].start, DateTime(2027, 1));
     expect(plansToCsv([]).trim(), planColumns.join(','));
+
+    // The user's own numbers: saved like the Settings tab, and used
+    final numbers = numbersFromCsv(
+      numbersToCsv({'otherSpending': 2500, 'netPay': 3620}),
+    );
+    expect(numbers, {'otherSpending': 2500, 'netPay': 3620});
+    final basis = ForecastBasis(
+      start: DateTime(2026, 12, 24),
+      startBalance: 11526,
+      netPay: 3446.76,
+      lastPayDate: DateTime(2026, 12, 24),
+      essentials: 4257,
+      otherSpending: 4503,
+    );
+    expect(basis.monthlyNet, closeTo(-1866.48, 0.01)); // Going down
+    final mine = basis.withNumbers(numbers);
+    expect(mine.otherSpending, 2500);
+    expect(mine.essentials, 4257); // Not given: from the data
+    expect(mine.monthlyNet, closeTo(483, 0.01)); // 7,240 − 4,257 − 2,500
   });
 
   testWidgets('Cash flow: MTD by default, and each range has its chart', (

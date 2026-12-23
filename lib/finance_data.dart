@@ -982,4 +982,27 @@ class FilePlanStore implements PlanStore {
     await file.parent.create(recursive: true);
     await file.writeAsString(plansToCsv(plans));
   }
+
+  /// The user's forecast numbers: forecast_numbers.csv, next to plans.csv.
+  String get _numbersPath => [
+    File(path).parent.path,
+    'forecast_numbers.csv',
+  ].join(Platform.pathSeparator);
+
+  @override
+  Future<Map<String, double>> loadNumbers() async {
+    final file = File(_numbersPath);
+    if (!await file.exists()) return {};
+    return numbersFromCsv(await file.readAsString());
+  }
+
+  @override
+  Future<void> saveNumbers(Map<String, double> numbers) async {
+    final file = File(_numbersPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsString(numbersToCsv(numbers));
+  }
+
+  @override
+  String get location => path;
 }

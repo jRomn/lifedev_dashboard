@@ -929,6 +929,24 @@ class ForecastBasis {
   final double essentials; // Per month: median of the last 6 complete months
   final double otherSpending; // Per month: median of the last 3 complete months
 
+  /// The same basis with the user's own numbers where given (keys:
+  /// startBalance, netPay, essentials, otherSpending).
+  ForecastBasis withNumbers(Map<String, double> numbers) => ForecastBasis(
+    start: start,
+    startBalance: numbers['startBalance'] ?? startBalance,
+    netPay: numbers['netPay'] ?? netPay,
+    lastPayDate: lastPayDate,
+    essentials: numbers['essentials'] ?? essentials,
+    otherSpending: numbers['otherSpending'] ?? otherSpending,
+  );
+
+  /// Take-home in a usual month: two paychecks.
+  double get monthlyPay => netPay * 2;
+
+  /// What's left in a usual month before any plan: two paychecks minus
+  /// essentials and other spending.
+  double get monthlyNet => monthlyPay - essentials - otherSpending;
+
   /// The pay dates in [month], every 14 days after the last paycheck.
   int paychecksIn(DateTime month) {
     final last = lastPayDate;
@@ -1290,16 +1308,47 @@ List<Plan> plansFromCsv(String text) {
 abstract class PlanStore {
   Future<List<Plan>> load();
   Future<void> save(List<Plan> plans);
+
+  /// The user's own forecast numbers, replacing the ones from the data.
+  Future<Map<String, double>> loadNumbers();
+  Future<void> saveNumbers(Map<String, double> numbers);
+
+  /// Where the plans are saved, to show the user; null when only in memory.
+  String? get location;
 }
+
+/// Numbers as CSV: Name,Value per row, like the Sheet's Settings tab.
+String numbersToCsv(Map<String, double> numbers) => [
+  'Name,Value',
+  for (final e in numbers.entries) '${e.key},${e.value}',
+].join('\n');
+
+Map<String, double> numbersFromCsv(String text) => {
+  for (final line in text.split(RegExp(r'\r?\n')).skip(1))
+    if (line.split(',').length >= 2 &&
+        double.tryParse(line.split(',')[1].trim()) != null)
+      line.split(',')[0].trim(): double.parse(line.split(',')[1].trim()),
+};
 
 /// Plans kept only while the app runs: for sample data and tests.
 class MemoryPlanStore implements PlanStore {
   MemoryPlanStore([List<Plan>? plans]) : _plans = [...?plans];
   List<Plan> _plans;
+  Map<String, double> _numbers = {};
 
   @override
   Future<List<Plan>> load() async => [..._plans];
 
   @override
   Future<void> save(List<Plan> plans) async => _plans = [...plans];
+
+  @override
+  Future<Map<String, double>> loadNumbers() async => {..._numbers};
+
+  @override
+  Future<void> saveNumbers(Map<String, double> numbers) async =>
+      _numbers = {...numbers};
+
+  @override
+  String? get location => null;
 }
