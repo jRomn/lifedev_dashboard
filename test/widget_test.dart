@@ -986,7 +986,7 @@ void main() {
       netPay: 3000,
       lastPayDate: DateTime(2026, 12, 24),
       essentials: 4000,
-      otherSpending: 5000, // +1,000 in a 2-paycheck month (April: +4,000)
+      otherSpending: 1000, // +1,000 in a 2-paycheck month (April: +4,000)
     );
     final months = forecast(basis, months: 12);
     final goals = [
