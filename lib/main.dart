@@ -366,7 +366,7 @@ class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       // [STRUCTURE] The page skeleton
       body: Row(
-        // [LAYOUT] Splits the window: sidebar | line | main area
+        // [LAYOUT] Splits the window: sidebar (with its own edge) | main area
         children: [
           Sidebar(
             selectedIndex: _selectedIndex,
@@ -376,18 +376,6 @@ class _HomeShellState extends State<HomeShell> {
             // [STATE] What to do when the sidebar reports a click:
             onToggleSidebar: () => setState(() => _sidebarOpen = !_sidebarOpen),
             onItemSelected: (index) => setState(() => _selectedIndex = index),
-          ),
-          AnimatedOpacity(
-            // [STYLING] The line fades in and out with the sidebar
-            opacity: _sidebarOpen ? 1.0 : 0.0,
-            duration: const Duration(milliseconds: 250),
-            child: VerticalDivider(
-              width: 1,
-              thickness: 1,
-              indent: 24, // [STYLING] Stops short of the top
-              endIndent: 24, // [STYLING] ...and of the bottom
-              color: Theme.of(context).colorScheme.outlineVariant,
-            ),
           ),
           Expanded(child: screens[_selectedIndex]), // [LAYOUT] Main area
         ],
@@ -419,6 +407,13 @@ class Sidebar extends StatelessWidget {
   final VoidCallback onToggleSidebar; // Runs when the sidebar icon is clicked
   final ValueChanged<int> onItemSelected; // Runs when a menu item is clicked
 
+  // The menu: icon, label, screen index
+  static const _items = [
+    (Icons.home_outlined, 'Overview'),
+    (Icons.waterfall_chart, 'Cash Flow'),
+    (Icons.trending_up, 'Projection'),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme; // [STYLING]
@@ -428,86 +423,113 @@ class Sidebar extends StatelessWidget {
       curve: Curves.easeOutCubic,
       width: open ? openWidth : closedWidth,
       clipBehavior: Clip.hardEdge, // [LAYOUT] Hides content outside the width
-      // [STYLING] The brand color, like the Projection hero
-      decoration: BoxDecoration(color: colors.primary),
-      child: IconTheme.merge(
-        data: IconThemeData(color: colors.onPrimary),
-        child: open ? _openContent(context) : _closedContent(),
+      // [STYLING] A light sidebar with a hairline edge, like fintech web apps
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLowest,
+        border: Border(right: BorderSide(color: colors.outlineVariant)),
       ),
+      child: open ? _openContent(context) : _rail(context),
     );
   }
 
   /// The panel icon that opens and closes the sidebar.
-  Widget _sidebarButton() {
-    return Builder(
-      builder: (context) => IconButton(
-        icon: Icon(
-          // [STYLING] The icon shows what clicking will do
-          open
-              ? Symbols.left_panel_close_rounded
-              : Symbols.left_panel_open_rounded,
-        ),
-        color: Theme.of(context).colorScheme.onPrimary,
-        iconSize: 20,
-        tooltip: open ? 'Close sidebar' : 'Open sidebar',
-        onPressed: onToggleSidebar, // [STATE] Report the click to HomeShell
+  Widget _sidebarButton(BuildContext context) {
+    return IconButton(
+      icon: Icon(
+        // [STYLING] The icon shows what clicking will do
+        open
+            ? Symbols.left_panel_close_rounded
+            : Symbols.left_panel_open_rounded,
       ),
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      iconSize: 20,
+      tooltip: open ? 'Close sidebar' : 'Open sidebar',
+      onPressed: onToggleSidebar, // [STATE] Report the click to HomeShell
     );
   }
 
-  /// Closed: only the sidebar icon, at the top.
-  Widget _closedContent() {
-    return Padding(
-      padding: const EdgeInsets.all(8),
-      child: Align(alignment: Alignment.topCenter, child: _sidebarButton()),
-    );
-  }
-
-  /// One menu item: icon and label; the selected one sits on a light pill
-  /// with a bolder label, the others are slightly quieter.
-  Widget _item(BuildContext context, IconData icon, String label, int index) {
+  /// One menu item. Selected: a soft brand-tinted pill, icon and label in
+  /// the brand color, bolder. Others: quiet, with a light hover. On the
+  /// rail ([label] false) only the icon shows, with a tooltip.
+  Widget _item(BuildContext context, int index, {bool label = true}) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
+    final (icon, name) = _items[index];
     final selected = selectedIndex == index;
-    final color = selected
-        ? colors.onPrimary
-        : colors.onPrimary.withValues(alpha: 0.78);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Material(
-        color: selected
-            ? colors.onPrimary.withValues(alpha: 0.16) // [STYLING] The pill
-            : Colors.transparent,
+    final color = selected ? colors.primary : colors.onSurfaceVariant;
+    final item = Material(
+      color: selected
+          ? colors.primary.withValues(alpha: 0.10) // [STYLING] The pill
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: () => onItemSelected(index),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                Icon(icon, size: 20, color: color),
+        onTap: () => onItemSelected(index),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: label ? 12 : 0,
+            vertical: 10,
+          ),
+          child: Row(
+            mainAxisAlignment: label
+                ? MainAxisAlignment.start
+                : MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 20, color: color),
+              if (label) ...[
                 const SizedBox(width: 12),
                 Text(
-                  label,
-                  style: textTheme.titleSmall?.copyWith(
-                    color: color,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  name,
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: selected ? colors.primary : colors.onSurface,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                   ),
                 ),
               ],
-            ),
+            ],
           ),
         ),
       ),
     );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: label
+          ? item
+          : Tooltip(message: name, preferBelow: false, child: item),
+    );
   }
 
-  /// Open: brand, menu icon, menu items, and user profile.
+  /// Closed: an icon rail — the panel icon, the menu icons, the avatar.
+  Widget _rail(BuildContext context) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      child: Column(
+        children: [
+          _sidebarButton(context),
+          const SizedBox(height: 12),
+          for (var i = 0; i < _items.length; i++) _item(context, i, label: false),
+          const Spacer(),
+          Tooltip(
+            message: userName,
+            child: CircleAvatar(
+              radius: 16,
+              backgroundColor: colors.primary.withValues(alpha: 0.12),
+              foregroundColor: colors.primary,
+              child: Text(initialsOf(userName), style: const TextStyle(fontSize: 12)),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+
+  /// Open: brand, the menu, and the profile at the bottom.
   Widget _openContent(BuildContext context) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    final onBrand = colors.onPrimary;
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
     return OverflowBox(
       // [LAYOUT] Lays out at full width while the sidebar slides
@@ -525,54 +547,58 @@ class Sidebar extends StatelessWidget {
                 Expanded(
                   child: Text(
                     'ROMN',
-                    style: textTheme.headlineSmall?.copyWith(
+                    style: textTheme.titleLarge?.copyWith(
                       fontFamily: 'Michroma',
                       letterSpacing: 4,
-                      color: onBrand,
+                      color: colors.onSurface,
                     ),
                   ),
                 ),
-                _sidebarButton(),
+                _sidebarButton(context),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 20),
 
-            // MENU ITEMS
-            _item(context, Icons.home_outlined, 'Overview', 0),
-            _item(context, Icons.waterfall_chart, 'Cash Flow', 1),
-            _item(context, Icons.trending_up, 'Projection', 2),
+            // THE MENU
+            Padding(
+              padding: const EdgeInsets.only(left: 12, bottom: 6),
+              child: Text('Menu', style: muted),
+            ),
+            for (var i = 0; i < _items.length; i++) _item(context, i),
 
             const Spacer(), // [LAYOUT] Pushes the profile to the bottom
-            Divider(color: onBrand.withValues(alpha: 0.2)),
+            Divider(color: colors.outlineVariant),
+            const SizedBox(height: 4),
 
-            // USER PROFILE
+            // THE PROFILE, compact
             Row(
               children: [
                 CircleAvatar(
-                  backgroundColor: onBrand.withValues(alpha: 0.18),
-                  foregroundColor: onBrand,
-                  child: Text(initialsOf(userName)),
+                  radius: 16,
+                  backgroundColor: colors.primary.withValues(alpha: 0.12),
+                  foregroundColor: colors.primary,
+                  child: Text(
+                    initialsOf(userName),
+                    style: const TextStyle(fontSize: 12),
+                  ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         userName,
-                        style: textTheme.titleSmall?.copyWith(color: onBrand),
-                      ),
-                      Text(
-                        userEmail,
-                        style: textTheme.bodySmall?.copyWith(
-                          color: onBrand.withValues(alpha: 0.75),
+                        style: textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
+                      Text(userEmail, style: muted, overflow: TextOverflow.ellipsis),
                     ],
                   ),
                 ),
-                Icon(Icons.expand_more, color: onBrand),
+                Icon(Icons.unfold_more, size: 18, color: colors.onSurfaceVariant),
               ],
             ),
           ],
