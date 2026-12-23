@@ -301,6 +301,12 @@ class _HomeShellState extends State<HomeShell> {
   FinanceSnapshot?
   _data; // [STATE] Everything the screens show; null while loading
 
+  // Plans entered on the Projection screen: plans.csv in the data folder,
+  // or kept in memory with sample data
+  late final PlanStore _plans = widget.loadFromDisk
+      ? FilePlanStore.inDataFolder()
+      : MemoryPlanStore();
+
   @override
   void initState() {
     super.initState();
@@ -353,7 +359,7 @@ class _HomeShellState extends State<HomeShell> {
     final screens = [
       DashboardScreen(data: data, onReload: _reload),
       CashFlowScreen(data: data, onReload: _reload),
-      ProjectionScreen(data: data, onReload: _reload),
+      ProjectionScreen(data: data, onReload: _reload, plans: _plans),
     ];
 
     return Scaffold(
@@ -766,35 +772,59 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   }
 }
 
-/// Where the month is heading: actual so far plus what's still expected,
-/// ending at the projected balance.
-class ProjectionScreen extends StatelessWidget {
+/// Projection: where Accessible money is heading (the forecast), and the
+/// plans the user enters to see what they'd do to it. Plans are saved as
+/// they change.
+class ProjectionScreen extends StatefulWidget {
   const ProjectionScreen({
     super.key,
     required this.data,
     required this.onReload,
+    required this.plans,
   });
 
   final FinanceSnapshot data; // Everything to display
   final VoidCallback onReload; // Reads the CSV files again
+  final PlanStore plans; // Where the plans are kept
+
+  @override
+  State<ProjectionScreen> createState() => _ProjectionScreenState();
+}
+
+class _ProjectionScreenState extends State<ProjectionScreen> {
+  List<Plan> _plans = const []; // [STATE] The plans entered
+
+  @override
+  void initState() {
+    super.initState();
+    widget.plans.load().then((loaded) {
+      if (mounted) setState(() => _plans = loaded); // [STATE]
+    });
+  }
+
+  /// Replaces the plans and saves them.
+  void _update(List<Plan> plans) {
+    setState(() => _plans = plans); // [STATE]
+    widget.plans.save(plans);
+  }
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    final month = data.projectionMonth;
-    final inProgress =
-        month == DateTime(data.updatedOn.year, data.updatedOn.month);
+    final data = widget.data;
+    final basis = forecastBasis(data);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PageHeader(title: 'Projection', data: data, onReload: onReload),
+          PageHeader(title: 'Projection', data: data, onReload: widget.onReload),
           const SizedBox(height: 4),
           Text(
-            'Where your Accessible money is heading.',
+            'Where your Accessible money is heading, and what your plans '
+            'would do to it.',
             style: textTheme.bodyMedium?.copyWith(
               color: colors.onSurfaceVariant,
             ),
@@ -802,42 +832,431 @@ class ProjectionScreen extends StatelessWidget {
           const SizedBox(height: 24),
 
           // THE FORECAST
-          AppCard(child: ForecastCard(basis: forecastBasis(data))),
-          const SizedBox(height: 32),
+          AppCard(
+            child: ForecastCard(
+              basis: basis,
+              plan: [
+                for (final p in _plans)
+                  if (p.on) ...p.items,
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
 
-          // NEXT MONTH IN DETAIL: the money flow and statement, as before
-          const SectionHeader('Next month in detail'),
-          const SizedBox(height: 4),
-          Text(
-            inProgress
-                ? "${formatMonthLabel(month)} so far, plus what's still expected by month-end."
-                : 'What ${formatMonthLabel(month)} is expected to look like.',
-            style: textTheme.bodyMedium?.copyWith(
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 24),
+          // YOUR PLAN: what the user enters
           AppCard(
-            child: WaterfallChart(
-              steps: cashFlowSteps(
-                data.projection,
-                projected: true,
-                inProgress: inProgress,
+            child: YourPlanCard(
+              plans: _plans,
+              firstMonth: DateTime(
+                data.updatedOn.year,
+                data.updatedOn.month + 1,
               ),
-            ),
-          ),
-          const SizedBox(height: 24),
-          AppCard(
-            child: CashFlowStatement(
-              detail: data.projection,
-              monthStart: month,
-              projected: true,
-              inProgress: inProgress,
-              asOf: inProgress ? data.updatedOn : null,
+              onChanged: _update,
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Your plan: the plans entered, each a row with a switch (counted in the
+/// forecast or not) and a menu to edit or delete it. "+ Add" starts one
+/// from a template.
+class YourPlanCard extends StatelessWidget {
+  const YourPlanCard({
+    super.key,
+    required this.plans,
+    required this.firstMonth,
+    required this.onChanged,
+  });
+
+  final List<Plan> plans;
+  final DateTime firstMonth; // The earliest month a plan can start
+  final ValueChanged<List<Plan>> onChanged; // The new list, to save
+
+  static IconData iconOf(PlanKind kind) => switch (kind) {
+    PlanKind.education => Icons.school_outlined,
+    PlanKind.home => Icons.home_outlined,
+    PlanKind.car => Icons.directions_car_outlined,
+    PlanKind.monthly => Icons.event_repeat_outlined,
+    PlanKind.oneTime => Icons.event_outlined,
+  };
+
+  /// One line on what a plan does: "$5,620 every 6 months from Jan 2027 ·
+  /// 10 courses".
+  static String summaryOf(Plan p) {
+    final from = DateFormat('MMM yyyy').format(p.start);
+    String money(double v) => formatDollars(v.abs());
+    switch (p.kind) {
+      case PlanKind.education:
+        final perTerm = p.value('perTerm', 1).round();
+        final every = 12 ~/ math.max(1, p.value('termsPerYear', 2).round());
+        final total = p.value('total').round();
+        return '${money(p.value('cost') * perTerm)} every $every months from '
+            '$from · $perTerm ${perTerm == 1 ? 'course' : 'courses'} a term'
+            '${total > 0 ? ', $total in all' : ''}';
+      case PlanKind.home:
+        final change = p.value('monthly') - p.value('rent');
+        return '${money(p.value('down'))} down in $from, then '
+            '${change >= 0 ? '+' : '−'}${money(change)} a month vs. rent';
+      case PlanKind.car:
+        final months = p.value('months').round();
+        return '${money(p.value('down'))} down in $from, then '
+            '${money(p.value('monthly'))} a month'
+            '${months > 0 ? ' for $months months' : ''}';
+      case PlanKind.monthly:
+        final months = p.value('months').round();
+        final amount = p.value('amount');
+        return '${amount < 0 ? 'Saves' : 'Costs'} ${money(amount)} a month '
+            'from $from${months > 0 ? ' for $months months' : ''}';
+      case PlanKind.oneTime:
+        final amount = p.value('amount');
+        return '${amount < 0 ? 'Brings in' : 'Costs'} ${money(amount)} in $from';
+    }
+  }
+
+  Future<void> _edit(BuildContext context, PlanKind kind, {int? index}) async {
+    final edited = await showDialog<Plan>(
+      context: context,
+      builder: (_) => PlanEditor(
+        kind: kind,
+        plan: index == null ? null : plans[index],
+        firstMonth: firstMonth,
+      ),
+    );
+    if (edited == null) return;
+    onChanged([
+      for (final (i, p) in plans.indexed) i == index ? edited : p,
+      if (index == null) edited,
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // THE HEADER: title | + Add
+        Row(
+          children: [
+            const CardTitle('Your plan'),
+            const Spacer(),
+            MenuAnchor(
+              menuChildren: [
+                for (final kind in PlanKind.values)
+                  MenuItemButton(
+                    leadingIcon: Icon(iconOf(kind), size: 18),
+                    onPressed: () => _edit(context, kind),
+                    child: Text(kind.label),
+                  ),
+              ],
+              builder: (context, controller, _) => FilledButton.tonalIcon(
+                onPressed: () =>
+                    controller.isOpen ? controller.close() : controller.open(),
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Add'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        // EMPTY: an invitation, with the templates as chips
+        if (plans.isEmpty) ...[
+          Text(
+            'Add a plan to see what it would do to your future: a degree, a '
+            'home, a car, a change in rent, or a one-time cost.',
+            style: muted,
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final kind in PlanKind.values)
+                ActionChip(
+                  avatar: Icon(iconOf(kind), size: 18),
+                  label: Text(kind.label),
+                  onPressed: () => _edit(context, kind),
+                ),
+            ],
+          ),
+        ],
+
+        // THE PLANS: one row each
+        for (final (i, p) in plans.indexed) ...[
+          if (i > 0) const Divider(height: 1),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(iconOf(p.kind)),
+            title: Text(p.name),
+            subtitle: Text(summaryOf(p), style: muted),
+            onTap: () => _edit(context, p.kind, index: i),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Tooltip(
+                  message: p.on ? 'Counted in the forecast' : 'Not counted',
+                  child: Switch(
+                    value: p.on,
+                    onChanged: (on) => onChanged([
+                      for (final (k, q) in plans.indexed)
+                        k == i ? q.copyWith(on: on) : q,
+                    ]),
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'More',
+                  onSelected: (action) => action == 'edit'
+                      ? _edit(context, p.kind, index: i)
+                      : onChanged([
+                          for (final (k, q) in plans.indexed)
+                            if (k != i) q,
+                        ]),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'edit', child: Text('Edit')),
+                    PopupMenuItem(value: 'delete', child: Text('Delete')),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The form for one plan, by template. Every field explains itself; amounts
+/// are whole dollars. Returns the plan on Save, or null on Cancel.
+class PlanEditor extends StatefulWidget {
+  const PlanEditor({
+    super.key,
+    required this.kind,
+    this.plan,
+    required this.firstMonth,
+  });
+
+  final PlanKind kind;
+  final Plan? plan; // Null for a new plan
+  final DateTime firstMonth; // The earliest start month offered
+
+  @override
+  State<PlanEditor> createState() => _PlanEditorState();
+}
+
+/// One number field of the form: its key, label, helper and default.
+typedef _Field = ({String key, String label, String help, double initial});
+
+class _PlanEditorState extends State<PlanEditor> {
+  late final TextEditingController _name;
+  late DateTime _start;
+  late bool _saves; // Monthly change / one-time: money in (true) or out
+  final _numbers = <String, TextEditingController>{};
+  String? _error;
+
+  List<_Field> get _fields => switch (widget.kind) {
+    PlanKind.education => const [
+      (key: 'cost', label: 'Cost per course', help: 'Tuition, fees and books', initial: 0),
+      (key: 'perTerm', label: 'Courses per term', help: '1 for part-time', initial: 1),
+      (key: 'termsPerYear', label: 'Terms per year', help: '2 = spring and fall; 3 adds summer', initial: 2),
+      (key: 'total', label: 'Courses in all', help: 'Leave 0 for no end', initial: 0),
+    ],
+    PlanKind.home => const [
+      (key: 'down', label: 'Down payment and closing costs', help: 'Paid in the start month', initial: 0),
+      (key: 'monthly', label: 'New monthly housing cost', help: 'Mortgage, tax, insurance, HOA', initial: 0),
+      (key: 'rent', label: 'Rent it replaces', help: "Today's rent", initial: 0),
+    ],
+    PlanKind.car => const [
+      (key: 'down', label: 'Down payment', help: 'Paid in the start month', initial: 0),
+      (key: 'monthly', label: 'Monthly payment', help: 'Loan payment', initial: 0),
+      (key: 'months', label: 'Loan term in months', help: 'Leave 0 for no end', initial: 60),
+    ],
+    PlanKind.monthly => const [
+      (key: 'amount', label: 'Amount a month', help: 'A change to your spending', initial: 0),
+      (key: 'months', label: 'For how many months', help: 'Leave 0 for no end', initial: 0),
+    ],
+    PlanKind.oneTime => const [
+      (key: 'amount', label: 'Amount', help: 'Once, in the start month', initial: 0),
+    ],
+  };
+
+  bool get _hasDirection =>
+      widget.kind == PlanKind.monthly || widget.kind == PlanKind.oneTime;
+
+  @override
+  void initState() {
+    super.initState();
+    final plan = widget.plan;
+    _name = TextEditingController(
+      text: plan?.name ?? switch (widget.kind) {
+        PlanKind.education => 'Education',
+        PlanKind.home => 'Buy a home',
+        PlanKind.car => 'Car',
+        PlanKind.monthly => 'Monthly change',
+        PlanKind.oneTime => 'One-time cost',
+      },
+    );
+    _start = plan?.start ?? widget.firstMonth;
+    _saves = (plan?.value('amount') ?? 0) < 0 ||
+        (plan == null && widget.kind == PlanKind.monthly);
+    for (final f in _fields) {
+      final v = plan?.values[f.key] ?? f.initial;
+      final shown = _hasDirection && f.key == 'amount' ? v.abs() : v;
+      _numbers[f.key] = TextEditingController(
+        text: shown == 0 && f.initial == 0 ? '' : shown.round().toString(),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    for (final c in _numbers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _save() {
+    final values = <String, double>{};
+    for (final f in _fields) {
+      final text = _numbers[f.key]!.text.replaceAll(RegExp(r'[\$,\s]'), '');
+      final v = text.isEmpty ? 0.0 : double.tryParse(text);
+      if (v == null || v < 0) {
+        setState(() => _error = '${f.label}: enter a positive number');
+        return;
+      }
+      values[f.key] = v;
+    }
+    final main = values[_fields.first.key] ?? 0;
+    if (main == 0) {
+      setState(() => _error = 'Enter the ${_fields.first.label.toLowerCase()}');
+      return;
+    }
+    if (_hasDirection && _saves) values['amount'] = -values['amount']!;
+    Navigator.pop(
+      context,
+      Plan(
+        name: _name.text.trim().isEmpty ? widget.kind.label : _name.text.trim(),
+        kind: widget.kind,
+        start: _start,
+        values: values,
+        on: widget.plan?.on ?? true,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final months = [
+      for (var i = 0; i < 61; i++)
+        DateTime(widget.firstMonth.year, widget.firstMonth.month + i),
+    ];
+    if (!months.contains(_start)) months.insert(0, _start);
+
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(YourPlanCard.iconOf(widget.kind)),
+          const SizedBox(width: 12),
+          Text(widget.plan == null ? 'Add: ${widget.kind.label}' : 'Edit plan'),
+        ],
+      ),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                key: const ValueKey('plan-name'),
+                controller: _name,
+                decoration: const InputDecoration(labelText: 'Name'),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<DateTime>(
+                key: const ValueKey('plan-start'),
+                initialValue: _start,
+                decoration: InputDecoration(
+                  labelText: widget.kind == PlanKind.oneTime
+                      ? 'Month'
+                      : 'Starts in',
+                ),
+                items: [
+                  for (final m in months)
+                    DropdownMenuItem(
+                      value: m,
+                      child: Text(DateFormat('MMMM yyyy').format(m)),
+                    ),
+                ],
+                onChanged: (m) => setState(() => _start = m ?? _start),
+              ),
+              if (_hasDirection) ...[
+                const SizedBox(height: 16),
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: true,
+                      label: Text(
+                        widget.kind == PlanKind.monthly ? 'Saves' : 'Money in',
+                      ),
+                    ),
+                    ButtonSegment(
+                      value: false,
+                      label: Text(
+                        widget.kind == PlanKind.monthly ? 'Costs more' : 'Costs',
+                      ),
+                    ),
+                  ],
+                  selected: {_saves},
+                  onSelectionChanged: (v) => setState(() => _saves = v.first),
+                ),
+              ],
+              for (final f in _fields) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  key: ValueKey('plan-${f.key}'),
+                  controller: _numbers[f.key],
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: f.label,
+                    helperText: f.help,
+                    prefixText: f.key == 'perTerm' ||
+                            f.key == 'termsPerYear' ||
+                            f.key == 'total' ||
+                            f.key == 'months'
+                        ? null
+                        : '\$ ',
+                  ),
+                  onChanged: (_) => setState(() => _error = null),
+                ),
+              ],
+              if (_error case final error?) ...[
+                const SizedBox(height: 12),
+                Text(
+                  error,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
     );
   }
 }
@@ -1237,6 +1656,8 @@ class ForecastChart extends StatelessWidget {
           lineTouchData: LineTouchData(
             touchTooltipData: LineTouchTooltipData(
               getTooltipColor: (_) => tooltipColor(context),
+              fitInsideHorizontally: true, // [LAYOUT] Never cut at an edge
+              fitInsideVertically: true,
               getTooltipItems: (touched) => [
                 for (final (k, s) in touched.indexed)
                   () {
@@ -3978,6 +4399,8 @@ class NetWorthTrend extends StatelessWidget {
             ],
             touchTooltipData: LineTouchTooltipData(
               getTooltipColor: (_) => tooltipColor(context),
+              fitInsideHorizontally: true, // [LAYOUT] Never cut at an edge
+              fitInsideVertically: true,
               getTooltipItems: (touched) => [
                 // Two lines meet where the estimate ends: one card only
                 for (final (k, s) in touched.indexed)

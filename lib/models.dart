@@ -3,6 +3,8 @@
 // Screens display these; the data layer (finance_data.dart) builds them.
 // ============================================================
 
+import 'dart:math' as math; // max(), for plan counts
+
 /// The last [count] items of a list, at least one: lastN([1,2,3,4], 2) → [3, 4].
 List<T> lastN<T>(List<T> items, int count) {
   if (items.isEmpty) return [];
@@ -1074,4 +1076,230 @@ class ForecastSummary {
       sixMonths: reached(6),
     );
   }
+}
+
+// ============================================================
+// PLANS: what the user enters on the Projection screen. Each plan comes
+// from a template and becomes one or more forecast items. Saved one plan
+// per row, the same shape a "Plans" tab in the Sheet would have.
+// ============================================================
+
+/// The templates a plan starts from.
+enum PlanKind {
+  education('Education'),
+  home('Home'),
+  car('Car'),
+  monthly('Monthly change'),
+  oneTime('One-time');
+
+  const PlanKind(this.label);
+  final String label;
+
+  static PlanKind? parse(String text) {
+    for (final k in values) {
+      if (k.name == text || k.label.toLowerCase() == text.toLowerCase()) {
+        return k;
+      }
+    }
+    return null;
+  }
+}
+
+/// One plan: a template, its start month, and the numbers the user
+/// entered. Its [items] are what the forecast uses.
+///
+/// Values by kind (amounts in dollars):
+/// - education: cost (per course), perTerm (courses), termsPerYear, total
+///   (courses in all)
+/// - home: down (down payment and closing costs), monthly (new housing cost),
+///   rent (today's rent, which it replaces)
+/// - car: down, monthly (payment), months (loan term)
+/// - monthly: amount (+ costs more, − saves), months (0 = with no end)
+/// - oneTime: amount (+ a cost, − money in)
+class Plan {
+  const Plan({
+    required this.name,
+    required this.kind,
+    required this.start,
+    required this.values,
+    this.on = true,
+  });
+
+  final String name; // "Master's class"
+  final PlanKind kind;
+  final DateTime start; // The first month
+  final Map<String, double> values;
+  final bool on; // Switched on: counted in the forecast
+
+  double value(String key, [double fallback = 0]) => values[key] ?? fallback;
+
+  Plan copyWith({
+    String? name,
+    DateTime? start,
+    Map<String, double>? values,
+    bool? on,
+  }) => Plan(
+    name: name ?? this.name,
+    kind: kind,
+    start: start ?? this.start,
+    values: values ?? this.values,
+    on: on ?? this.on,
+  );
+
+  /// What the plan does to the forecast.
+  List<PlanItem> get items {
+    switch (kind) {
+      case PlanKind.education:
+        final perTerm = math.max(1, value('perTerm', 1).round());
+        final termsPerYear = math.max(1, value('termsPerYear', 2).round());
+        final total = value('total');
+        return [
+          PlanItem(
+            label: name,
+            amount: value('cost') * perTerm,
+            start: start,
+            every: 12 ~/ termsPerYear,
+            times: total > 0 ? (total / perTerm).ceil() : null,
+          ),
+        ];
+      case PlanKind.home:
+        return [
+          if (value('down') != 0)
+            PlanItem(label: '$name: down payment', amount: value('down'), start: start),
+          if (value('monthly') - value('rent') != 0)
+            PlanItem(
+              label: '$name: monthly',
+              amount: value('monthly') - value('rent'),
+              start: start,
+              every: 1,
+            ),
+        ];
+      case PlanKind.car:
+        final months = value('months').round();
+        return [
+          if (value('down') != 0)
+            PlanItem(label: '$name: down payment', amount: value('down'), start: start),
+          if (value('monthly') != 0)
+            PlanItem(
+              label: '$name: payment',
+              amount: value('monthly'),
+              start: start,
+              every: 1,
+              times: months > 0 ? months : null,
+            ),
+        ];
+      case PlanKind.monthly:
+        final months = value('months').round();
+        return [
+          PlanItem(
+            label: name,
+            amount: value('amount'),
+            start: start,
+            every: 1,
+            times: months > 0 ? months : null,
+          ),
+        ];
+      case PlanKind.oneTime:
+        return [PlanItem(label: name, amount: value('amount'), start: start)];
+    }
+  }
+}
+
+/// The saved file's columns, in order.
+const planColumns = ['Name', 'Kind', 'On', 'Start', 'Values'];
+
+/// Plans as CSV text: a header, then one row per plan. Values are
+/// "key=number" pairs separated by semicolons: cost=5620;perTerm=1.
+String plansToCsv(List<Plan> plans) {
+  String cell(String s) =>
+      s.contains(RegExp('[",\n]')) ? '"${s.replaceAll('"', '""')}"' : s;
+  final rows = [
+    planColumns.join(','),
+    for (final p in plans)
+      [
+        cell(p.name),
+        p.kind.name,
+        p.on ? 'yes' : 'no',
+        '${p.start.year}-${p.start.month.toString().padLeft(2, '0')}',
+        cell([for (final e in p.values.entries) '${e.key}=${e.value}'].join(';')),
+      ].join(','),
+  ];
+  return '${rows.join('\n')}\n';
+}
+
+/// Plans from CSV text; rows that can't be read are skipped.
+List<Plan> plansFromCsv(String text) {
+  List<String> split(String line) {
+    final cells = <String>[];
+    final b = StringBuffer();
+    var quoted = false;
+    for (var i = 0; i < line.length; i++) {
+      final c = line[i];
+      if (quoted) {
+        if (c == '"' && i + 1 < line.length && line[i + 1] == '"') {
+          b.write('"');
+          i++;
+        } else if (c == '"') {
+          quoted = false;
+        } else {
+          b.write(c);
+        }
+      } else if (c == '"') {
+        quoted = true;
+      } else if (c == ',') {
+        cells.add(b.toString());
+        b.clear();
+      } else {
+        b.write(c);
+      }
+    }
+    cells.add(b.toString());
+    return cells;
+  }
+
+  final plans = <Plan>[];
+  final lines = text.split(RegExp(r'\r?\n')).where((l) => l.trim().isNotEmpty);
+  for (final line in lines.skip(1)) {
+    final c = split(line);
+    if (c.length < 5) continue;
+    final kind = PlanKind.parse(c[1].trim());
+    final ym = c[3].trim().split('-');
+    final year = ym.isNotEmpty ? int.tryParse(ym[0]) : null;
+    final month = ym.length > 1 ? int.tryParse(ym[1]) : null;
+    if (kind == null || year == null || month == null) continue;
+    final values = <String, double>{
+      for (final pair in c[4].split(';'))
+        if (pair.contains('='))
+          pair.split('=')[0].trim():
+              double.tryParse(pair.split('=')[1].trim()) ?? 0,
+    };
+    plans.add(
+      Plan(
+        name: c[0].trim(),
+        kind: kind,
+        on: c[2].trim().toLowerCase() != 'no',
+        start: DateTime(year, month),
+        values: values,
+      ),
+    );
+  }
+  return plans;
+}
+
+/// Where plans are kept between visits.
+abstract class PlanStore {
+  Future<List<Plan>> load();
+  Future<void> save(List<Plan> plans);
+}
+
+/// Plans kept only while the app runs: for sample data and tests.
+class MemoryPlanStore implements PlanStore {
+  MemoryPlanStore([List<Plan>? plans]) : _plans = [...?plans];
+  List<Plan> _plans;
+
+  @override
+  Future<List<Plan>> load() async => [..._plans];
+
+  @override
+  Future<void> save(List<Plan> plans) async => _plans = [...plans];
 }

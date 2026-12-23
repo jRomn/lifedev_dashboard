@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart'
     show ColoredBox, SingleChildScrollView, ValueKey;
 import 'package:material_ui/material_ui.dart'
-    show ChoiceChip, DropdownButton, MaterialApp, Scaffold, SegmentedButton, TextButton;
+    show ActionChip, ChoiceChip, DropdownButton, MaterialApp, Scaffold, SegmentedButton, Switch, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -263,26 +263,15 @@ void main() {
     expect(find.textContaining('As of'), findsNothing);
   });
 
-  testWidgets('Projection has its own screen', (tester) async {
+  testWidgets('Projection: the forecast, then your plan', (tester) async {
     await pumpApp(tester);
     await openScreen(tester, 'Projection');
 
-    // The sample projects the next month (December): "projected".
-    expect(find.text('Statement · projected'), findsOneWidget);
-    expect(find.textContaining('Starting balance'), findsOneWidget);
-    expect(find.textContaining('Available balance'), findsOneWidget);
-    expect(find.text('Expected expenses'), findsOneWidget);
-    expect(find.textContaining('Auto loan'), findsOneWidget);
-    expect(find.textContaining('\$22,815.10 owed on Nov 27'), findsOneWidget);
-    expect(find.textContaining('Projected, Dec 31'), findsOneWidget);
-
     // The forecast on top: chart, milestones in words, range pills
-    expect(find.text('Where your Accessible money is heading.'), findsOneWidget);
     expect(find.byType(ForecastChart), findsOneWidget);
     expect(find.text('Tightest month'), findsOneWidget);
     expect(find.text('Safety net at 3 months'), findsOneWidget);
     expect(find.text('Safety net at 6 months'), findsOneWidget);
-    expect(find.textContaining('12 months'), findsWidgets);
     await tester.tap(
       find.descendant(
         of: find.byKey(const ValueKey('forecast-range')),
@@ -291,9 +280,79 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('Accessible in 2 years'), findsOneWidget);
-    expect(find.text('Next month in detail'), findsOneWidget);
+
+    // Your plan: empty, with the templates as chips
+    expect(find.text('Your plan'), findsOneWidget);
+    expect(find.text('Next month in detail'), findsNothing);
+    expect(find.byType(ActionChip), findsNWidgets(5));
+    expect(find.text('With your plan'), findsNothing);
+
+    // Add a monthly saving of $700
+    final chip = find.widgetWithText(ActionChip, 'Monthly change');
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('plan-name')), 'Cuts');
+    await tester.enterText(find.byKey(const ValueKey('plan-amount')), '700');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    // A row with its switch, and the forecast's second line
+    expect(find.text('Cuts'), findsOneWidget);
+    expect(find.textContaining('Saves \$700.00 a month'), findsOneWidget);
+    expect(find.byType(Switch), findsOneWidget);
+    expect(find.text('With your plan'), findsOneWidget);
+
+    // Switched off: not counted
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(find.text('With your plan'), findsNothing);
   });
 
+  test('Plans: items by template, and saved as CSV', () {
+    final course = Plan(
+      name: "Master's class",
+      kind: PlanKind.education,
+      start: DateTime(2027, 1),
+      values: {'cost': 5620, 'perTerm': 1, 'termsPerYear': 2, 'total': 10},
+    );
+    final item = course.items.single;
+    expect(item.amount, 5620);
+    expect(item.every, 6);
+    expect(item.times, 10);
+
+    final home = Plan(
+      name: 'Home',
+      kind: PlanKind.home,
+      start: DateTime(2028, 6),
+      values: {'down': 30000, 'monthly': 2900, 'rent': 2440},
+    );
+    expect(home.items.length, 2);
+    expect(home.items[0].amount, 30000); // Once
+    expect(home.items[1].amount, 460); // Every month: 2,900 − 2,440
+    expect(home.items[1].every, 1);
+
+    final saving = Plan(
+      name: 'Cuts, rent',
+      kind: PlanKind.monthly,
+      start: DateTime(2027, 1),
+      values: {'amount': -700, 'months': 0},
+      on: false,
+    );
+    expect(saving.items.single.times, isNull); // No end
+
+    // Saved and read back, a name with a comma included
+    final back = plansFromCsv(plansToCsv([course, home, saving]));
+    expect(back.length, 3);
+    expect(back[0].name, "Master's class");
+    expect(back[0].values['total'], 10);
+    expect(back[1].kind, PlanKind.home);
+    expect(back[2].name, 'Cuts, rent');
+    expect(back[2].on, isFalse);
+    expect(back[2].start, DateTime(2027, 1));
+    expect(plansToCsv([]).trim(), planColumns.join(','));
+  });
 
   testWidgets('Cash flow: MTD by default, and each range has its chart', (
     tester,

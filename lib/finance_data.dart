@@ -956,3 +956,30 @@ FinanceSnapshot buildSnapshot(
     notices: problems,
   );
 }
+
+/// Plans saved as plans.csv in the data folder: outside Git and private,
+/// in the same shape a "Plans" tab in the Sheet would have.
+class FilePlanStore implements PlanStore {
+  FilePlanStore(this.path);
+
+  /// plans.csv in the app's data folder.
+  factory FilePlanStore.inDataFolder() => FilePlanStore(
+    [defaultDataFolder(), 'plans.csv'].join(Platform.pathSeparator),
+  );
+
+  final String path;
+
+  @override
+  Future<List<Plan>> load() async {
+    final file = File(path);
+    if (!await file.exists()) return [];
+    return plansFromCsv(await file.readAsString());
+  }
+
+  @override
+  Future<void> save(List<Plan> plans) async {
+    final file = File(path);
+    await file.parent.create(recursive: true);
+    await file.writeAsString(plansToCsv(plans));
+  }
+}
