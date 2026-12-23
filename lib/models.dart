@@ -1501,6 +1501,11 @@ abstract class PlanStore {
   Future<Tracking?> loadTracking();
   Future<void> saveTracking(Tracking? tracking);
 
+  /// The goals in priority order; null when never saved (start with the
+  /// safety nets).
+  Future<List<Goal>?> loadGoals();
+  Future<void> saveGoals(List<Goal> goals);
+
   /// The user's own forecast numbers, replacing the ones from the data.
   Future<Map<String, double>> loadNumbers();
   Future<void> saveNumbers(Map<String, double> numbers);
@@ -1528,6 +1533,13 @@ class MemoryPlanStore implements PlanStore {
   List<Plan> _plans;
   Map<String, double> _numbers = {};
   Tracking? _tracking;
+  List<Goal>? _goals;
+
+  @override
+  Future<List<Goal>?> loadGoals() async => _goals == null ? null : [..._goals!];
+
+  @override
+  Future<void> saveGoals(List<Goal> goals) async => _goals = [...goals];
 
   @override
   Future<Tracking?> loadTracking() async => _tracking;
@@ -1550,4 +1562,139 @@ class MemoryPlanStore implements PlanStore {
 
   @override
   String? get location => null;
+}
+
+// ============================================================
+// GOALS: a target amount by a date, in priority order. Accessible money
+// fills the first goal, then the next (like sinking funds), so a goal is
+// reached when the forecast passes its goal plus every goal before it.
+// ============================================================
+
+/// One goal: an amount to have set aside by a month.
+class Goal {
+  const Goal({required this.name, required this.target, required this.by});
+
+  final String name; // "Summer class"
+  final double target; // This goal's own amount (its bucket)
+  final DateTime by; // The month it's needed
+
+  Goal copyWith({String? name, double? target, DateTime? by}) => Goal(
+    name: name ?? this.name,
+    target: target ?? this.target,
+    by: by ?? this.by,
+  );
+}
+
+/// How a goal stands against the forecast.
+class GoalStatus {
+  const GoalStatus({
+    required this.goal,
+    required this.cumulative,
+    required this.progress,
+    required this.monthly,
+    required this.reached,
+    required this.shortBy,
+  });
+
+  final Goal goal;
+  final double cumulative; // This goal plus every goal before it
+  final double progress; // 0–1: how much of it Accessible covers today
+  final double monthly; // What it needs a month from now to its date
+  final DateTime? reached; // First month the forecast covers it; null = not
+  final double shortBy; // At its date: how much is missing (0 = on track)
+
+  bool get onTrack => shortBy <= 0;
+}
+
+/// Each goal against the forecast [months], in priority order.
+List<GoalStatus> goalStatuses(
+  List<Goal> goals,
+  double startBalance,
+  List<ForecastMonth> months,
+) {
+  final result = <GoalStatus>[];
+  var before = 0.0;
+  for (final g in goals) {
+    final cumulative = before + g.target;
+    final progress = g.target <= 0
+        ? 1.0
+        : ((startBalance - before) / g.target).clamp(0.0, 1.0).toDouble();
+    DateTime? reached;
+    if (startBalance >= cumulative) {
+      reached = months.isEmpty ? g.by : months.first.month;
+    } else {
+      for (final m in months) {
+        if (m.balance >= cumulative) {
+          reached = m.month;
+          break;
+        }
+      }
+    }
+    final atDate = months
+        .where((m) => !m.month.isAfter(g.by))
+        .lastOrNull;
+    final balanceAtDate = atDate?.balance ?? startBalance;
+    final monthsLeft = months.where((m) => !m.month.isAfter(g.by)).length;
+    final missing = math.max(0.0, cumulative - startBalance);
+    result.add(
+      GoalStatus(
+        goal: g,
+        cumulative: cumulative,
+        progress: progress,
+        monthly: monthsLeft > 0 ? missing / monthsLeft : missing,
+        reached: reached,
+        shortBy: math.max(0.0, cumulative - balanceAtDate),
+      ),
+    );
+    before = cumulative;
+  }
+  return result;
+}
+
+/// The goals to start with: the safety nets, as the agreement puts
+/// Protect first. Goal 2 is the next 3 months on top of goal 1.
+List<Goal> starterGoals(double essentials, DateTime today) => [
+  Goal(
+    name: 'Safety net: 3 months',
+    target: (essentials * 3).roundToDouble(),
+    by: DateTime(today.year, today.month + 6),
+  ),
+  Goal(
+    name: 'Safety net: to 6 months',
+    target: (essentials * 3).roundToDouble(),
+    by: DateTime(today.year, today.month + 18),
+  ),
+];
+
+/// Goals as CSV: Name,Target,By (YYYY-MM), in priority order.
+String goalsToCsv(List<Goal> goals) {
+  String cell(String s) =>
+      s.contains(RegExp('[",\n]')) ? '"${s.replaceAll('"', '""')}"' : s;
+  return [
+    'Name,Target,By',
+    for (final g in goals)
+      '${cell(g.name)},${g.target},${g.by.year}-${g.by.month.toString().padLeft(2, '0')}',
+  ].join('\n');
+}
+
+List<Goal> goalsFromCsv(String text) {
+  final goals = <Goal>[];
+  for (final line in text.split(RegExp(r'\r?\n')).skip(1)) {
+    if (line.trim().isEmpty) continue;
+    // The name may be quoted; the last two cells are plain
+    final lastComma = line.lastIndexOf(',');
+    final midComma = line.lastIndexOf(',', lastComma - 1);
+    if (midComma <= 0) continue;
+    var name = line.substring(0, midComma).trim();
+    if (name.startsWith('"') && name.endsWith('"')) {
+      name = name.substring(1, name.length - 1).replaceAll('""', '"');
+    }
+    final target = double.tryParse(line.substring(midComma + 1, lastComma));
+    final ym = line.substring(lastComma + 1).trim().split('-');
+    final y = int.tryParse(ym[0]);
+    final m = ym.length > 1 ? int.tryParse(ym[1]) : null;
+    if (target == null || y == null || m == null) continue;
+    goals.add(Goal(name: name, target: target, by: DateTime(y, m)));
+  }
+  return goals;
 }

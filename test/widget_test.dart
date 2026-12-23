@@ -306,6 +306,20 @@ void main() {
     expect(find.textContaining('Your number · data says'), findsOneWidget);
     expect(find.textContaining('kept until the app closes'), findsOneWidget);
 
+    // Goals: add one, and it gets a verdict
+    expect(find.text('Goals'), findsOneWidget);
+    final addGoal = find.text('Add goal');
+    await tester.ensureVisible(addGoal);
+    await tester.pumpAndSettle();
+    await tester.tap(addGoal);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('goal-name')), 'Summer class');
+    await tester.enterText(find.byKey(const ValueKey('goal-target')), '5620');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Summer class'), findsOneWidget);
+    expect(find.textContaining('a month'), findsWidgets);
+
     // Expected vs. actual: start tracking today's forecast
     expect(find.text('Expected vs. actual'), findsOneWidget);
     final start = find.text('Start tracking');
@@ -963,6 +977,57 @@ void main() {
     expect(back.started, DateTime(2026, 12, 23));
     expect(back.expected, t.expected);
     expect(trackingFromCsv('nonsense'), isNull);
+  });
+
+  test('Goals: in priority order, against the forecast', () {
+    final basis = ForecastBasis(
+      start: DateTime(2026, 12, 24),
+      startBalance: 11000,
+      netPay: 3000,
+      lastPayDate: DateTime(2026, 12, 24),
+      essentials: 4000,
+      otherSpending: 5000, // +1,000 in a 2-paycheck month (April: +4,000)
+    );
+    final months = forecast(basis, months: 12);
+    final goals = [
+      Goal(name: 'Safety net', target: 12000, by: DateTime(2027, 3)),
+      Goal(name: 'Class', target: 5620, by: DateTime(2027, 5)),
+    ];
+    final st = goalStatuses(goals, 11000, months);
+
+    // Goal 1: 11,000 of 12,000 today; 12,000 in January → on track
+    expect(st[0].progress, closeTo(11000 / 12000, 0.0001));
+    expect(st[0].reached, DateTime(2027, 1));
+    expect(st[0].onTrack, isTrue);
+    expect(st[0].monthly, closeTo(1000 / 3, 0.01)); // 3 months to March
+
+    // Goal 2 comes on top: 17,620 in all. By May the forecast has
+    // 11,000 + 1,000 × 4 + 4,000 (April) = 19,000 → on track
+    expect(st[1].cumulative, 17620);
+    expect(st[1].progress, 0); // Accessible today all goes to goal 1
+    expect(st[1].onTrack, isTrue);
+
+    // A goal too soon: short at its date
+    final soon = goalStatuses(
+      [Goal(name: 'Big', target: 20000, by: DateTime(2027, 2))],
+      11000,
+      months,
+    ).single;
+    expect(soon.onTrack, isFalse);
+    expect(soon.shortBy, 20000 - 13000);
+
+    // Saved and read back, a quoted name included
+    final back = goalsFromCsv(
+      goalsToCsv([...goals, Goal(name: 'Trip, Japan', target: 4000, by: DateTime(2028, 4))]),
+    );
+    expect(back.length, 3);
+    expect(back[2].name, 'Trip, Japan');
+    expect(back[2].by, DateTime(2028, 4));
+    expect(back[1].target, 5620);
+
+    // The starting goals: the two safety nets
+    final starters = starterGoals(4000, DateTime(2026, 12, 24));
+    expect(starters.map((g) => g.target), [12000, 12000]);
   });
 
   test('Trend scale: round steps of 1, 2 or 5', () {

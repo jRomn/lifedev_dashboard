@@ -796,6 +796,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
   List<Plan> _plans = const []; // [STATE] The plans entered
   Map<String, double> _numbers = const {}; // [STATE] The user's own numbers
   Tracking? _tracking; // [STATE] The saved forecast being tracked
+  List<Goal>? _goals; // [STATE] Goals in priority order; null = never saved
 
   @override
   void initState() {
@@ -809,6 +810,15 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     widget.plans.loadTracking().then((loaded) {
       if (mounted) setState(() => _tracking = loaded); // [STATE]
     });
+    widget.plans.loadGoals().then((loaded) {
+      if (mounted && loaded != null) setState(() => _goals = loaded); // [STATE]
+    });
+  }
+
+  /// Replaces the goals and saves them.
+  void _updateGoals(List<Goal> goals) {
+    setState(() => _goals = goals); // [STATE]
+    widget.plans.saveGoals(goals);
   }
 
   /// Starts (a saved forecast) or stops (null) tracking, and saves it.
@@ -837,6 +847,34 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     final basedOn = (_numbers['basedOn'] ?? 3).round(); // 1, 3 or 6 months
     final fromData = forecastBasis(data, months: basedOn);
     final basis = fromData.withNumbers(_numbers);
+    final planItems = [
+      for (final p in _plans)
+        if (p.on) ...p.items,
+    ];
+
+    // Goals: saved, or the safety nets to start with
+    final goals = _goals ??
+        (basis.essentials > 0
+            ? starterGoals(basis.essentials, data.updatedOn)
+            : const <Goal>[]);
+    final latestBy = goals.fold<DateTime>(
+      data.updatedOn,
+      (a, g) => g.by.isAfter(a) ? g.by : a,
+    );
+    final horizon = math.min(
+      120,
+      math.max(
+        12,
+        (latestBy.year - data.updatedOn.year) * 12 +
+            latestBy.month -
+            data.updatedOn.month,
+      ),
+    );
+    final statuses = goalStatuses(
+      goals,
+      basis.startBalance,
+      forecast(basis, plan: planItems, months: horizon),
+    );
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
@@ -877,6 +915,17 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                 for (final p in _plans)
                   if (p.on) (p.start, YourPlanCard.markerOf(p)),
               ],
+              goals: statuses,
+            ),
+          ),
+          const SizedBox(height: 24),
+
+          // GOALS: where the money should get to, in priority order
+          AppCard(
+            child: GoalsCard(
+              statuses: statuses,
+              firstMonth: DateTime(data.updatedOn.year, data.updatedOn.month + 1),
+              onChanged: _updateGoals,
             ),
           ),
           const SizedBox(height: 24),
@@ -998,6 +1047,290 @@ class _NumberDialogState extends State<NumberDialog> {
           ),
           child: const Text('Save'),
         ),
+      ],
+    );
+  }
+}
+
+/// Goals in priority order: each with its amount and date, how much of it
+/// Accessible covers today, what it needs a month, and whether the
+/// forecast gets there in time. "+ Add goal"; each row can be edited,
+/// moved up or down, or deleted.
+class GoalsCard extends StatelessWidget {
+  const GoalsCard({
+    super.key,
+    required this.statuses,
+    required this.firstMonth,
+    required this.onChanged,
+  });
+
+  final List<GoalStatus> statuses;
+  final DateTime firstMonth; // The earliest date a goal can have
+  final ValueChanged<List<Goal>> onChanged; // The new list, to save
+
+  List<Goal> get _goals => [for (final s in statuses) s.goal];
+
+  Future<void> _edit(BuildContext context, {int? index}) async {
+    final edited = await showDialog<Goal>(
+      context: context,
+      builder: (_) => GoalEditor(
+        goal: index == null ? null : _goals[index],
+        firstMonth: firstMonth,
+      ),
+    );
+    if (edited == null) return;
+    onChanged([
+      for (final (i, g) in _goals.indexed) i == index ? edited : g,
+      if (index == null) edited,
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final tabular = const [FontFeature.tabularFigures()];
+    final monthFormat = DateFormat('MMM yyyy');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const CardTitle('Goals'),
+            const Spacer(),
+            FilledButton.tonalIcon(
+              onPressed: () => _edit(context),
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Add goal'),
+            ),
+          ],
+        ),
+        Text(
+          'In priority order: Accessible money fills the first, then the next',
+          style: muted,
+        ),
+        const SizedBox(height: 8),
+        if (statuses.isEmpty)
+          Text('Add a goal: an amount you want set aside by a date.', style: muted),
+        for (final (i, st) in statuses.indexed) ...[
+          const Divider(height: 1),
+          InkWell(
+            onTap: () => _edit(context, index: i),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 24,
+                    child: Text('${i + 1}', style: muted),
+                  ),
+                  // Name, amount and date, progress
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(st.goal.name, style: textTheme.titleSmall),
+                        Text(
+                          '${formatDollars(st.goal.target)} by ${monthFormat.format(st.goal.by)}'
+                          '${st.cumulative != st.goal.target ? ' · ${formatDollars(st.cumulative)} with the goals above' : ''}',
+                          style: muted?.copyWith(fontFeatures: tabular),
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: LinearProgressIndicator(
+                            value: st.progress,
+                            minHeight: 6,
+                            backgroundColor: colors.surfaceContainerHigh,
+                            color: st.onTrack ? palette.good : palette.watch,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  // What it needs a month
+                  SizedBox(
+                    width: 120,
+                    child: Text(
+                      '${formatDollars(st.monthly)} a month',
+                      style: muted?.copyWith(fontFeatures: tabular),
+                      textAlign: TextAlign.right,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  // The verdict
+                  SizedBox(
+                    width: 150,
+                    child: Text(
+                      st.onTrack
+                          ? 'On track · ${st.reached == null ? '' : monthFormat.format(st.reached!)}'
+                          : st.reached == null
+                          ? 'Short by ${formatDollars(st.shortBy)}'
+                          : 'Reached ${monthFormat.format(st.reached!)}',
+                      style: textTheme.labelLarge?.copyWith(
+                        color: st.onTrack
+                            ? palette.good
+                            : st.reached == null
+                            ? palette.watch
+                            : palette.bad,
+                      ),
+                      textAlign: TextAlign.right,
+                    ),
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: 'More',
+                    onSelected: (action) {
+                      final list = [..._goals];
+                      switch (action) {
+                        case 'edit':
+                          _edit(context, index: i);
+                          return;
+                        case 'up' when i > 0:
+                          list.insert(i - 1, list.removeAt(i));
+                        case 'down' when i < list.length - 1:
+                          list.insert(i + 1, list.removeAt(i));
+                        case 'delete':
+                          list.removeAt(i);
+                        default:
+                          return;
+                      }
+                      onChanged(list);
+                    },
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                      if (i > 0)
+                        const PopupMenuItem(value: 'up', child: Text('Move up')),
+                      if (i < statuses.length - 1)
+                        const PopupMenuItem(value: 'down', child: Text('Move down')),
+                      const PopupMenuItem(value: 'delete', child: Text('Delete')),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The form for one goal: name, amount, and by when.
+class GoalEditor extends StatefulWidget {
+  const GoalEditor({super.key, this.goal, required this.firstMonth});
+
+  final Goal? goal; // Null for a new goal
+  final DateTime firstMonth;
+
+  @override
+  State<GoalEditor> createState() => _GoalEditorState();
+}
+
+class _GoalEditorState extends State<GoalEditor> {
+  late final TextEditingController _name = TextEditingController(
+    text: widget.goal?.name ?? '',
+  );
+  late final TextEditingController _target = TextEditingController(
+    text: widget.goal == null ? '' : widget.goal!.target.round().toString(),
+  );
+  late DateTime _by =
+      widget.goal?.by ??
+      DateTime(widget.firstMonth.year, widget.firstMonth.month + 11);
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _target.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final target = double.tryParse(
+      _target.text.replaceAll(RegExp(r'[\$,\s]'), ''),
+    );
+    if (_name.text.trim().isEmpty) {
+      setState(() => _error = 'Give the goal a name');
+      return;
+    }
+    if (target == null || target <= 0) {
+      setState(() => _error = 'Enter the amount');
+      return;
+    }
+    Navigator.pop(
+      context,
+      Goal(name: _name.text.trim(), target: target, by: _by),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final months = [
+      for (var i = 0; i < 120; i++)
+        DateTime(widget.firstMonth.year, widget.firstMonth.month + i),
+    ];
+    if (!months.contains(_by)) months.insert(0, _by);
+
+    return AlertDialog(
+      title: Text(widget.goal == null ? 'Add goal' : 'Edit goal'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const ValueKey('goal-name'),
+              controller: _name,
+              decoration: const InputDecoration(
+                labelText: 'Name',
+                hintText: 'Down payment',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('goal-target'),
+              controller: _target,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Amount',
+                prefixText: '\$ ',
+                helperText: 'This goal alone; the ones above it are added',
+              ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<DateTime>(
+              initialValue: _by,
+              decoration: const InputDecoration(labelText: 'By'),
+              items: [
+                for (final m in months)
+                  DropdownMenuItem(
+                    value: m,
+                    child: Text(DateFormat('MMMM yyyy').format(m)),
+                  ),
+              ],
+              onChanged: (m) => setState(() => _by = m ?? _by),
+            ),
+            if (_error case final error?) ...[
+              const SizedBox(height: 12),
+              Text(
+                error,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
       ],
     );
   }
@@ -1734,9 +2067,11 @@ class ForecastCard extends StatefulWidget {
     required this.onBasedOnChanged,
     this.plan = const [],
     this.events = const [],
+    this.goals = const [],
   });
 
   final List<(DateTime, String)> events; // Where each plan starts: "+8% pay"
+  final List<GoalStatus> goals; // Flagged on the chart at their date
   final ForecastBasis basis; // What the forecast runs on (with your numbers)
   final ForecastBasis fromData; // The same, from your data only
   final Map<String, double> numbers; // Your own numbers, by key
@@ -1901,6 +2236,7 @@ class _ForecastCardState extends State<ForecastCard> {
                     asIs: asIs,
                     withPlan: withPlan,
                     events: widget.events,
+                    goals: widget.goals,
                     lowest: summary.lowest,
                     threeMonths: summary.threeMonths,
                     sixMonths: summary.sixMonths,
@@ -2317,9 +2653,11 @@ class ForecastChart extends StatelessWidget {
     this.threeMonths,
     this.sixMonths,
     this.events = const [],
+    this.goals = const [],
   });
 
   final List<(DateTime, String)> events; // Plan starts, marked on the line
+  final List<GoalStatus> goals; // Flags: each goal's amount at its date
   final ForecastBasis basis;
   final List<ForecastMonth> asIs;
   final List<ForecastMonth>? withPlan;
@@ -2339,7 +2677,18 @@ class ForecastChart extends StatelessWidget {
       for (final m in f) m.balance,
     ];
     final main = withPlan ?? asIs;
-    final values = [...line(asIs), if (withPlan != null) ...line(withPlan!)];
+    // Goals within the range: a flag at their total amount on their date
+    final flags = [
+      for (final g in goals)
+        if (main.indexWhere((m) => m.month == g.goal.by) case final i
+            when i >= 0)
+          (i + 1, g),
+    ];
+    final values = [
+      ...line(asIs),
+      if (withPlan != null) ...line(withPlan!),
+      for (final (_, g) in flags) g.cumulative,
+    ];
     final three = basis.essentials * 3, six = basis.essentials * 6;
     final low = math.min(values.reduce(math.min), 0.0);
     final high = math.max(values.reduce(math.max), six);
@@ -2509,6 +2858,16 @@ class ForecastChart extends StatelessWidget {
                 for (final (k, s) in touched.indexed)
                   () {
                     final i = s.x.round();
+                    // A goal flag: its name and total
+                    final goalBar = withPlan == null ? 1 : 2;
+                    if (flags.isNotEmpty && s.barIndex == goalBar) {
+                      final g = flags.firstWhere((f) => f.$1 == i).$2;
+                      return LineTooltipItem(
+                        'Goal: ${g.goal.name}\n${formatDollars(g.cumulative)}'
+                        '${g.onTrack ? ' · on track' : ' · short ${formatDollars(g.shortBy)}'}',
+                        tooltipTextStyle(context),
+                      );
+                    }
                     final f = withPlan != null && s.barIndex == 0 ? asIs : main;
                     if (i == 0) {
                       return k > 0
@@ -2541,6 +2900,27 @@ class ForecastChart extends StatelessWidget {
               bar(line(withPlan!), palette.cash),
             ] else
               bar(line(asIs), palette.cash),
+            // The goal flags: dots only, green when on track, amber if short
+            if (flags.isNotEmpty)
+              LineChartBarData(
+                spots: [
+                  for (final (i, g) in flags)
+                    FlSpot(i.toDouble(), g.cumulative),
+                ],
+                barWidth: 0,
+                color: Colors.transparent,
+                dotData: FlDotData(
+                  getDotPainter: (spot, percent, bar, index) =>
+                      FlDotSquarePainter(
+                        size: 10,
+                        color: flags[index].$2.onTrack
+                            ? palette.good
+                            : palette.watch,
+                        strokeWidth: 2,
+                        strokeColor: colors.surfaceContainerLowest,
+                      ),
+                ),
+              ),
           ],
         ),
       ),
