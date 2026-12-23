@@ -252,6 +252,7 @@ class MonthDetail {
     this.loans = const [],
     this.otherIncome = const [],
     this.transfers = const [],
+    this.oneTimePurchases = const [],
   });
 
   final List<Paycheck> paychecks; // Each paycheck paid this month (usually 2)
@@ -272,6 +273,18 @@ class MonthDetail {
 
   /// Each loan paid this month.
   final List<LoanPayment> loans;
+
+  /// Single non-essential purchases of [oneTimeThreshold] or more: left out
+  /// of a typical month, so the forecast doesn't repeat them.
+  final List<OneTimePurchase> oneTimePurchases;
+
+  double get oneTimeTotal =>
+      oneTimePurchases.fold(0.0, (sum, p) => sum + p.amount);
+
+  /// Other spending in a typical month: discretionary spending without
+  /// one-time purchases or extra principal (a choice, entered as a plan).
+  double get typicalOtherSpending =>
+      discretionarySpendTotal - extraDebtPayment - oneTimeTotal;
 
   /// Money in that isn't a paycheck, such as a relocation payment.
   final List<CategoryTotal> otherIncome;
@@ -588,6 +601,35 @@ class FinanceSnapshot {
   final List<String> notices; // Problems found while reading the files
   final String? syncStatus; // "Synced 10:42 AM"; null when sync is off
 }
+/// A single purchase big enough to be one-time, not part of a usual month.
+const oneTimeThreshold = 500.0;
+
+/// One purchase left out of a typical month.
+class OneTimePurchase {
+  const OneTimePurchase(this.date, this.label, this.amount);
+
+  final DateTime date;
+  final String label; // The description, or the category when there's none
+  final double amount;
+}
+
+/// Complete months (before the newest record's month), newest first.
+List<MonthDetail> completeMonths(FinanceSnapshot data) {
+  final thisMonth = DateTime(data.updatedOn.year, data.updatedOn.month);
+  final entries = [
+    for (final e in data.months.entries)
+      if (e.key.isBefore(thisMonth)) e,
+  ]..sort((a, b) => b.key.compareTo(a.key));
+  return [for (final e in entries) e.value];
+}
+
+/// Essentials in a typical month: the median of the last 3 complete months
+/// that have essentials marked. One figure for the whole app.
+double? typicalEssentials(FinanceSnapshot data) => medianOf([
+  for (final m in completeMonths(data).take(3))
+    if (m.essentialTotal > 0) m.essentialTotal,
+]);
+
 // ============================================================
 // VITAL SIGNS: the indicators behind financial health, in the four
 // pillars of the FinHealth framework (Spend, Save, Borrow, Plan).
@@ -656,11 +698,7 @@ List<VitalSign> vitalSigns(FinanceSnapshot data) {
 
   // SAVE: emergency fund = accessible money ÷ monthly essentials (the
   // median of the last 6 complete months that have essentials marked)
-  final essentials = [
-    for (final e in complete.take(6))
-      if (e.value.essentialTotal > 0) e.value.essentialTotal,
-  ];
-  final monthlyEssentials = medianOf(essentials);
+  final monthlyEssentials = typicalEssentials(data);
   final accessible = accessibleOf(data.accounts);
   final months = monthlyEssentials == null || monthlyEssentials <= 0
       ? null
@@ -734,7 +772,7 @@ List<VitalSign> vitalSigns(FinanceSnapshot data) {
       status: grade(months, good: 6, watch: 3),
       benchmark: 'Goal 3–6 months',
       explain: 'Accessible money ÷ monthly essentials (the median of the '
-          'last 6 complete months). How long you could cover the must-pay '
+          'last 3 complete months). How long you could cover the must-pay '
           'bills with no income.',
       needs: months == null ? 'Mark essentials in Categories' : null,
     ),
@@ -920,6 +958,8 @@ class ForecastBasis {
     required this.lastPayDate,
     required this.essentials,
     required this.otherSpending,
+    this.leftOut = const [],
+    this.extraPrincipal = 0,
   });
 
   final DateTime start; // Today: the forecast begins after this
@@ -928,6 +968,8 @@ class ForecastBasis {
   final DateTime? lastPayDate; // Pay repeats every 14 days from here
   final double essentials; // Per month: median of the last 6 complete months
   final double otherSpending; // Per month: median of the last 3 complete months
+  final List<OneTimePurchase> leftOut; // One-time purchases not repeated
+  final double extraPrincipal; // Typical extra loan principal, not repeated
 
   /// The same basis with the user's own numbers where given (keys:
   /// startBalance, netPay, essentials, otherSpending).
@@ -938,6 +980,8 @@ class ForecastBasis {
     lastPayDate: lastPayDate,
     essentials: numbers['essentials'] ?? essentials,
     otherSpending: numbers['otherSpending'] ?? otherSpending,
+    leftOut: leftOut,
+    extraPrincipal: extraPrincipal,
   );
 
   /// Take-home in a usual month: two paychecks.
@@ -987,32 +1031,21 @@ class ForecastMonth {
 /// paycheck repeated every 14 days, and typical monthly spending. One-time
 /// income is left out of the future.
 ForecastBasis forecastBasis(FinanceSnapshot data) {
-  final today = data.updatedOn;
-  final thisMonth = DateTime(today.year, today.month);
-  final complete = [
-    for (final e in data.months.entries)
-      if (e.key.isBefore(thisMonth)) e,
-  ]..sort((a, b) => b.key.compareTo(a.key));
-
+  final recent = completeMonths(data).take(3).toList();
   final paychecks = [
     for (final m in data.months.values) ...m.paychecks,
   ]..sort((a, b) => a.payDate.compareTo(b.payDate));
 
-  final essentials = medianOf([
-    for (final e in complete.take(6))
-      if (e.value.essentialTotal > 0) e.value.essentialTotal,
-  ]);
-  final other = medianOf([
-    for (final e in complete.take(3)) e.value.discretionarySpendTotal,
-  ]);
-
   return ForecastBasis(
-    start: today,
+    start: data.updatedOn,
     startBalance: accessibleOf(data.accounts),
     netPay: paychecks.isEmpty ? 0 : paychecks.last.netPay,
     lastPayDate: paychecks.isEmpty ? null : paychecks.last.payDate,
-    essentials: essentials ?? 0,
-    otherSpending: other ?? 0,
+    essentials: typicalEssentials(data) ?? 0,
+    otherSpending:
+        medianOf([for (final m in recent) m.typicalOtherSpending]) ?? 0,
+    leftOut: [for (final m in recent) ...m.oneTimePurchases],
+    extraPrincipal: medianOf([for (final m in recent) m.extraDebtPayment]) ?? 0,
   );
 }
 

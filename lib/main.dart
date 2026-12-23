@@ -952,7 +952,7 @@ class YourNumbersCard extends StatelessWidget {
         value: basis.essentials,
         shown: formatDollars(basis.essentials),
         data: fromData.essentials,
-        source: 'Median of the last 6 complete months',
+        source: 'Median of the last 3 complete months',
       ),
       (
         key: 'otherSpending',
@@ -960,7 +960,7 @@ class YourNumbersCard extends StatelessWidget {
         value: basis.otherSpending,
         shown: formatDollars(basis.otherSpending),
         data: fromData.otherSpending,
-        source: 'Median of the last 3 complete months',
+        source: 'Median of 3 months, without one-time purchases',
       ),
     ];
     final net = basis.monthlyNet;
@@ -1047,6 +1047,23 @@ class YourNumbersCard extends StatelessWidget {
             ],
           ),
         ),
+
+        // WHAT'S LEFT OUT, so the numbers can be checked
+        if (fromData.leftOut.isNotEmpty || fromData.extraPrincipal > 0) ...[
+          const SizedBox(height: 8),
+          Text(
+            [
+              if (fromData.leftOut.isNotEmpty)
+                'Left out as one-time (\$${oneTimeThreshold.round()} or more): '
+                    '${[for (final p in fromData.leftOut.take(6)) '${p.label} ${formatDollars(p.amount)} (${DateFormat('MMM').format(p.date)})'].join(' · ')}'
+                    '${fromData.leftOut.length > 6 ? ' · and ${fromData.leftOut.length - 6} more' : ''}.',
+              if (fromData.extraPrincipal > 0)
+                'Extra loan principal (about ${formatDollars(fromData.extraPrincipal)} '
+                    'a month) is a choice: add it in Your plan to count it.',
+            ].join(' '),
+            style: muted,
+          ),
+        ],
       ],
     );
   }
@@ -1752,9 +1769,10 @@ class _ForecastCardState extends State<ForecastCard> {
                 'Take-home ${formatDollars(basis.netPay)} per paycheck, every 2 weeks '
                 '(some months have 3)\n'
                 'Essentials ${formatDollars(basis.essentials)} a month '
-                '(median of the last 6 complete months)\n'
-                'Other spending ${formatDollars(basis.otherSpending)} a month '
                 '(median of the last 3 complete months)\n'
+                'Other spending ${formatDollars(basis.otherSpending)} a month '
+                '(median of the last 3 complete months, without one-time '
+                'purchases of \$${oneTimeThreshold.round()}+ or extra principal)\n'
                 'One-time income is left out of the future',
                 style: muted?.copyWith(height: 1.6),
               ),

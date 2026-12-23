@@ -834,6 +834,34 @@ void main() {
     expect(ForecastSummary.of(broke).outlook, Outlook.notPossible);
   });
 
+  test('Typical month: one-time purchases and extra principal left out', () {
+    final month = MonthDetail(
+      paychecks: const [],
+      startingBalance: 0,
+      fixedExpenses: const [],
+      variableExpenses: const [],
+      extraDebtPayment: 465,
+      categorySpends: const [
+        CategorySpend(['Clothing', 'Tops'], 1200),
+        CategorySpend(['Food', 'Groceries'], 700, essential: true),
+      ],
+      loans: const [
+        LoanPayment(
+          'Auto loan',
+          payment: 465,
+          extraPrincipal: 465,
+          paymentEssential: true,
+        ),
+      ],
+      oneTimePurchases: [OneTimePurchase(DateTime(2026, 9, 19), 'Huckberry', 805)],
+    );
+    // Discretionary: loans 930 + spending 1,900 − essentials 1,165 = 1,665
+    expect(month.discretionarySpendTotal, 1665);
+    // Typical: 1,665 − 465 extra principal − 805 one-time = 395
+    expect(month.typicalOtherSpending, 395);
+    expect(month.oneTimeTotal, 805);
+  });
+
   test('Trend scale: round steps of 1, 2 or 5', () {
     expect(NetWorthTrend.niceStep(3300), 5000);
     expect(NetWorthTrend.niceStep(1800), 2000);

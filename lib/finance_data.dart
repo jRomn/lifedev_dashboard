@@ -706,6 +706,7 @@ FinanceSnapshot buildSnapshot(
     final loanExtra = <String, double>{}; // Loan → extra principal
     final otherIncome = <String, double>{}; // "Relocation" → amount in
     final transfers = <String, double>{}; // "Savings" → amount out
+    final oneTime = <OneTimePurchase>[]; // Big single purchases
 
     for (final t in transactions.where((t) => inMonth(t.date))) {
       if (t.type == CategoryType.income) {
@@ -724,6 +725,15 @@ FinanceSnapshot buildSnapshot(
         final paid = t.isExtraPrincipal ? loanExtra : loanPaid;
         paid[t.loanName] = (paid[t.loanName] ?? 0) + t.amount;
       } else {
+        if (t.amount >= oneTimeThreshold && !essential.contains(t.pathLabel)) {
+          oneTime.add(
+            OneTimePurchase(
+              t.date,
+              t.description.isEmpty ? t.leaf : t.description,
+              t.amount,
+            ),
+          );
+        }
         final before = spends[t.pathLabel]?.amount ?? 0;
         spends[t.pathLabel] = CategorySpend(
           t.path,
@@ -793,6 +803,7 @@ FinanceSnapshot buildSnapshot(
       loans: loans,
       otherIncome: totalsOf(otherIncome),
       transfers: totalsOf(transfers),
+      oneTimePurchases: oneTime,
     );
   }
 
