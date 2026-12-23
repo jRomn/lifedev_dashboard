@@ -931,10 +931,13 @@ class ForecastBasis {
   int paychecksIn(DateTime month) {
     final last = lastPayDate;
     if (last == null) return 0;
+    // Calendar days, not 14 × 24 hours: across a daylight-saving change a
+    // Duration lands at 1 a.m. or 11 p.m. and can slip past a month's end.
+    final next = DateTime(month.year, month.month + 1);
     var count = 0;
-    for (var d = last.add(const Duration(days: 14));
-        !d.isAfter(DateTime(month.year, month.month + 1, 0));
-        d = d.add(const Duration(days: 14))) {
+    for (var k = 1; ; k++) {
+      final d = DateTime(last.year, last.month, last.day + 14 * k);
+      if (!d.isBefore(next)) break;
       if (d.year == month.year && d.month == month.month) count++;
     }
     return count;
