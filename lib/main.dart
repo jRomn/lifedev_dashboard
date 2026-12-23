@@ -794,6 +794,21 @@ class ProjectionScreen extends StatelessWidget {
           PageHeader(title: 'Projection', data: data, onReload: onReload),
           const SizedBox(height: 4),
           Text(
+            'Where your Accessible money is heading.',
+            style: textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 24),
+
+          // THE FORECAST
+          AppCard(child: ForecastCard(basis: forecastBasis(data))),
+          const SizedBox(height: 32),
+
+          // NEXT MONTH IN DETAIL: the money flow and statement, as before
+          const SectionHeader('Next month in detail'),
+          const SizedBox(height: 4),
+          Text(
             inProgress
                 ? "${formatMonthLabel(month)} so far, plus what's still expected by month-end."
                 : 'What ${formatMonthLabel(month)} is expected to look like.',
@@ -822,6 +837,444 @@ class ProjectionScreen extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// The forecast ranges, with their standard short labels.
+enum ForecastRange {
+  oneYear('1Y', 12),
+  twoYears('2Y', 24),
+  fiveYears('5Y', 60);
+
+  const ForecastRange(this.label, this.months);
+  final String label;
+  final int months;
+}
+
+/// Where accessible money is heading: the forecast's end value, its outlook
+/// (top right), the line with the 3- and 6-month safety-net lines, range
+/// pills under it, milestones in words, and the assumptions it's built on.
+class ForecastCard extends StatefulWidget {
+  const ForecastCard({super.key, required this.basis, this.plan = const []});
+
+  final ForecastBasis basis; // What the forecast assumes, from the data
+  final List<PlanItem> plan; // The plan's items that are switched on
+
+  @override
+  State<ForecastCard> createState() => _ForecastCardState();
+}
+
+class _ForecastCardState extends State<ForecastCard> {
+  ForecastRange _range = ForecastRange.oneYear; // [STATE] The range picked
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    final basis = widget.basis;
+    final hasPlan = widget.plan.isNotEmpty;
+    final asIs = forecast(basis, months: _range.months);
+    final withPlan = hasPlan
+        ? forecast(basis, plan: widget.plan, months: _range.months)
+        : null;
+    final shown = withPlan ?? asIs; // The line the summary reads
+    final summary = ForecastSummary.of(shown);
+    final monthFormat = DateFormat('MMM yyyy');
+
+    final outlookColor = switch (summary.outlook) {
+      Outlook.realistic => palette.good,
+      Outlook.tight => palette.watch,
+      Outlook.risky || Outlook.notPossible => palette.bad,
+    };
+
+    Widget figure(String label, List<ForecastMonth> f, {Color? color}) {
+      final s = ForecastSummary.of(f);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: muted?.copyWith(color: color)),
+          const SizedBox(height: 2),
+          Text(
+            formatDollars(f.last.balance),
+            style: textTheme.headlineMedium?.copyWith(color: color),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            s.threeMonths == null
+                ? '3-month safety net not reached'
+                : '3-month safety net by ${monthFormat.format(s.threeMonths!)}',
+            style: muted,
+          ),
+        ],
+      );
+    }
+
+    // THE MILESTONES, in words
+    final lowest = summary.lowest;
+    final milestones = [
+      (
+        Icons.trending_down_rounded,
+        'Tightest month',
+        '${monthFormat.format(lowest.month)} · ${formatDollars(lowest.balance)} left'
+            '${lowest.monthsCovered == null ? '' : ' = ${lowest.monthsCovered!.toStringAsFixed(1)} months of essentials'}',
+      ),
+      (
+        Icons.shield_outlined,
+        'Safety net at 3 months',
+        summary.threeMonths == null
+            ? 'Not within ${_range.label} (${formatDollars(basis.essentials * 3)} needed)'
+            : 'By ${monthFormat.format(summary.threeMonths!)} (${formatDollars(basis.essentials * 3)})',
+      ),
+      (
+        Icons.verified_user_outlined,
+        'Safety net at 6 months',
+        summary.sixMonths == null
+            ? 'Not within ${_range.label} (${formatDollars(basis.essentials * 6)} needed)'
+            : 'By ${monthFormat.format(summary.sixMonths!)} (${formatDollars(basis.essentials * 6)})',
+      ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // THE HEADLINE | THE OUTLOOK
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: figure(
+                'Accessible in ${_range.label == '1Y' ? '12 months' : _range.label == '2Y' ? '2 years' : '5 years'}'
+                ' · as you\'re going',
+                asIs,
+              ),
+            ),
+            if (withPlan != null) ...[
+              const SizedBox(height: 72, child: VerticalDivider(width: 33)),
+              Expanded(
+                child: figure('With your plan', withPlan, color: palette.cash),
+              ),
+            ],
+            const SizedBox(width: 16),
+            Tooltip(
+              message: switch (summary.outlook) {
+                Outlook.realistic =>
+                  'Never below 3 months of essentials',
+                Outlook.tight =>
+                  'Dips below 3 months of essentials, never below 1',
+                Outlook.risky => 'Dips below 1 month of essentials',
+                Outlook.notPossible => 'Runs out of money',
+              },
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: outlookColor.withValues(alpha: 0.14),
+                  shape: const StadiumBorder(),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  child: Text(
+                    summary.outlook.label,
+                    style: textTheme.labelLarge?.copyWith(color: outlookColor),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // THE CHART
+        ForecastChart(
+          basis: basis,
+          asIs: asIs,
+          withPlan: withPlan,
+          lowest: lowest,
+          threeMonths: summary.threeMonths,
+          sixMonths: summary.sixMonths,
+        ),
+        const SizedBox(height: 8),
+
+        // THE RANGE PILLS | THE LEGEND
+        Row(
+          children: [
+            Wrap(
+              key: const ValueKey('forecast-range'),
+              spacing: 4,
+              children: [
+                for (final r in ForecastRange.values)
+                  ChoiceChip(
+                    label: Text(r.label),
+                    selected: r == _range,
+                    onSelected: (_) => setState(() => _range = r), // [STATE]
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    labelStyle: textTheme.labelMedium,
+                    side: BorderSide.none,
+                    shape: const StadiumBorder(),
+                  ),
+              ],
+            ),
+            const Spacer(),
+            if (withPlan != null)
+              Text('- - -  As you\'re going     ——  With your plan', style: muted),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // THE MILESTONES
+        for (final (icon, title, text) in milestones)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                Icon(icon, size: 18, color: colors.onSurfaceVariant),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 170,
+                  child: Text(title, style: textTheme.bodyMedium),
+                ),
+                Expanded(child: Text(text, style: textTheme.bodyMedium)),
+              ],
+            ),
+          ),
+        const SizedBox(height: 8),
+
+        // THE ASSUMPTIONS, open on request
+        foldingTile(
+          title: Text('Assumptions', style: textTheme.labelLarge),
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                'Starts from Accessible today: ${formatDollars(basis.startBalance)}\n'
+                'Take-home ${formatDollars(basis.netPay)} per paycheck, every 2 weeks '
+                '(some months have 3)\n'
+                'Essentials ${formatDollars(basis.essentials)} a month '
+                '(median of the last 6 complete months)\n'
+                'Other spending ${formatDollars(basis.otherSpending)} a month '
+                '(median of the last 3 complete months)\n'
+                'One-time income is left out of the future',
+                style: muted?.copyWith(height: 1.6),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// The forecast chart: Accessible month by month from today, the 3- and
+/// 6-month safety-net lines, dots on the milestones, and a value card on
+/// hover. With a plan, "as you're going" is the gray dashed line.
+class ForecastChart extends StatelessWidget {
+  const ForecastChart({
+    super.key,
+    required this.basis,
+    required this.asIs,
+    this.withPlan,
+    required this.lowest,
+    this.threeMonths,
+    this.sixMonths,
+  });
+
+  final ForecastBasis basis;
+  final List<ForecastMonth> asIs;
+  final List<ForecastMonth>? withPlan;
+  final ForecastMonth lowest;
+  final DateTime? threeMonths, sixMonths;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    // Point 0 is today; point i is the end of month i
+    List<double> line(List<ForecastMonth> f) => [
+      basis.startBalance,
+      for (final m in f) m.balance,
+    ];
+    final main = withPlan ?? asIs;
+    final values = [...line(asIs), if (withPlan != null) ...line(withPlan!)];
+    final three = basis.essentials * 3, six = basis.essentials * 6;
+    final low = math.min(values.reduce(math.min), 0.0);
+    final high = math.max(values.reduce(math.max), six);
+    final step = NetWorthTrend.niceStep((high - low) / 4);
+    final minY = (low / step).floor() * step.toDouble();
+    final maxY = (high / step).ceil() * step.toDouble();
+    final last = main.length;
+
+    int indexOf(DateTime? month) =>
+        month == null ? -1 : main.indexWhere((m) => m.month == month) + 1;
+    final marked = {indexOf(lowest.month), indexOf(threeMonths), indexOf(sixMonths)}
+      ..remove(-1)
+      ..remove(0);
+
+    LineChartBarData bar(List<double> v, Color color, {bool dashed = false}) =>
+        LineChartBarData(
+          spots: [for (final (i, y) in v.indexed) FlSpot(i.toDouble(), y)],
+          color: color,
+          barWidth: dashed ? 2 : 2.4,
+          dashArray: dashed ? [5, 4] : null,
+          isCurved: true,
+          preventCurveOverShooting: true,
+          dotData: FlDotData(
+            show: !dashed,
+            checkToShowDot: (spot, _) => marked.contains(spot.x.round()),
+            getDotPainter: (spot, percent, bar, index) => FlDotCirclePainter(
+              radius: 4.5,
+              color: color,
+              strokeWidth: 2,
+              strokeColor: colors.surfaceContainerLowest,
+            ),
+          ),
+        );
+
+    HorizontalLine safetyLine(double y, String label, Color color) =>
+        HorizontalLine(
+          y: y,
+          color: color,
+          strokeWidth: 1,
+          dashArray: [4, 4],
+          label: HorizontalLineLabel(
+            show: true,
+            alignment: Alignment.topRight,
+            padding: const EdgeInsets.only(right: 4, bottom: 2),
+            labelResolver: (_) => label,
+            style: muted?.copyWith(
+              color: color,
+              background: Paint()..color = colors.surfaceContainerLowest,
+            ),
+          ),
+        );
+
+    final labelled = {
+      0,
+      for (var i = 1; i <= last; i++)
+        if (i % (last <= 12 ? 3 : last <= 24 ? 6 : 12) == 0) i,
+    };
+
+    return SizedBox(
+      height: 220,
+      child: LineChart(
+        LineChartData(
+          minX: 0,
+          maxX: last.toDouble(),
+          minY: minY,
+          maxY: maxY,
+          borderData: FlBorderData(show: false),
+          gridData: FlGridData(
+            drawVerticalLine: false,
+            horizontalInterval: step,
+            getDrawingHorizontalLine: (_) => FlLine(
+              color: colors.outlineVariant.withValues(alpha: 0.6),
+              strokeWidth: 1,
+            ),
+          ),
+          titlesData: FlTitlesData(
+            leftTitles: const AxisTitles(),
+            topTitles: const AxisTitles(),
+            rightTitles: AxisTitles(
+              sideTitles: SideTitles(
+                showTitles: true,
+                reservedSize: 64,
+                interval: step,
+                getTitlesWidget: (v, meta) => SideTitleWidget(
+                  meta: meta,
+                  child: Text(
+                    '${v < 0 ? '−' : ''}${formatShortDollars(v)}',
+                    style: muted,
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
+                ),
+              ),
+            ),
+            bottomTitles: AxisTitles(
+              sideTitles: SideTitles(
+                showTitles: true,
+                reservedSize: 24,
+                interval: 1,
+                getTitlesWidget: (v, meta) {
+                  final i = v.round();
+                  if (v != i || !labelled.contains(i)) {
+                    return const SizedBox.shrink();
+                  }
+                  return SideTitleWidget(
+                    meta: meta,
+                    fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
+                    child: Text(
+                      i == 0
+                          ? 'Today'
+                          : DateFormat(last <= 12 ? 'MMM' : 'MMM yy')
+                              .format(main[i - 1].month),
+                      style: muted,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          extraLinesData: ExtraLinesData(
+            horizontalLines: [
+              if (basis.essentials > 0) ...[
+                safetyLine(three, '3 months', palette.watch),
+                safetyLine(six, '6 months', palette.good),
+              ],
+              if (minY < 0) HorizontalLine(y: 0, color: colors.outline),
+            ],
+          ),
+          lineTouchData: LineTouchData(
+            touchTooltipData: LineTouchTooltipData(
+              getTooltipColor: (_) => tooltipColor(context),
+              getTooltipItems: (touched) => [
+                for (final (k, s) in touched.indexed)
+                  () {
+                    final i = s.x.round();
+                    final f = withPlan != null && s.barIndex == 0 ? asIs : main;
+                    if (i == 0) {
+                      return k > 0
+                          ? null
+                          : LineTooltipItem(
+                              'Today\n${formatDollars(s.y)}',
+                              tooltipTextStyle(context),
+                            );
+                    }
+                    final m = f[i - 1];
+                    final who = withPlan == null
+                        ? ''
+                        : s.barIndex == 0
+                        ? 'As you\'re going: '
+                        : 'With your plan: ';
+                    return LineTooltipItem(
+                      '${k == 0 ? '${DateFormat('MMM yyyy').format(m.month)}\n' : ''}'
+                      '$who${formatDollars(s.y)}'
+                      '${m.monthsCovered == null ? '' : ' · ${m.monthsCovered!.toStringAsFixed(1)} mo'}'
+                      '${k == touched.length - 1 && m.paychecks >= 3 ? '\n3 paychecks' : ''}',
+                      tooltipTextStyle(context),
+                    );
+                  }(),
+              ],
+            ),
+          ),
+          lineBarsData: [
+            if (withPlan != null) ...[
+              bar(line(asIs), colors.outline, dashed: true),
+              bar(line(withPlan!), palette.cash),
+            ] else
+              bar(line(asIs), palette.cash),
+          ],
+        ),
       ),
     );
   }

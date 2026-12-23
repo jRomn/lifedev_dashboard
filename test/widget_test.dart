@@ -275,6 +275,23 @@ void main() {
     expect(find.textContaining('Auto loan'), findsOneWidget);
     expect(find.textContaining('\$22,815.10 owed on Nov 27'), findsOneWidget);
     expect(find.textContaining('Projected, Dec 31'), findsOneWidget);
+
+    // The forecast on top: chart, milestones in words, range pills
+    expect(find.text('Where your Accessible money is heading.'), findsOneWidget);
+    expect(find.byType(ForecastChart), findsOneWidget);
+    expect(find.text('Tightest month'), findsOneWidget);
+    expect(find.text('Safety net at 3 months'), findsOneWidget);
+    expect(find.text('Safety net at 6 months'), findsOneWidget);
+    expect(find.textContaining('12 months'), findsWidgets);
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('forecast-range')),
+        matching: find.text('2Y'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Accessible in 2 years'), findsOneWidget);
+    expect(find.text('Next month in detail'), findsOneWidget);
   });
 
 
