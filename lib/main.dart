@@ -421,29 +421,37 @@ class Sidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
     return AnimatedContainer(
       // [STYLING] Animates any change in width
       duration: const Duration(milliseconds: 250),
       curve: Curves.easeOutCubic,
       width: open ? openWidth : closedWidth,
       clipBehavior: Clip.hardEdge, // [LAYOUT] Hides content outside the width
-      decoration: const BoxDecoration(), // Required when clipping a container
-      child: open ? _openContent(context) : _closedContent(),
+      // [STYLING] The brand color, like the Projection hero
+      decoration: BoxDecoration(color: colors.primary),
+      child: IconTheme.merge(
+        data: IconThemeData(color: colors.onPrimary),
+        child: open ? _openContent(context) : _closedContent(),
+      ),
     );
   }
 
   /// The panel icon that opens and closes the sidebar.
   Widget _sidebarButton() {
-    return IconButton(
-      icon: Icon(
-        // [STYLING] The icon shows what clicking will do
-        open
-            ? Symbols.left_panel_close_rounded
-            : Symbols.left_panel_open_rounded,
+    return Builder(
+      builder: (context) => IconButton(
+        icon: Icon(
+          // [STYLING] The icon shows what clicking will do
+          open
+              ? Symbols.left_panel_close_rounded
+              : Symbols.left_panel_open_rounded,
+        ),
+        color: Theme.of(context).colorScheme.onPrimary,
+        iconSize: 20,
+        tooltip: open ? 'Close sidebar' : 'Open sidebar',
+        onPressed: onToggleSidebar, // [STATE] Report the click to HomeShell
       ),
-      iconSize: 20,
-      tooltip: open ? 'Close sidebar' : 'Open sidebar',
-      onPressed: onToggleSidebar, // [STATE] Report the click to HomeShell
     );
   }
 
@@ -455,9 +463,51 @@ class Sidebar extends StatelessWidget {
     );
   }
 
-  /// Open: brand, menu icon, menu items (if open), and user profile.
+  /// One menu item: icon and label; the selected one sits on a light pill
+  /// with a bolder label, the others are slightly quieter.
+  Widget _item(BuildContext context, IconData icon, String label, int index) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final selected = selectedIndex == index;
+    final color = selected
+        ? colors.onPrimary
+        : colors.onPrimary.withValues(alpha: 0.78);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Material(
+        color: selected
+            ? colors.onPrimary.withValues(alpha: 0.16) // [STYLING] The pill
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => onItemSelected(index),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Icon(icon, size: 20, color: color),
+                const SizedBox(width: 12),
+                Text(
+                  label,
+                  style: textTheme.titleSmall?.copyWith(
+                    color: color,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Open: brand, menu icon, menu items, and user profile.
   Widget _openContent(BuildContext context) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final onBrand = colors.onPrimary;
 
     return OverflowBox(
       // [LAYOUT] Lays out at full width while the sidebar slides
@@ -478,56 +528,51 @@ class Sidebar extends StatelessWidget {
                     style: textTheme.headlineSmall?.copyWith(
                       fontFamily: 'Michroma',
                       letterSpacing: 4,
+                      color: onBrand,
                     ),
                   ),
                 ),
                 _sidebarButton(),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 16),
 
-            // MENU ITEMS (visible whenever the sidebar is open)
-            ListTile(
-              leading: const Icon(Icons.home_outlined),
-              title: const Text('Overview'),
-              selected: selectedIndex == 0,
-              onTap: () => onItemSelected(0),
-            ),
-            ListTile(
-              leading: const Icon(Icons.waterfall_chart),
-              title: const Text('Cash Flow'),
-              selected: selectedIndex == 1,
-              onTap: () => onItemSelected(1),
-            ),
-            ListTile(
-              leading: const Icon(Icons.trending_up),
-              title: const Text('Projection'),
-              selected: selectedIndex == 2,
-              onTap: () => onItemSelected(2),
-            ),
+            // MENU ITEMS
+            _item(context, Icons.home_outlined, 'Overview', 0),
+            _item(context, Icons.waterfall_chart, 'Cash Flow', 1),
+            _item(context, Icons.trending_up, 'Projection', 2),
 
             const Spacer(), // [LAYOUT] Pushes the profile to the bottom
-            const Divider(),
+            Divider(color: onBrand.withValues(alpha: 0.2)),
 
             // USER PROFILE
             Row(
               children: [
-                CircleAvatar(child: Text(initialsOf(userName))),
+                CircleAvatar(
+                  backgroundColor: onBrand.withValues(alpha: 0.18),
+                  foregroundColor: onBrand,
+                  child: Text(initialsOf(userName)),
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(userName, style: textTheme.titleSmall),
+                      Text(
+                        userName,
+                        style: textTheme.titleSmall?.copyWith(color: onBrand),
+                      ),
                       Text(
                         userEmail,
-                        style: textTheme.bodySmall,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: onBrand.withValues(alpha: 0.75),
+                        ),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ],
                   ),
                 ),
-                const Icon(Icons.expand_more),
+                Icon(Icons.expand_more, color: onBrand),
               ],
             ),
           ],
@@ -1108,10 +1153,7 @@ class GoalsCard extends StatelessWidget {
             ),
           ],
         ),
-        Text(
-          'In priority order: Accessible money fills the first, then the next',
-          style: muted,
-        ),
+        Text('In priority order', style: muted),
         const SizedBox(height: 8),
         if (statuses.isEmpty)
           Text('Add a goal: an amount you want set aside by a date.', style: muted),
@@ -2126,7 +2168,7 @@ class _ForecastCardState extends State<ForecastCard> {
         // THE HERO: the answer, the end value, the outlook, on the brand color
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
             color: colors.primary, // [STYLING] The hero: brand color
             borderRadius: BorderRadius.circular(12),
@@ -2140,15 +2182,15 @@ class _ForecastCardState extends State<ForecastCard> {
                   children: [
                     Text(
                       forecastHeadline(shown, basis, within: within),
-                      style: textTheme.titleLarge?.copyWith(
+                      style: textTheme.titleMedium?.copyWith(
                         color: colors.onPrimary,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 6),
                     Text(
                       formatDollars(shown.last.balance),
-                      style: textTheme.displaySmall?.copyWith(
+                      style: textTheme.headlineMedium?.copyWith(
                         color: colors.onPrimary,
                         fontWeight: FontWeight.w700,
                         fontFeatures: const [FontFeature.tabularFigures()],
@@ -2157,7 +2199,7 @@ class _ForecastCardState extends State<ForecastCard> {
                     Text(
                       'Accessible $endLabel'
                       '${withPlan == null ? '' : ' with your plan'}',
-                      style: textTheme.bodyMedium?.copyWith(
+                      style: textTheme.bodySmall?.copyWith(
                         color: colors.onPrimary.withValues(alpha: 0.8),
                       ),
                     ),
