@@ -1535,12 +1535,19 @@ class _ForecastCardState extends State<ForecastCard> {
                             ),
                         ],
                       ),
-                      const Spacer(),
-                      if (withPlan != null)
-                        Text(
-                          "- - -  As you're going     ——  With your plan",
-                          style: muted,
-                        ),
+                      const SizedBox(width: 12),
+                      // [LAYOUT] The legend gives way; the pills never do
+                      Expanded(
+                        child: withPlan == null
+                            ? const SizedBox()
+                            : Text(
+                                "- - -  As you're going     ——  With your plan",
+                                style: muted,
+                                textAlign: TextAlign.end,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                      ),
                     ],
                   ),
                 ],
@@ -1682,13 +1689,8 @@ class DriversPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Text('Drivers', style: textTheme.titleSmall),
-            const Spacer(),
-            Text('click one to change it', style: muted),
-          ],
-        ),
+        Text('Drivers', style: textTheme.titleSmall),
+        Text('Click one to change it', style: muted),
         const SizedBox(height: 8),
         Text('Based on', style: muted),
         const SizedBox(height: 4),

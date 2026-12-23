@@ -310,7 +310,7 @@ void main() {
     expect(find.text('Your plan'), findsOneWidget);
     expect(find.text('Next month in detail'), findsNothing);
     expect(find.byType(ActionChip), findsNWidgets(5));
-    expect(find.text('With your plan'), findsNothing);
+    expect(find.textContaining('with your plan'), findsNothing);
 
     // Add a monthly saving of $700
     final chip = find.widgetWithText(ActionChip, 'Monthly change');
@@ -327,12 +327,12 @@ void main() {
     expect(find.text('Cuts'), findsOneWidget);
     expect(find.textContaining('Saves \$700.00 a month'), findsOneWidget);
     expect(find.byType(Switch), findsOneWidget);
-    expect(find.text('With your plan'), findsOneWidget);
+    expect(find.textContaining('with your plan'), findsOneWidget); // Headline
 
     // Switched off: not counted
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
-    expect(find.text('With your plan'), findsNothing);
+    expect(find.textContaining('with your plan'), findsNothing);
   });
 
   test('Plans: items by template, and saved as CSV', () {
@@ -887,10 +887,16 @@ void main() {
       forecastHeadline(forecast(up), up),
       "At this pace you'll reach a 3-month safety net in January 2027.",
     );
-    // Spending down: below 1 month first
+    // Spending down: below 1 month in January, out of money in March.
+    // Running out is the bigger risk, so the headline names it.
     final down = basis(5000, 4000);
     expect(
       forecastHeadline(forecast(down), down),
+      "At this pace you'll run out of money in March 2027.",
+    );
+    // Within 2 months it doesn't run out: below 1 month is the risk
+    expect(
+      forecastHeadline(forecast(down, months: 2), down),
       "At this pace you'll fall below 1 month of essentials in January 2027.",
     );
     // Flat at 2.75 months: stays below 3
