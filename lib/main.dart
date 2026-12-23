@@ -2470,13 +2470,14 @@ class DriversPanel extends StatelessWidget {
     String key,
     String label,
     double dataValue,
-    String help,
-  ) async {
+    String help, {
+    double scale = 1, // Shown = saved × scale (take-home: 2 paychecks)
+  }) async {
     final result = await showDialog<double?>(
       context: context,
       builder: (_) => NumberDialog(
         label: label,
-        initial: numbers[key] ?? dataValue,
+        initial: (numbers[key] ?? dataValue / scale) * scale,
         dataValue: dataValue,
         help: help,
       ),
@@ -2485,7 +2486,7 @@ class DriversPanel extends StatelessWidget {
     onChanged({
       for (final e in numbers.entries)
         if (e.key != key) e.key: e.value,
-      if (!result.isNaN) key: result,
+      if (!result.isNaN) key: result / scale,
     });
   }
 
@@ -2507,6 +2508,7 @@ class DriversPanel extends StatelessWidget {
       String? key,
       double? dataValue,
       String? note,
+      double scale = 1,
     }) {
       final mine = key != null && numbers.containsKey(key);
       final body = Padding(
@@ -2549,7 +2551,14 @@ class DriversPanel extends StatelessWidget {
           key == null
               ? body
               : InkWell(
-                  onTap: () => _edit(context, key, label, dataValue!, source),
+                  onTap: () => _edit(
+                    context,
+                    key,
+                    label,
+                    dataValue!,
+                    source,
+                    scale: scale,
+                  ),
                   child: body,
                 ),
         ],
@@ -2595,11 +2604,12 @@ class DriversPanel extends StatelessWidget {
           source: 'From your accounts',
         ),
         driver(
-          label: 'Take-home pay',
-          value: basis.netPay,
+          label: 'Take-home pay /mo',
+          value: basis.monthlyPay,
           key: 'netPay',
-          dataValue: fromData.netPay,
-          source: 'Average paycheck over $window',
+          dataValue: fromData.monthlyPay,
+          scale: 2, // Saved per paycheck; a usual month has 2
+          source: '2 paychecks, average over $window',
         ),
         driver(
           label: 'Essential expenses /mo',
@@ -2621,22 +2631,29 @@ class DriversPanel extends StatelessWidget {
         // by how many paychecks land in it (two months a year have 3)
         Text('Left over in a month', style: muted),
         const SizedBox(height: 4),
-        for (final (label, value) in [
-          ('With 2 paychecks', net),
-          ('With 3 paychecks', net + basis.netPay),
+        // The usual month leads; the 3-paycheck month (twice a year) is quieter
+        for (final (label, value, main) in [
+          ('With 2 paychecks', net, true),
+          ('With 3 paychecks · twice a year', net + basis.netPay, false),
         ])
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(
               children: [
-                Expanded(child: Text(label, style: textTheme.bodyMedium)),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: main ? textTheme.bodyMedium : muted,
+                  ),
+                ),
                 Text(
                   '${value >= 0 ? '+' : '−'}${formatDollars(value.abs())}',
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: value >= 0 ? palette.good : palette.bad,
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+                  style: (main ? textTheme.bodyMedium : textTheme.bodySmall)
+                      ?.copyWith(
+                        color: value >= 0 ? palette.good : palette.bad,
+                        fontWeight: main ? FontWeight.w700 : FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                 ),
               ],
             ),
