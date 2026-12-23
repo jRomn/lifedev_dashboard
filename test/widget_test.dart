@@ -306,8 +306,13 @@ void main() {
     expect(find.textContaining('Your number · data says'), findsOneWidget);
     expect(find.textContaining('kept until the app closes'), findsOneWidget);
 
-    // Goals: add one, and it gets a verdict
+    // Goals: the standard ones are suggested (no essentials in the sample:
+    // education and a home down payment)
     expect(find.text('Goals'), findsOneWidget);
+    expect(find.widgetWithText(ActionChip, 'Education fund'), findsOneWidget);
+    expect(find.widgetWithText(ActionChip, 'Home down payment'), findsOneWidget);
+
+    // Add one, and it gets a verdict
     final addGoal = find.text('Add goal');
     await tester.ensureVisible(addGoal);
     await tester.pumpAndSettle();
@@ -333,7 +338,13 @@ void main() {
     // Your plan: empty, with the templates as chips
     expect(find.text('Your plan'), findsOneWidget);
     expect(find.text('Next month in detail'), findsNothing);
-    expect(find.byType(ActionChip), findsNWidgets(6)); // The templates
+    expect(
+      find.descendant(
+        of: find.byType(YourPlanCard),
+        matching: find.byType(ActionChip),
+      ),
+      findsNWidgets(6), // The templates
+    );
     expect(find.textContaining('with your plan'), findsNothing);
 
     // Add a monthly saving of $700
@@ -1024,6 +1035,21 @@ void main() {
     expect(back[2].name, 'Trip, Japan');
     expect(back[2].by, DateTime(2028, 4));
     expect(back[1].target, 5620);
+
+    // The standard goals, and suggestions for the ones not added yet
+    final standard = standardGoals(4000, DateTime(2026, 12, 24));
+    expect(standard.map((g) => g.name), [
+      'Safety net: 3 months',
+      'Safety net: to 6 months',
+      'Irregular expenses',
+      'Education fund',
+      'Home down payment',
+    ]);
+    expect(
+      suggestedGoals(standard.take(2).toList(), 4000, DateTime(2026, 12, 24))
+          .map((g) => g.name),
+      ['Irregular expenses', 'Education fund', 'Home down payment'],
+    );
 
     // The starting goals: the two safety nets
     final starters = starterGoals(4000, DateTime(2026, 12, 24));

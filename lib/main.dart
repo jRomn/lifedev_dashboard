@@ -995,6 +995,11 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
           AppCard(
             child: GoalsCard(
               statuses: statuses,
+              suggestions: suggestedGoals(
+                goals,
+                basis.essentials,
+                data.updatedOn,
+              ),
               firstMonth: DateTime(data.updatedOn.year, data.updatedOn.month + 1),
               onChanged: _updateGoals,
             ),
@@ -1133,19 +1138,26 @@ class GoalsCard extends StatelessWidget {
     required this.statuses,
     required this.firstMonth,
     required this.onChanged,
+    this.suggestions = const [],
   });
 
   final List<GoalStatus> statuses;
+  final List<Goal> suggestions; // Standard goals not added yet
   final DateTime firstMonth; // The earliest date a goal can have
   final ValueChanged<List<Goal>> onChanged; // The new list, to save
 
   List<Goal> get _goals => [for (final s in statuses) s.goal];
 
-  Future<void> _edit(BuildContext context, {int? index}) async {
+  Future<void> _edit(
+    BuildContext context, {
+    int? index,
+    Goal? suggestion,
+  }) async {
     final edited = await showDialog<Goal>(
       context: context,
       builder: (_) => GoalEditor(
-        goal: index == null ? null : _goals[index],
+        goal: index == null ? suggestion : _goals[index],
+        isNew: index == null,
         firstMonth: firstMonth,
       ),
     );
@@ -1181,6 +1193,26 @@ class GoalsCard extends StatelessWidget {
         ),
         Text('In priority order', style: muted),
         const SizedBox(height: 8),
+
+        // SUGGESTED: the standard goals not added yet, in priority order
+        if (suggestions.isNotEmpty) ...[
+          Wrap(
+            key: const ValueKey('goal-suggestions'),
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('Suggested', style: muted),
+              for (final g in suggestions)
+                ActionChip(
+                  avatar: const Icon(Icons.add, size: 16),
+                  label: Text(g.name),
+                  onPressed: () => _edit(context, suggestion: g),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
         if (statuses.isEmpty)
           Text('Add a goal: an amount you want set aside by a date.', style: muted),
         for (final (i, st) in statuses.indexed) ...[
@@ -1289,9 +1321,15 @@ class GoalsCard extends StatelessWidget {
 
 /// The form for one goal: name, amount, and by when.
 class GoalEditor extends StatefulWidget {
-  const GoalEditor({super.key, this.goal, required this.firstMonth});
+  const GoalEditor({
+    super.key,
+    this.goal,
+    this.isNew = true,
+    required this.firstMonth,
+  });
 
-  final Goal? goal; // Null for a new goal
+  final Goal? goal; // Pre-filled values: the goal to edit, or a suggestion
+  final bool isNew; // Adding (a blank or suggested goal) or editing
   final DateTime firstMonth;
 
   @override
@@ -1344,7 +1382,7 @@ class _GoalEditorState extends State<GoalEditor> {
     if (!months.contains(_by)) months.insert(0, _by);
 
     return AlertDialog(
-      title: Text(widget.goal == null ? 'Add goal' : 'Edit goal'),
+      title: Text(widget.isNew ? 'Add goal' : 'Edit goal'),
       content: SizedBox(
         width: 380,
         child: Column(

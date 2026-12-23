@@ -1666,6 +1666,35 @@ List<Goal> starterGoals(double essentials, DateTime today) => [
   ),
 ];
 
+/// The standard goals, in the order of the planning layers: the two
+/// safety nets (Protect), then the usual sinking funds (Fund the goals):
+/// irregular expenses, education, a home down payment. Starting amounts
+/// and dates are suggestions to adjust; the safety nets and irregular
+/// expenses need essentials to size them.
+List<Goal> standardGoals(double essentials, DateTime today) {
+  DateTime inMonths(int n) => DateTime(today.year, today.month + n);
+  return [
+    if (essentials > 0) ...starterGoals(essentials, today),
+    if (essentials > 0)
+      Goal(
+        name: 'Irregular expenses',
+        target: essentials.roundToDouble(), // About a month, to start
+        by: inMonths(12),
+      ),
+    Goal(name: 'Education fund', target: 5000, by: inMonths(24)),
+    Goal(name: 'Home down payment', target: 30000, by: inMonths(60)),
+  ];
+}
+
+/// The standard goals not in [goals] yet (by name), to suggest.
+List<Goal> suggestedGoals(List<Goal> goals, double essentials, DateTime today) {
+  final names = {for (final g in goals) g.name.toLowerCase()};
+  return [
+    for (final g in standardGoals(essentials, today))
+      if (!names.contains(g.name.toLowerCase())) g,
+  ];
+}
+
 /// Goals as CSV: Name,Target,By (YYYY-MM), in priority order.
 String goalsToCsv(List<Goal> goals) {
   String cell(String s) =>
