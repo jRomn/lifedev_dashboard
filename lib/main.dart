@@ -2192,9 +2192,28 @@ class ForecastCard extends StatefulWidget {
 
 class _ForecastCardState extends State<ForecastCard> {
   ForecastRange _range = ForecastRange.oneYear; // [STATE] The range picked
+  double _chartHeight = 330; // [STATE] Matches the Drivers panel's height
+
+  // [LAYOUT] The chart column ends level with the Drivers panel: after each
+  // layout, the chart takes the panel's height minus the pills row.
+  final _panelKey = GlobalKey();
+  final _pillsKey = GlobalKey();
+
+  void _matchPanelHeight() {
+    final panel = _panelKey.currentContext?.findRenderObject() as RenderBox?;
+    final pills = _pillsKey.currentContext?.findRenderObject() as RenderBox?;
+    if (panel == null || pills == null || !panel.hasSize || !pills.hasSize) {
+      return;
+    }
+    final height = math.max(240.0, panel.size.height - pills.size.height - 8);
+    if ((height - _chartHeight).abs() > 1 && mounted) {
+      setState(() => _chartHeight = height); // [STATE]
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _matchPanelHeight());
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
@@ -2338,6 +2357,7 @@ class _ForecastCardState extends State<ForecastCard> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ForecastChart(
+                    height: _chartHeight,
                     basis: basis,
                     asIs: asIs,
                     withPlan: withPlan,
@@ -2349,6 +2369,7 @@ class _ForecastCardState extends State<ForecastCard> {
                   ),
                   const SizedBox(height: 8),
                   Row(
+                    key: _pillsKey,
                     children: [
                       Wrap(
                         key: const ValueKey('forecast-range'),
@@ -2390,6 +2411,7 @@ class _ForecastCardState extends State<ForecastCard> {
             ),
             const SizedBox(width: 24),
             SizedBox(
+              key: _panelKey,
               width: 300, // [LAYOUT] Room for the three "Based on" pills
               child: DriversPanel(
                 basis: basis,
@@ -2402,7 +2424,9 @@ class _ForecastCardState extends State<ForecastCard> {
             ),
           ],
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
+        const Divider(height: 1),
+        const SizedBox(height: 16),
 
         // THE MILESTONES, as steps in date order
         MilestoneSteps(
@@ -2761,8 +2785,10 @@ class ForecastChart extends StatelessWidget {
     this.sixMonths,
     this.events = const [],
     this.goals = const [],
+    this.height = 330,
   });
 
+  final double height; // Set to line up with the Drivers panel
   final List<(DateTime, String)> events; // Plan starts, marked on the line
   final List<GoalStatus> goals; // Flags: each goal's amount at its date
   final ForecastBasis basis;
@@ -2864,7 +2890,7 @@ class ForecastChart extends StatelessWidget {
     };
 
     return SizedBox(
-      height: 330, // [LAYOUT] About the Drivers panel's height
+      height: height, // [LAYOUT] Ends level with the Drivers panel
       child: LineChart(
         LineChartData(
           minX: 0,
