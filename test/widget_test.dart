@@ -294,7 +294,7 @@ void main() {
     expect(find.textContaining('Average of last month'), findsWidgets);
 
     // Change a driver, and it says so
-    final discretionary = find.text('Discretionary spending a month');
+    final discretionary = find.text('Discretionary spending /mo');
     await tester.ensureVisible(discretionary);
     await tester.pumpAndSettle();
     await tester.tap(discretionary);

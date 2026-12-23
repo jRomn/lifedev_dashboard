@@ -2435,7 +2435,6 @@ class DriversPanel extends StatelessWidget {
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
     final window = basedOn == 1 ? 'last month' : 'the last $basedOn months';
-    final latest = fromData.latestNetPay;
     final net = basis.monthlyNet;
 
     // One driver: label (and pencil when editable), value, where it's from
@@ -2534,24 +2533,21 @@ class DriversPanel extends StatelessWidget {
           source: 'From your accounts',
         ),
         driver(
-          label: 'Take-home per paycheck',
+          label: 'Take-home pay',
           value: basis.netPay,
           key: 'netPay',
           dataValue: fromData.netPay,
           source: 'Average paycheck over $window',
-          note: latest != null && (latest - fromData.netPay).abs() >= 1
-              ? 'Your latest paycheck: ${formatDollars(latest)}'
-              : null,
         ),
         driver(
-          label: 'Essential expenses a month',
+          label: 'Essential expenses /mo',
           value: basis.essentials,
           key: 'essentials',
           dataValue: fromData.essentials,
           source: 'Average of $window',
         ),
         driver(
-          label: 'Discretionary spending a month',
+          label: 'Discretionary spending /mo',
           value: basis.otherSpending,
           key: 'otherSpending',
           dataValue: fromData.otherSpending,
@@ -2559,25 +2555,30 @@ class DriversPanel extends StatelessWidget {
         ),
         const Divider(height: 1),
         const SizedBox(height: 8),
-        Text.rich(
-          TextSpan(
-            style: textTheme.bodySmall,
-            children: [
-              TextSpan(
-                text: '${net >= 0 ? '+' : '−'}${formatDollars(net.abs())}',
-                style: TextStyle(
-                  color: net >= 0 ? palette.good : palette.bad,
-                  fontWeight: FontWeight.w600,
+        // LEFT OVER: what a month keeps after essentials and discretionary,
+        // by how many paychecks land in it (two months a year have 3)
+        Text('Left over in a month', style: muted),
+        const SizedBox(height: 4),
+        for (final (label, value) in [
+          ('With 2 paychecks', net),
+          ('With 3 paychecks', net + basis.netPay),
+        ])
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(
+              children: [
+                Expanded(child: Text(label, style: textTheme.bodyMedium)),
+                Text(
+                  '${value >= 0 ? '+' : '−'}${formatDollars(value.abs())}',
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: value >= 0 ? palette.good : palette.bad,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
-              ),
-              TextSpan(
-                text: ' in a 2-paycheck month · '
-                    '${formatDollars(net + basis.netPay)} with 3',
-                style: muted,
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
       ],
     );
   }
