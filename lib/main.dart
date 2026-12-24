@@ -930,8 +930,6 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-    final colors = Theme.of(context).colorScheme; // [STYLING]
     final data = widget.data;
     final basedOn = (_numbers['basedOn'] ?? 3).round(); // 1, 3 or 6 months
     final fromData = forecastBasis(data, months: basedOn);
@@ -954,9 +952,11 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
       120,
       math.max(
         12,
+        // Two years past the last goal, to say when a late one gets there
         (latestBy.year - data.updatedOn.year) * 12 +
             latestBy.month -
-            data.updatedOn.month,
+            data.updatedOn.month +
+            24,
       ),
     );
     // This month's discretionary so far, and each month's, for the target
@@ -982,15 +982,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PageHeader(title: 'Projection', data: data, onReload: widget.onReload),
-          const SizedBox(height: 4),
-          Text(
-            'Where your Accessible money is heading, and what your plans '
-            'would do to it.',
-            style: textTheme.bodyMedium?.copyWith(
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
 
           // THE FORECAST, with its drivers
           AppCard(
@@ -1386,7 +1378,6 @@ class GoalsCard extends StatelessWidget {
             ),
           ],
         ),
-        Text('In priority order', style: muted),
         const SizedBox(height: 8),
 
         // SUGGESTED: the standard goals not added yet, in priority order
@@ -1457,24 +1448,41 @@ class GoalsCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 16),
-                  // The verdict
+                  // The verdict; when short, what closes the gap
                   SizedBox(
-                    width: 150,
-                    child: Text(
-                      st.onTrack
-                          ? 'On track · ${st.reached == null ? '' : monthFormat.format(st.reached!)}'
-                          : st.reached == null
-                          ? 'Short by ${formatDollars(st.shortBy)}'
-                          : 'Reached ${monthFormat.format(st.reached!)}',
-                      style: textTheme.labelLarge?.copyWith(
-                        color: st.onTrack
-                            ? palette.good
-                            : st.reached == null
-                            ? palette.watch
-                            : palette.bad,
-                      ),
-                      textAlign: TextAlign.right,
-                    ),
+                    width: 170,
+                    child: st.onTrack
+                        ? Text(
+                            'On track · ${st.reached == null ? '' : monthFormat.format(st.reached!)}',
+                            style: textTheme.labelLarge?.copyWith(
+                              color: palette.good,
+                            ),
+                            textAlign: TextAlign.right,
+                          )
+                        : Tooltip(
+                            message:
+                                'Short by ${formatDollars(st.shortBy)} '
+                                'in ${monthFormat.format(st.goal.by)}',
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  'Add ${formatDollars(st.extra)} /mo',
+                                  style: textTheme.labelLarge?.copyWith(
+                                    color: palette.watch,
+                                    fontFeatures: tabular,
+                                  ),
+                                  textAlign: TextAlign.right,
+                                ),
+                                if (st.reached case final later?)
+                                  Text(
+                                    'or move to ${monthFormat.format(later)}',
+                                    style: muted,
+                                    textAlign: TextAlign.right,
+                                  ),
+                              ],
+                            ),
+                          ),
                   ),
                   PopupMenuButton<String>(
                     tooltip: 'More',
@@ -1947,7 +1955,7 @@ class YourPlanCard extends StatelessWidget {
     this.location,
   });
 
-  final String? location; // Where plans are saved, shown at the bottom
+  final String? location; // Where plans are saved; null = not saved
   final List<Plan> plans;
   final DateTime firstMonth; // The earliest month a plan can start
   final ValueChanged<List<Plan>> onChanged; // The new list, to save
@@ -2128,14 +2136,14 @@ class YourPlanCard extends StatelessWidget {
           ),
         ],
 
-        // WHERE IT'S SAVED
-        const SizedBox(height: 12),
-        Text(
-          location == null
-              ? 'Sample data: plans are kept until the app closes.'
-              : 'Saved on this computer: $location',
-          style: muted,
-        ),
+        // Sample data: nothing is saved
+        if (location == null) ...[
+          const SizedBox(height: 12),
+          Text(
+            'Sample data: plans are kept until the app closes.',
+            style: muted,
+          ),
+        ],
       ],
     );
   }
@@ -2883,7 +2891,6 @@ class DriversPanel extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Drivers', style: textTheme.titleSmall),
-        Text('Click one to change it', style: muted),
         const SizedBox(height: 8),
         Text('Based on', style: muted),
         const SizedBox(height: 4),
@@ -3300,6 +3307,9 @@ class ForecastChart extends StatefulWidget {
 class _ForecastChartState extends State<ForecastChart> {
   int? _hover; // [STATE] The month under the pointer
 
+  static const _scaleWidth = 64.0; // [LAYOUT] The dollar scale, at the right
+  static const _monthsHeight = 24.0; // [LAYOUT] The months, at the bottom
+
   @override
   Widget build(BuildContext context) {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
@@ -3414,9 +3424,6 @@ class _ForecastChartState extends State<ForecastChart> {
         barWidth: width,
         dashArray: dashed ? [6, 4] : null,
         isStrokeCapRound: !dashed,
-        isCurved: true,
-        curveSmoothness: 0.2,
-        preventCurveOverShooting: true,
         belowBarData: BarAreaData(
           show: fade > 0,
           gradient: LinearGradient(
@@ -3443,9 +3450,6 @@ class _ForecastChartState extends State<ForecastChart> {
       spots: spotsOf(v),
       color: Colors.transparent,
       barWidth: 0,
-      isCurved: true,
-      curveSmoothness: 0.2,
-      preventCurveOverShooting: true,
       dotData: const FlDotData(show: false),
     );
 
@@ -3556,186 +3560,282 @@ class _ForecastChartState extends State<ForecastChart> {
       );
     }
 
+    /// Names for the marks: goals first, then the milestones. Each goes
+    /// above or below its mark; one that would cover another is left to the
+    /// value card. [size] is the whole chart's, scales included.
+    List<Widget> markLabels(Size size) {
+      final plotWidth = size.width - _scaleWidth;
+      final plotHeight = size.height - _monthsHeight;
+      double xOf(int i) => (i - first) / (last - first) * plotWidth;
+      double yOf(double v) => (maxY - v) / (maxY - minY) * plotHeight;
+
+      final names = <(int, double, String, Color, bool)>[
+        for (final (i, g) in flags)
+          (
+            i,
+            g.cumulative,
+            g.goal.name,
+            g.onTrack ? palette.good : palette.watch,
+            true, // Below, clear of the lines
+          ),
+        if (on(ForecastLine.forecast))
+          for (final (month, name) in [
+            (widget.threeMonths, '3 months reached'),
+            (widget.sixMonths, '6 months reached'),
+            (widget.lowest.month, 'Tightest'),
+          ])
+            if (indexOf(month) case final i when i > 0)
+              (i, ahead[i]!, name, colors.onSurface, false),
+      ];
+
+      // The safety nets' own labels, at the right, are already there
+      final taken = <Rect>[
+        if (basis.essentials > 0)
+          for (final v in [three, six])
+            Rect.fromLTWH(plotWidth - 72, yOf(v) - 20, 72, 20),
+      ];
+      final labels = <Widget>[];
+      for (final (i, value, name, color, below) in names) {
+        final style = textTheme.labelSmall?.copyWith(
+          color: color,
+          fontWeight: FontWeight.w600,
+        );
+        final painter = TextPainter(
+          text: TextSpan(text: name, style: style),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        final width = math.min(painter.width + 9, math.min(180.0, plotWidth));
+        final height = painter.height + 2;
+        painter.dispose();
+        final left = (xOf(i) - width / 2)
+            .clamp(0.0, plotWidth - width)
+            .toDouble();
+        Rect spot(bool under) => Rect.fromLTWH(
+          left,
+          under ? yOf(value) + 8 : yOf(value) - 8 - height,
+          width,
+          height,
+        );
+        for (final place in [spot(below), spot(!below)]) {
+          if (place.top < 0 || place.bottom > plotHeight) continue;
+          if (taken.any((t) => t.overlaps(place))) continue;
+          taken.add(place);
+          labels.add(
+            Positioned.fromRect(
+              rect: place,
+              child: IgnorePointer(
+                child: ColoredBox(
+                  color: colors.surfaceContainerLowest.withValues(alpha: 0.85),
+                  child: Center(
+                    child: Text(
+                      name,
+                      style: style,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          break;
+        }
+      }
+      return labels;
+    }
+
     final span = last - first;
     final every = span <= 18 ? 3 : span <= 36 ? 6 : 12; // Months per label
 
     return SizedBox(
       height: widget.height, // [LAYOUT] Ends level with the Drivers panel
-      child: LineChart(
-        LineChartData(
-          minX: first.toDouble(),
-          maxX: last.toDouble(),
-          minY: minY,
-          maxY: maxY,
-          borderData: FlBorderData(show: false),
-          gridData: FlGridData(
-            drawVerticalLine: false,
-            horizontalInterval: step,
-            getDrawingHorizontalLine: (_) => FlLine(
-              color: colors.outlineVariant.withValues(alpha: 0.5),
-              strokeWidth: 1,
-            ),
-          ),
-          titlesData: FlTitlesData(
-            leftTitles: const AxisTitles(),
-            topTitles: const AxisTitles(),
-            rightTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                reservedSize: 64,
-                interval: step,
-                getTitlesWidget: (v, meta) => SideTitleWidget(
-                  meta: meta,
-                  child: Text(
-                    '${v < 0 ? '−' : ''}${formatShortDollars(v)}',
-                    style: muted,
-                    maxLines: 1,
-                    softWrap: false,
-                  ),
-                ),
-              ),
-            ),
-            bottomTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                reservedSize: 24,
-                interval: 1,
-                getTitlesWidget: (v, meta) {
-                  final i = v.round();
-                  if (v != i || i % every != 0) return const SizedBox.shrink();
-                  return SideTitleWidget(
-                    meta: meta,
-                    fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
-                    child: Text(
-                      i == 0
-                          ? 'Today'
-                          : DateFormat(every == 3 ? 'MMM' : 'MMM yy')
-                              .format(monthAt(i)),
-                      style: i == 0
-                          ? muted?.copyWith(
-                              color: colors.onSurface,
-                              fontWeight: FontWeight.w600,
-                            )
-                          : muted,
+      child: LayoutBuilder(
+        builder: (context, box) => Stack(
+          children: [
+            Positioned.fill(
+              child: LineChart(
+                LineChartData(
+                  minX: first.toDouble(),
+                  maxX: last.toDouble(),
+                  minY: minY,
+                  maxY: maxY,
+                  borderData: FlBorderData(show: false),
+                  gridData: FlGridData(
+                    drawVerticalLine: false,
+                    horizontalInterval: step,
+                    getDrawingHorizontalLine: (_) => FlLine(
+                      color: colors.outlineVariant.withValues(alpha: 0.5),
+                      strokeWidth: 1,
                     ),
-                  );
-                },
-              ),
-            ),
-          ),
-          extraLinesData: ExtraLinesData(
-            verticalLines: [
-              // Today, between what happened and what's ahead
-              if (first < 0) mark(0, null, color: colors.outline),
-              // Where the tracked plan begins
-              if (planStart != null &&
-                  planStart >= first &&
-                  planStart <= last &&
-                  on(ForecastLine.tracked))
-                mark(
-                  planStart,
-                  'Plan starts',
-                  color: palette.plan,
-                  dashes: [3, 3],
-                  alignment: Alignment.bottomRight,
-                ),
-              // Where each of Your plan's items starts
-              for (final (start, label) in widget.events)
-                if (indexOf(start) > 0)
-                  mark(
-                    indexOf(start),
-                    label,
-                    color: palette.cash,
-                    dashes: [3, 3],
                   ),
-              // The crosshair
-              if (hover != null) mark(hover, null, color: colors.onSurface),
-            ],
-            horizontalLines: [
-              if (basis.essentials > 0) ...[
-                safetyLine(three, '3 months', palette.watch),
-                safetyLine(six, '6 months', palette.good),
-              ],
-              if (minY < 0) HorizontalLine(y: 0, color: colors.outline),
-            ],
-          ),
-          // The crosshair moves month by month; one card shows every value
-          lineTouchData: LineTouchData(
-            handleBuiltInTouches: false,
-            touchSpotThreshold: 1000, // Always the nearest month
-            touchCallback: (event, response) {
-              final spots = event.isInterestedForInteractions
-                  ? response?.lineBarSpots
-                  : null;
-              int? next;
-              for (final s in spots ?? const <LineBarSpot>[]) {
-                if (s.barIndex == 0) next = s.x.round();
-              }
-              if (next != _hover) setState(() => _hover = next); // [STATE]
-            },
-            touchTooltipData: LineTouchTooltipData(
-              getTooltipColor: (_) => tooltipColor(context),
-              maxContentWidth: 260,
-              fitInsideHorizontally: true, // [LAYOUT] Never cut at an edge
-              fitInsideVertically: true,
-              getTooltipItems: (touched) => [
-                for (final s in touched) card(s.x.round()),
-              ],
-            ),
-          ),
-          showingTooltipIndicators: [
-            if (hover != null)
-              ShowingTooltipIndicators([
-                LineBarSpot(trackBar, 0, trackBar.spots[hover - first]),
-              ]),
-          ],
-          betweenBarsData: [
-            if (showGap)
-              BetweenBarsData(
-                fromIndex: 1,
-                toIndex: 2,
-                color: gapColor.withValues(alpha: 0.16),
-              ),
-          ],
-          lineBarsData: [
-            trackBar, // First: the crosshair counts on it
-            if (showGap) ...[
-              unseen({for (final i in judged) i: actual[i]!}),
-              unseen({for (final i in judged) i: tracked[i]!}),
-            ],
-            if (withoutPlan != null)
-              bar(ForecastLine.withoutPlan, withoutPlan, width: 1.8),
-            if (tracked.isNotEmpty)
-              bar(ForecastLine.tracked, tracked, width: 2),
-            bar(ForecastLine.forecast, ahead, fade: 0.06, dots: marked),
-            bar(
-              ForecastLine.actual,
-              actual,
-              width: 2.8,
-              fade: 0.18,
-              dots: const {0}, // Today
-            ),
-            // The goal flags: dots only, green when on track, amber if short
-            if (flags.isNotEmpty)
-              LineChartBarData(
-                spots: [
-                  for (final (i, g) in flags)
-                    FlSpot(i.toDouble(), g.cumulative),
-                ],
-                barWidth: 0,
-                color: Colors.transparent,
-                dotData: FlDotData(
-                  getDotPainter: (spot, percent, bar, index) =>
-                      FlDotSquarePainter(
-                        size: 10,
-                        color: flags[index].$2.onTrack
-                            ? palette.good
-                            : palette.watch,
-                        strokeWidth: 2,
-                        strokeColor: colors.surfaceContainerLowest,
+                  titlesData: FlTitlesData(
+                    leftTitles: const AxisTitles(),
+                    topTitles: const AxisTitles(),
+                    rightTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: _scaleWidth,
+                        interval: step,
+                        getTitlesWidget: (v, meta) => SideTitleWidget(
+                          meta: meta,
+                          child: Text(
+                            '${v < 0 ? '−' : ''}${formatShortDollars(v)}',
+                            style: muted,
+                            maxLines: 1,
+                            softWrap: false,
+                          ),
+                        ),
                       ),
+                    ),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: _monthsHeight,
+                        interval: 1,
+                        getTitlesWidget: (v, meta) {
+                          final i = v.round();
+                          if (v != i || i % every != 0) return const SizedBox.shrink();
+                          return SideTitleWidget(
+                            meta: meta,
+                            fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
+                            child: Text(
+                              i == 0
+                                  ? 'Today'
+                                  : DateFormat(every == 3 ? 'MMM' : 'MMM yy')
+                                      .format(monthAt(i)),
+                              style: i == 0
+                                  ? muted?.copyWith(
+                                      color: colors.onSurface,
+                                      fontWeight: FontWeight.w600,
+                                    )
+                                  : muted,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  extraLinesData: ExtraLinesData(
+                    verticalLines: [
+                      // Today, between what happened and what's ahead
+                      if (first < 0) mark(0, null, color: colors.outline),
+                      // Where the tracked plan begins
+                      if (planStart != null &&
+                          planStart >= first &&
+                          planStart <= last &&
+                          on(ForecastLine.tracked))
+                        mark(
+                          planStart,
+                          'Plan starts',
+                          color: palette.plan,
+                          dashes: [3, 3],
+                          alignment: Alignment.bottomRight,
+                        ),
+                      // Where each of Your plan's items starts
+                      for (final (start, label) in widget.events)
+                        if (indexOf(start) > 0)
+                          mark(
+                            indexOf(start),
+                            label,
+                            color: palette.cash,
+                            dashes: [3, 3],
+                          ),
+                      // The crosshair
+                      if (hover != null) mark(hover, null, color: colors.onSurface),
+                    ],
+                    horizontalLines: [
+                      if (basis.essentials > 0) ...[
+                        safetyLine(three, '3 months', palette.watch),
+                        safetyLine(six, '6 months', palette.good),
+                      ],
+                      if (minY < 0) HorizontalLine(y: 0, color: colors.outline),
+                    ],
+                  ),
+                  // The crosshair moves month by month; one card shows every value
+                  lineTouchData: LineTouchData(
+                    handleBuiltInTouches: false,
+                    touchSpotThreshold: 1000, // Always the nearest month
+                    touchCallback: (event, response) {
+                      final spots = event.isInterestedForInteractions
+                          ? response?.lineBarSpots
+                          : null;
+                      int? next;
+                      for (final s in spots ?? const <LineBarSpot>[]) {
+                        if (s.barIndex == 0) next = s.x.round();
+                      }
+                      if (next != _hover) setState(() => _hover = next); // [STATE]
+                    },
+                    touchTooltipData: LineTouchTooltipData(
+                      getTooltipColor: (_) => tooltipColor(context),
+                      maxContentWidth: 260,
+                      fitInsideHorizontally: true, // [LAYOUT] Never cut at an edge
+                      fitInsideVertically: true,
+                      getTooltipItems: (touched) => [
+                        for (final s in touched) card(s.x.round()),
+                      ],
+                    ),
+                  ),
+                  showingTooltipIndicators: [
+                    if (hover != null)
+                      ShowingTooltipIndicators([
+                        LineBarSpot(trackBar, 0, trackBar.spots[hover - first]),
+                      ]),
+                  ],
+                  betweenBarsData: [
+                    if (showGap)
+                      BetweenBarsData(
+                        fromIndex: 1,
+                        toIndex: 2,
+                        color: gapColor.withValues(alpha: 0.16),
+                      ),
+                  ],
+                  lineBarsData: [
+                    trackBar, // First: the crosshair counts on it
+                    if (showGap) ...[
+                      unseen({for (final i in judged) i: actual[i]!}),
+                      unseen({for (final i in judged) i: tracked[i]!}),
+                    ],
+                    if (withoutPlan != null)
+                      bar(ForecastLine.withoutPlan, withoutPlan, width: 1.8),
+                    if (tracked.isNotEmpty)
+                      bar(ForecastLine.tracked, tracked, width: 2),
+                    bar(ForecastLine.forecast, ahead, fade: 0.06, dots: marked),
+                    bar(
+                      ForecastLine.actual,
+                      actual,
+                      width: 2.8,
+                      fade: 0.18,
+                      dots: const {0}, // Today
+                    ),
+                    // The goal flags: dots only, green when on track, amber if short
+                    if (flags.isNotEmpty)
+                      LineChartBarData(
+                        spots: [
+                          for (final (i, g) in flags)
+                            FlSpot(i.toDouble(), g.cumulative),
+                        ],
+                        barWidth: 0,
+                        color: Colors.transparent,
+                        dotData: FlDotData(
+                          getDotPainter: (spot, percent, bar, index) =>
+                              FlDotSquarePainter(
+                                size: 10,
+                                color: flags[index].$2.onTrack
+                                    ? palette.good
+                                    : palette.watch,
+                                strokeWidth: 2,
+                                strokeColor: colors.surfaceContainerLowest,
+                              ),
+                        ),
+                      ),
+                  ],
                 ),
-              ),
+            ),
+            ),
+            // The value card says it all while the pointer is on the chart
+            if (hover == null) ...markLabels(box.biggest),
           ],
         ),
       ),
@@ -5294,62 +5394,79 @@ class PageHeader extends StatelessWidget {
   }
 }
 
-/// A filled card listing problems found in the data files.
-class DataNotices extends StatelessWidget {
+/// Problems found in the data files, as one quiet line. With more than one,
+/// a click shows the list.
+class DataNotices extends StatefulWidget {
   const DataNotices({super.key, required this.notices});
 
   final List<String> notices;
+
+  @override
+  State<DataNotices> createState() => _DataNoticesState();
+}
+
+class _DataNoticesState extends State<DataNotices> {
+  bool _open = false; // [STATE] The list is showing
 
   static const _maxShown = 5;
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    final text = textTheme.bodySmall?.copyWith(
-      color: colors.onTertiaryContainer,
-    );
+    final text = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final notices = widget.notices;
+    final single = notices.length == 1;
 
-    // A banner in the theme's tertiary container colors: noticeable, calm.
-    return Card.filled(
-      margin: EdgeInsets.zero,
-      color: colors.tertiaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(Icons.info_outline_rounded, color: colors.onTertiaryContainer),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    notices.length == 1
-                        ? '1 thing to check in your data'
-                        : '${notices.length} things to check in your data',
-                    style: textTheme.titleSmall?.copyWith(
-                      color: colors.onTertiaryContainer,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  for (final notice in notices.take(_maxShown))
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Text(notice, style: text),
-                    ),
-                  if (notices.length > _maxShown)
-                    Text(
-                      'and ${notices.length - _maxShown} more',
-                      style: text?.copyWith(fontStyle: FontStyle.italic),
-                    ),
-                ],
-              ),
-            ),
-          ],
+    final line = Row(
+      children: [
+        Icon(Icons.info_outline_rounded, size: 16, color: palette.watch),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            single
+                ? notices.single
+                : '${notices.length} things to check in your data',
+            style: text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
-      ),
+        if (!single)
+          Icon(
+            _open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+            size: 18,
+            color: colors.onSurfaceVariant,
+          ),
+      ],
+    );
+    if (single) return Tooltip(message: notices.single, child: line);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => setState(() => _open = !_open), // [STATE]
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: line,
+          ),
+        ),
+        if (_open) ...[
+          for (final notice in notices.take(_maxShown))
+            Padding(
+              padding: const EdgeInsets.only(left: 24, top: 2, bottom: 2),
+              child: Text(notice, style: text),
+            ),
+          if (notices.length > _maxShown)
+            Padding(
+              padding: const EdgeInsets.only(left: 24, top: 2),
+              child: Text('and ${notices.length - _maxShown} more', style: text),
+            ),
+        ],
+      ],
     );
   }
 }

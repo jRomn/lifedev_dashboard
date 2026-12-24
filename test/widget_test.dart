@@ -273,6 +273,10 @@ void main() {
     expect(find.byType(ForecastChart), findsOneWidget);
     expect(find.byType(MilestoneSteps), findsOneWidget);
     expect(find.text('Tightest month'), findsOneWidget);
+    // No explanatory rows
+    expect(find.textContaining('Where your Accessible'), findsNothing);
+    expect(find.text('Click one to change it'), findsNothing);
+    expect(find.text('In priority order'), findsNothing);
     // The pills sit under the chart, below the fold: scroll to them first
     final twoYears = find.descendant(
       of: find.byKey(const ValueKey('forecast-range')),
@@ -326,7 +330,13 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('goal-target')), '5620');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(find.text('Summer class'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(GoalsCard),
+        matching: find.text('Summer class'),
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('a month'), findsWidgets);
 
     // Expected vs. actual: inside the Forecast card, above the chart
@@ -1328,6 +1338,21 @@ void main() {
     expect(back[1].ended, isNull);
   });
 
+  testWidgets('Notices: one slim line, and the list on a click', (tester) async {
+    Future<void> show(List<String> notices) => tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: DataNotices(notices: notices))),
+    );
+    await show(['No balance yet for: Savings']);
+    expect(find.text('No balance yet for: Savings'), findsOneWidget);
+
+    await show(['First', 'Second']);
+    expect(find.text('First'), findsNothing);
+    await tester.tap(find.text('2 things to check in your data'));
+    await tester.pumpAndSettle();
+    expect(find.text('First'), findsOneWidget);
+    expect(find.text('Second'), findsOneWidget);
+  });
+
   test('Goals: in priority order, against the forecast', () {
     final basis = ForecastBasis(
       start: DateTime(2026, 12, 24),
@@ -1364,6 +1389,10 @@ void main() {
     ).single;
     expect(soon.onTrack, isFalse);
     expect(soon.shortBy, 20000 - 13000);
+    // The way out: 3,500 more a month, or the month it gets there
+    expect(soon.extra, 7000 / 2);
+    // April: 18,000; May: 19,000; June: 20,000
+    expect(soon.reached, DateTime(2027, 6));
 
     // Saved and read back, a quoted name included
     final back = goalsFromCsv(

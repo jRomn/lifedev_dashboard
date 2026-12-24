@@ -2012,6 +2012,7 @@ class GoalStatus {
     required this.monthly,
     required this.reached,
     required this.shortBy,
+    this.extra = 0,
   });
 
   final Goal goal;
@@ -2020,6 +2021,8 @@ class GoalStatus {
   final double monthly; // What it needs a month from now to its date
   final DateTime? reached; // First month the forecast covers it; null = not
   final double shortBy; // At its date: how much is missing (0 = on track)
+
+  final double extra; // More a month, on top of the forecast, to make it
 
   bool get onTrack => shortBy <= 0;
 }
@@ -2054,6 +2057,7 @@ List<GoalStatus> goalStatuses(
     final balanceAtDate = atDate?.balance ?? startBalance;
     final monthsLeft = months.where((m) => !m.month.isAfter(g.by)).length;
     final missing = math.max(0.0, cumulative - startBalance);
+    final shortBy = math.max(0.0, cumulative - balanceAtDate);
     result.add(
       GoalStatus(
         goal: g,
@@ -2061,7 +2065,8 @@ List<GoalStatus> goalStatuses(
         progress: progress,
         monthly: monthsLeft > 0 ? missing / monthsLeft : missing,
         reached: reached,
-        shortBy: math.max(0.0, cumulative - balanceAtDate),
+        shortBy: shortBy,
+        extra: monthsLeft > 0 ? shortBy / monthsLeft : shortBy,
       ),
     );
     before = cumulative;
