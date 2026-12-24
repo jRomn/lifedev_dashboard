@@ -1,5 +1,6 @@
-import 'dart:ui' show Size;
+import 'dart:ui' show Color, Offset, PointerDeviceKind, Size;
 
+import 'package:fl_chart/fl_chart.dart' show LineChart, LineChartBarData;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart'
     show ColoredBox, SingleChildScrollView, ValueKey;
@@ -328,8 +329,32 @@ void main() {
     expect(find.text('Summer class'), findsOneWidget);
     expect(find.textContaining('a month'), findsWidgets);
 
-    // Expected vs. actual: start tracking today's forecast
-    expect(find.text('Expected vs. actual'), findsOneWidget);
+    // Expected vs. actual: inside the Forecast card, above the chart
+    final section = find.text('Expected vs. actual');
+    expect(section, findsOneWidget);
+    expect(
+      tester.getTopLeft(section).dy,
+      lessThan(tester.getTopLeft(find.byType(ForecastChart)).dy),
+    );
+    // The chart's lines, with their switches in the legend
+    LineChartBarData? lineOf(Color color, {required bool dashed}) {
+      final chart = tester.widget<LineChart>(
+        find.descendant(
+          of: find.byType(ForecastChart),
+          matching: find.byType(LineChart),
+        ),
+      );
+      for (final b in chart.data.lineBarsData) {
+        if (b.color == color && (b.dashArray != null) == dashed) return b;
+      }
+      return null;
+    }
+
+    final palette = AppColors.of(tester.element(find.byType(ForecastChart)));
+    expect(lineOf(palette.cash, dashed: false)!.show, isTrue); // Actual
+    expect(lineOf(palette.cash, dashed: true)!.show, isTrue); // Forecast
+    expect(lineOf(palette.plan, dashed: false), isNull); // Not tracking
+    expect(find.text('Tracked plan'), findsNothing);
     // Drivers is only a what-if: its edited number shows no target bar
     expect(find.byType(TargetProgress), findsNothing);
     final start = find.text('Start tracking');
@@ -341,6 +366,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Plan to track'), findsOneWidget);
     expect(find.text('2500.00'), findsOneWidget);
+    expect(find.textContaining('Suggested from'), findsNothing);
+    // The start: a field that opens the month panel
+    expect(find.text('Dec 1, 2026'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('plan-from')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Next year'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Feb'));
+    await tester.pumpAndSettle();
+    expect(find.text('Feb 1, 2027'), findsOneWidget);
     final cancel = find.text('Cancel');
     await tester.ensureVisible(cancel);
     await tester.pumpAndSettle();
@@ -372,6 +407,43 @@ void main() {
     expect(find.byType(TargetProgress), findsNothing); // Not begun yet
     expect(find.text('\$2,500.00'), findsOneWidget); // Drivers, unchanged
     expect(find.text('First check at the end of December'), findsOneWidget);
+
+    // The plan is on the forecast chart: a start and 12 months, from today
+    final planLine = lineOf(palette.plan, dashed: false)!;
+    expect(planLine.show, isTrue);
+    expect(planLine.spots.length, 13);
+    expect(planLine.spots.first.x, 0);
+    // The crosshair: one value card while the pointer is over the chart
+    await tester.ensureVisible(find.byType(ForecastChart));
+    await tester.pumpAndSettle();
+    int cards() => tester
+        .widget<LineChart>(
+          find.descendant(
+            of: find.byType(ForecastChart),
+            matching: find.byType(LineChart),
+          ),
+        )
+        .data
+        .showingTooltipIndicators
+        .length;
+    expect(cards(), 0);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(1, 1));
+    await mouse.moveTo(tester.getCenter(find.byType(ForecastChart)));
+    await tester.pumpAndSettle();
+    expect(cards(), 1);
+    await mouse.moveTo(const Offset(1, 1));
+    await tester.pumpAndSettle();
+    expect(cards(), 0);
+    await mouse.removePointer();
+
+    // Its legend entry hides it
+    final planSwitch = find.byKey(const ValueKey('line-tracked'));
+    await tester.ensureVisible(planSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(planSwitch);
+    await tester.pumpAndSettle();
+    expect(lineOf(palette.plan, dashed: false)!.show, isFalse);
 
     // Your plan: empty, with the templates as chips
     expect(find.text('Your plan'), findsOneWidget);

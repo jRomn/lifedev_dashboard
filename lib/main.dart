@@ -138,6 +138,7 @@ class AppColors {
       bad = c.error, // A change in the wrong direction
       watch = custom.warning, // A vital sign between good and bad
       cash = c.primary, // Also "Available now"
+      plan = c.tertiary, // The plan being tracked
       hsa = c.tertiary,
       retirement = c.secondaryFixedDim,
       otherAsset = c.outlineVariant,
@@ -166,6 +167,7 @@ class AppColors {
   final Color income, expense, spent, savings, available, deficit, balance;
   final Color good, bad, watch;
   final Color cash, hsa, retirement, otherAsset; // Asset groups
+  final Color plan; // The plan being tracked
   final List<Color> categories; // Expense categories, in order
   final Color otherCategory;
 
@@ -960,6 +962,13 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     // This month's discretionary so far, and each month's, for the target
     final thisMonth = DateTime(data.updatedOn.year, data.updatedOn.month);
     final soFar = data.months[thisMonth]?.discretionarySpendTotal ?? 0;
+    // Accessible at each month's end, from the data
+    final actuals = {
+      for (final p in data.trend)
+        if (p.accessible != null &&
+            p.date.day == DateTime(p.date.year, p.date.month + 1, 0).day)
+          DateTime(p.date.year, p.date.month): p.accessible!,
+    };
 
     final statuses = goalStatuses(
       goals,
@@ -1007,6 +1016,33 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                   if (p.on) (p.start, YourPlanCard.markerOf(p)),
               ],
               goals: statuses,
+              tracking: _tracking,
+              actuals: actuals,
+              // Does reality follow the plan?
+              trackingSection: TrackingCard(
+                tracking: _tracking,
+                history: _history,
+                onForget: (i) => _updateHistory([..._history]..removeAt(i)),
+                months: data.months,
+                soFar: soFar,
+                asOf: data.updatedOn,
+                actuals: actuals,
+                suggested: basis,
+                plans: [
+                  for (final p in _plans)
+                    if (p.on) p,
+                ],
+                // Saved apart from Drivers: changing those later doesn't
+                // touch the plan being tracked
+                onStart: (from, numbers) => _track(
+                  Tracking.commit(
+                    basis.withNumbers(numbers),
+                    from: from,
+                    plan: planItems,
+                  ),
+                ),
+                onStop: () => _track(null),
+              ),
             ),
           ),
           const SizedBox(height: 24),
@@ -1022,42 +1058,6 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
               ),
               firstMonth: DateTime(data.updatedOn.year, data.updatedOn.month + 1),
               onChanged: _updateGoals,
-            ),
-          ),
-          const SizedBox(height: 24),
-
-          // EXPECTED VS. ACTUAL: does reality follow the plan?
-          AppCard(
-            child: TrackingCard(
-              tracking: _tracking,
-              history: _history,
-              onForget: (i) => _updateHistory([..._history]..removeAt(i)),
-              months: data.months,
-              soFar: soFar,
-              asOf: data.updatedOn,
-              actuals: {
-                // Accessible at each month's end, from the data
-                for (final p in data.trend)
-                  if (p.accessible != null &&
-                      p.date.day ==
-                          DateTime(p.date.year, p.date.month + 1, 0).day)
-                    DateTime(p.date.year, p.date.month): p.accessible!,
-              },
-              suggested: basis,
-              plans: [
-                for (final p in _plans)
-                  if (p.on) p,
-              ],
-              // Saved apart from Drivers: changing those later doesn't
-              // touch the plan being tracked
-              onStart: (from, numbers) => _track(
-                Tracking.commit(
-                  basis.withNumbers(numbers),
-                  from: from,
-                  plan: planItems,
-                ),
-              ),
-              onStop: () => _track(null),
             ),
           ),
           const SizedBox(height: 24),
@@ -1231,7 +1231,6 @@ class _PlanFormState extends State<PlanForm> {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
     // What a usual month leaves with these numbers
     final pay = _amount('netPay');
@@ -1245,32 +1244,17 @@ class _PlanFormState extends State<PlanForm> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const CardTitle('Plan to track'),
-        Text('Suggested from Drivers. Change what you need.', style: muted),
         const SizedBox(height: 16),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: DropdownButtonFormField<DateTime>(
+              child: MonthPicker(
                 key: const ValueKey('plan-from'),
-                initialValue: _from,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Start',
-                  helperText: 'On the 1st, so the whole month counts',
-                  helperMaxLines: 2,
-                ),
-                items: [
-                  for (final m in _months)
-                    DropdownMenuItem(
-                      value: m,
-                      child: Text(
-                        DateFormat('MMM yyyy').format(m),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-                onChanged: (m) => setState(() => _from = m ?? _from), // [STATE]
+                label: 'Start',
+                value: _from,
+                available: _months.toSet(),
+                onChanged: (m) => setState(() => _from = m), // [STATE]
               ),
             ),
             for (final (key, label, _, _) in _fields) ...[
@@ -1304,15 +1288,22 @@ class _PlanFormState extends State<PlanForm> {
         ],
         if (widget.plans.isNotEmpty) ...[
           const SizedBox(height: 12),
-          Text('Also included, from Your plan', style: muted),
-          for (final p in widget.plans)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                '${p.name} · ${YourPlanCard.summaryOf(p)}',
-                style: textTheme.bodySmall,
-              ),
-            ),
+          // Your plan's items, included as they are
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final p in widget.plans)
+                Tooltip(
+                  message: 'Included · ${YourPlanCard.summaryOf(p)}',
+                  child: Chip(
+                    avatar: Icon(YourPlanCard.iconOf(p.kind), size: 16),
+                    label: Text(p.name),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+            ],
+          ),
         ],
         if (_error case final error?) ...[
           const SizedBox(height: 12),
@@ -1646,11 +1637,10 @@ class _GoalEditorState extends State<GoalEditor> {
   }
 }
 
-/// Expected vs. actual: the plan being tracked (dashed) against your real
-/// month-end Accessible (solid), how far ahead or behind you are and why,
-/// then each month's discretionary against its target. Before tracking: an
-/// invitation, then the plan's numbers to confirm, right in the card. Past
-/// plans fold below.
+/// Expected vs. actual, above the forecast chart that draws both: how far
+/// ahead of or behind the tracked plan you are and why, then each month's
+/// discretionary against its target. Before tracking: a button, then the
+/// plan's numbers to confirm, right here. Past plans fold below.
 class TrackingCard extends StatefulWidget {
   const TrackingCard({
     super.key,
@@ -1802,24 +1792,13 @@ class _TrackingCardState extends State<TrackingCard> {
     final actuals = widget.actuals;
     void openForm() => setState(() => _setting = true); // [STATE]
 
-    // NOT TRACKING: what it does, and the button
+    // NOT TRACKING: the button to begin
     if (t == null) {
       return Row(
         children: [
           Icon(Icons.flag_outlined, color: colors.primary),
           const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const CardTitle('Expected vs. actual'),
-                Text(
-                  'Set a plan, then see each month whether reality follows.',
-                  style: muted,
-                ),
-              ],
-            ),
-          ),
+          const Expanded(child: CardTitle('Expected vs. actual')),
           FilledButton.tonalIcon(
             onPressed: openForm,
             icon: const Icon(Icons.flag_outlined, size: 18),
@@ -1829,15 +1808,7 @@ class _TrackingCardState extends State<TrackingCard> {
       );
     }
 
-    // TRACKING: the saved line, the real one, the verdict
-    // The line begins at the end of the month before the first one tracked
-    final keys = t.expected.keys.toList()..sort();
-    final before = DateTime(keys.first.year, keys.first.month - 1);
-    final axis = [before, ...keys];
-    final shift = t.startShift(actuals);
-    double expectedAt(int i) => i == 0
-        ? (t.startBalance ?? actuals[before] ?? t.expected[keys.first]!) + shift
-        : t.expected[axis[i]]! + shift;
+    // TRACKING: the dates, the verdict
     final check = t.latestCheck(actuals);
     final reasons = check == null
         ? const <(String, double)>[]
@@ -1847,7 +1818,7 @@ class _TrackingCardState extends State<TrackingCard> {
     final waiting = asOf != null && asOf.isBefore(t.started); // Not begun yet
 
     final verdict = check == null
-        ? 'First check at the end of ${DateFormat('MMMM').format(keys.first)}'
+        ? 'First check at the end of ${DateFormat('MMMM').format(t.startMonth)}'
         : '${_verdict(check.difference)} in '
               '${DateFormat('MMM').format(check.month)}';
     final verdictColor = check == null
@@ -1855,17 +1826,6 @@ class _TrackingCardState extends State<TrackingCard> {
         : check.difference >= 0
         ? palette.good
         : palette.bad;
-
-    final expectedSpots = [
-      for (var i = 0; i < axis.length; i++) FlSpot(i.toDouble(), expectedAt(i)),
-    ];
-    final actualSpots = [
-      for (var i = 1; i < axis.length; i++)
-        if (actuals[axis[i]] case final v?) FlSpot(i.toDouble(), v),
-    ];
-    final all = [...expectedSpots, ...actualSpots].map((s) => s.y);
-    final low = all.reduce(math.min), high = all.reduce(math.max);
-    final step = NetWorthTrend.niceStep(math.max(high - low, 1) / 3);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1913,122 +1873,9 @@ class _TrackingCardState extends State<TrackingCard> {
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 160,
-          child: LineChart(
-            LineChartData(
-              minX: 0,
-              maxX: (axis.length - 1).toDouble(),
-              minY: (low / step).floor() * step.toDouble(),
-              maxY: math.max((high / step).ceil() * step, (low / step).floor() * step + step).toDouble(),
-              borderData: FlBorderData(show: false),
-              gridData: FlGridData(
-                drawVerticalLine: false,
-                horizontalInterval: step,
-                getDrawingHorizontalLine: (_) => FlLine(
-                  color: colors.outlineVariant.withValues(alpha: 0.6),
-                  strokeWidth: 1,
-                ),
-              ),
-              titlesData: FlTitlesData(
-                leftTitles: const AxisTitles(),
-                topTitles: const AxisTitles(),
-                rightTitles: AxisTitles(
-                  sideTitles: SideTitles(
-                    showTitles: true,
-                    reservedSize: 64,
-                    interval: step,
-                    getTitlesWidget: (v, meta) => SideTitleWidget(
-                      meta: meta,
-                      child: Text(
-                        formatShortDollars(v),
-                        style: muted,
-                        maxLines: 1,
-                        softWrap: false,
-                      ),
-                    ),
-                  ),
-                ),
-                bottomTitles: AxisTitles(
-                  sideTitles: SideTitles(
-                    showTitles: true,
-                    reservedSize: 24,
-                    interval: 3,
-                    getTitlesWidget: (v, meta) => SideTitleWidget(
-                      meta: meta,
-                      fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
-                      child: Text(
-                        DateFormat('MMM').format(axis[v.round()]),
-                        style: muted,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              // The day tracking started
-              extraLinesData: ExtraLinesData(
-                verticalLines: [
-                  VerticalLine(
-                    x: 0,
-                    color: colors.outline,
-                    strokeWidth: 1,
-                    label: VerticalLineLabel(
-                      show: true,
-                      alignment: Alignment.topRight,
-                      padding: const EdgeInsets.only(left: 4, top: 2),
-                      labelResolver: (_) => 'Start',
-                      style: muted?.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ],
-              ),
-              lineTouchData: LineTouchData(
-                touchTooltipData: LineTouchTooltipData(
-                  getTooltipColor: (_) => tooltipColor(context),
-                  fitInsideHorizontally: true,
-                  fitInsideVertically: true,
-                  getTooltipItems: (touched) => [
-                    for (final s in touched)
-                      LineTooltipItem(
-                        '${s.barIndex == 0 ? 'Expected' : 'Actual'} '
-                        '${DateFormat('MMM').format(axis[s.x.round()])}: '
-                        '${formatDollars(s.y)}',
-                        tooltipTextStyle(context),
-                      ),
-                  ],
-                ),
-              ),
-              lineBarsData: [
-                LineChartBarData(
-                  spots: expectedSpots,
-                  color: colors.outline,
-                  barWidth: 2,
-                  dashArray: [5, 4],
-                  isCurved: true,
-                  preventCurveOverShooting: true,
-                  dotData: const FlDotData(show: false),
-                ),
-                if (actualSpots.isNotEmpty)
-                  LineChartBarData(
-                    spots: actualSpots,
-                    color: palette.cash,
-                    barWidth: 2.6,
-                    isCurved: true,
-                    preventCurveOverShooting: true,
-                    dotData: const FlDotData(show: true),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text("- - -  Expected (saved)     ——  Actual", style: muted),
 
         // DISCRETIONARY VS. TARGET: each month since tracking started
         if (t.discretionaryTarget case final target?) ...[
-          const SizedBox(height: 16),
-          const Divider(height: 1),
           const SizedBox(height: 12),
           Text(
             'Discretionary vs. target · ${formatDollars(target)} /mo',
@@ -2572,9 +2419,9 @@ enum ForecastRange {
   final int months;
 }
 
-/// Where Accessible money is heading, answer first: "At this pace you'll …"
-/// with the outlook pill; the chart with the Drivers panel beside it; range
-/// pills; then the milestones as a row of steps.
+/// The Forecast card, answer first. From the top: the hero ("At this pace
+/// you'll …" with the outlook pill), the tracking section, the chart with
+/// the Drivers panel beside it, and the milestones as a row of steps.
 class ForecastCard extends StatefulWidget {
   const ForecastCard({
     super.key,
@@ -2587,9 +2434,14 @@ class ForecastCard extends StatefulWidget {
     this.plan = const [],
     this.events = const [],
     this.goals = const [],
+    this.tracking,
+    this.actuals = const {},
+    this.trackingSection,
   });
 
-
+  final Tracking? tracking; // The plan being tracked, on the chart
+  final Map<DateTime, double> actuals; // Month → Accessible at its end
+  final Widget? trackingSection; // Between the hero and the chart
   final List<(DateTime, String)> events; // Where each plan starts: "+8% pay"
   final List<GoalStatus> goals; // Flagged on the chart at their date
   final ForecastBasis basis; // What the forecast runs on (with your numbers)
@@ -2606,6 +2458,7 @@ class ForecastCard extends StatefulWidget {
 
 class _ForecastCardState extends State<ForecastCard> {
   ForecastRange _range = ForecastRange.oneYear; // [STATE] The range picked
+  final Map<ForecastLine, bool> _picked = {}; // [STATE] Lines shown or hidden
   double _chartHeight = 330; // [STATE] Matches the Drivers panel's height
 
   // [LAYOUT] The chart column ends level with the Drivers panel: after each
@@ -2631,7 +2484,6 @@ class _ForecastCardState extends State<ForecastCard> {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
     final basis = widget.basis;
     final asIs = forecast(basis, months: _range.months);
@@ -2651,6 +2503,21 @@ class _ForecastCardState extends State<ForecastCard> {
       Outlook.realistic => palette.good,
       Outlook.tight => palette.watch,
       Outlook.risky || Outlook.notPossible => palette.bad,
+    };
+
+    // The chart's lines: the ones that apply, and the ones shown. While
+    // tracking, "Without your plan" starts hidden to keep the chart clear.
+    final lines = [
+      ForecastLine.actual,
+      ForecastLine.forecast,
+      if (widget.tracking != null) ForecastLine.tracked,
+      if (withPlan != null) ForecastLine.withoutPlan,
+    ];
+    final shownLines = {
+      for (final l in lines)
+        if (_picked[l] ??
+            (l != ForecastLine.withoutPlan || widget.tracking == null))
+          l,
     };
 
     final endLabel = switch (_range) {
@@ -2760,6 +2627,16 @@ class _ForecastCardState extends State<ForecastCard> {
             ],
           ),
         ),
+        // THE TRACKING: a soft strip of its own
+        if (widget.trackingSection case final section?) ...[
+          const SizedBox(height: 12),
+          Material(
+            color: colors.surfaceContainerLow, // [STYLING]
+            borderRadius: BorderRadius.circular(12),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(padding: const EdgeInsets.all(16), child: section),
+          ),
+        ],
         const SizedBox(height: 20),
 
         // THE CHART | THE DRIVERS
@@ -2780,10 +2657,19 @@ class _ForecastCardState extends State<ForecastCard> {
                     lowest: summary.lowest,
                     threeMonths: summary.threeMonths,
                     sixMonths: summary.sixMonths,
+                    tracking: widget.tracking,
+                    actuals: widget.actuals,
+                    shown: shownLines,
+                    pastMonths: switch (_range) {
+                      ForecastRange.oneYear => 6,
+                      ForecastRange.twoYears => 12,
+                      ForecastRange.fiveYears => 24,
+                    },
                   ),
                   const SizedBox(height: 8),
                   Row(
                     key: _pillsKey,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Wrap(
                         key: const ValueKey('forecast-range'),
@@ -2808,15 +2694,13 @@ class _ForecastCardState extends State<ForecastCard> {
                       const SizedBox(width: 12),
                       // [LAYOUT] The legend gives way; the pills never do
                       Expanded(
-                        child: withPlan == null
-                            ? const SizedBox()
-                            : Text(
-                                "- - -  As you're going     ——  With your plan",
-                                style: muted,
-                                textAlign: TextAlign.end,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                        child: ForecastLegend(
+                          lines: lines,
+                          shown: shownLines,
+                          onToggle: (l) => setState(
+                            () => _picked[l] = !shownLines.contains(l),
+                          ), // [STATE]
+                        ),
                       ),
                     ],
                   ),
@@ -3275,10 +3159,110 @@ class MilestoneSteps extends StatelessWidget {
   }
 }
 
-/// The forecast chart: Accessible month by month from today, the 3- and
-/// 6-month safety-net lines, dots on the milestones, and a value card on
-/// hover. With a plan, "as you're going" is the gray dashed line.
-class ForecastChart extends StatelessWidget {
+/// The lines of the forecast chart. Each can be shown or hidden.
+enum ForecastLine {
+  actual('Actual'),
+  forecast('Forecast'),
+  tracked('Tracked plan'),
+  withoutPlan('Without your plan');
+
+  const ForecastLine(this.label);
+  final String label;
+
+  /// How it's drawn: solid = real or committed, dashed = not certain.
+  (Color, bool dashed) styleOf(BuildContext context) {
+    final palette = AppColors.of(context);
+    return switch (this) {
+      actual => (palette.cash, false),
+      forecast => (palette.cash, true),
+      tracked => (palette.plan, false),
+      withoutPlan => (palette.balance, true),
+    };
+  }
+}
+
+/// The chart's legend, and its switches: a click hides or shows a line.
+class ForecastLegend extends StatelessWidget {
+  const ForecastLegend({
+    super.key,
+    required this.lines,
+    required this.shown,
+    required this.onToggle,
+  });
+
+  final List<ForecastLine> lines; // The ones that apply now
+  final Set<ForecastLine> shown;
+  final ValueChanged<ForecastLine> onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+
+    Widget dash(Color color, double width) => Container(
+      width: width,
+      height: 3,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(2),
+      ),
+    );
+
+    return Wrap(
+      alignment: WrapAlignment.end,
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        for (final line in lines)
+          () {
+            final (color, dashed) = line.styleOf(context);
+            final on = shown.contains(line);
+            return Tooltip(
+              message: on ? 'Hide' : 'Show',
+              child: InkWell(
+                key: ValueKey('line-${line.name}'),
+                borderRadius: BorderRadius.circular(16),
+                onTap: () => onToggle(line),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  child: Opacity(
+                    opacity: on ? 1 : 0.4, // [STYLING] Dimmed when hidden
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (dashed) ...[
+                          dash(color, 6),
+                          const SizedBox(width: 2),
+                          dash(color, 6),
+                        ] else
+                          dash(color, 14),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            line.label,
+                            style: textTheme.labelMedium,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }(),
+      ],
+    );
+  }
+}
+
+/// Accessible on one timeline: what happened (solid), today, and where it's
+/// heading (dashed), with the tracked plan over both. The gap between actual
+/// and plan is green when ahead, red when behind. Plus the 3- and 6-month
+/// safety nets, goals, milestones, and a crosshair with every value.
+class ForecastChart extends StatefulWidget {
   const ForecastChart({
     super.key,
     required this.basis,
@@ -3289,6 +3273,10 @@ class ForecastChart extends StatelessWidget {
     this.sixMonths,
     this.events = const [],
     this.goals = const [],
+    this.actuals = const {},
+    this.tracking,
+    this.shown = const {ForecastLine.actual, ForecastLine.forecast},
+    this.pastMonths = 6,
     this.height = 330,
   });
 
@@ -3300,6 +3288,17 @@ class ForecastChart extends StatelessWidget {
   final List<ForecastMonth>? withPlan;
   final ForecastMonth lowest;
   final DateTime? threeMonths, sixMonths;
+  final Map<DateTime, double> actuals; // Month → Accessible at its end
+  final Tracking? tracking; // The plan being tracked
+  final Set<ForecastLine> shown; // The lines to draw
+  final int pastMonths; // How far back it goes
+
+  @override
+  State<ForecastChart> createState() => _ForecastChartState();
+}
+
+class _ForecastChartState extends State<ForecastChart> {
+  int? _hover; // [STATE] The month under the pointer
 
   @override
   Widget build(BuildContext context) {
@@ -3307,74 +3306,163 @@ class ForecastChart extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final basis = widget.basis;
+    final main = widget.withPlan ?? widget.asIs;
+    final last = main.length;
 
-    // Point 0 is today; point i is the end of month i
-    List<double> line(List<ForecastMonth> f) => [
-      basis.startBalance,
-      for (final m in f) m.balance,
+    // THE TIMELINE: 0 is today, −1 the end of last month, 1 the end of next
+    DateTime monthAt(int i) => DateTime(basis.start.year, basis.start.month + i);
+    int at(DateTime month) =>
+        (month.year - basis.start.year) * 12 + month.month - basis.start.month;
+
+    // What happened, up to today. It reaches back to the tracked plan's start.
+    final t = widget.tracking;
+    final planStart = t == null ? null : at(t.startMonth) - 1;
+    final back = math.max(widget.pastMonths, -(planStart ?? 0));
+    final actual = <int, double>{
+      for (var i = -back; i < 0; i++)
+        if (widget.actuals[monthAt(i)] case final v?) i: v,
+      0: basis.startBalance,
+    };
+    Map<int, double> line(List<ForecastMonth> f) => {
+      0: basis.startBalance,
+      for (final (i, m) in f.indexed) i + 1: m.balance,
+    };
+    final ahead = line(main);
+    final withoutPlan = widget.withPlan == null ? null : line(widget.asIs);
+
+    // The tracked plan, from the balance of the day it began
+    final shift = t?.startShift(widget.actuals) ?? 0;
+    final tracked = <int, double>{
+      if (t?.startBalance case final v? when planStart! <= last)
+        planStart: v + shift,
+      if (t != null)
+        for (final e in t.expected.entries)
+          if (at(e.key) <= last) at(e.key): e.value + shift,
+    };
+
+    final first = [...actual.keys, ...tracked.keys].reduce(math.min);
+    final hover = _hover == null || _hover! < first || _hover! > last
+        ? null
+        : _hover;
+    bool on(ForecastLine l) => widget.shown.contains(l);
+
+    // Finished months under the tracked plan: the gap to fill, by verdict
+    final judged = [
+      for (final i in tracked.keys.toList()..sort())
+        if (i < 0 && actual.containsKey(i)) i,
     ];
-    final main = withPlan ?? asIs;
+    final showGap =
+        judged.length > 1 &&
+        on(ForecastLine.actual) &&
+        on(ForecastLine.tracked);
+    final gapColor =
+        showGap && actual[judged.last]! >= tracked[judged.last]!
+        ? palette.good
+        : palette.bad;
+
     // Goals within the range: a flag at their total amount on their date
     final flags = [
-      for (final g in goals)
+      for (final g in widget.goals)
         if (main.indexWhere((m) => m.month == g.goal.by) case final i
             when i >= 0)
           (i + 1, g),
     ];
+    final three = basis.essentials * 3, six = basis.essentials * 6;
     final values = [
-      ...line(asIs),
-      if (withPlan != null) ...line(withPlan!),
+      0.0,
+      six,
+      if (on(ForecastLine.actual)) ...actual.values,
+      if (on(ForecastLine.forecast)) ...ahead.values,
+      if (on(ForecastLine.tracked)) ...tracked.values,
+      if (on(ForecastLine.withoutPlan)) ...?withoutPlan?.values,
       for (final (_, g) in flags) g.cumulative,
     ];
-    final three = basis.essentials * 3, six = basis.essentials * 6;
-    final low = math.min(values.reduce(math.min), 0.0);
-    final high = math.max(values.reduce(math.max), six);
-    final step = NetWorthTrend.niceStep((high - low) / 4);
+    final low = values.reduce(math.min), high = values.reduce(math.max);
+    final step = NetWorthTrend.niceStep(math.max(high - low, 1) / 4);
     final minY = (low / step).floor() * step.toDouble();
     final maxY = (high / step).ceil() * step.toDouble();
-    final last = main.length;
 
     int indexOf(DateTime? month) =>
         month == null ? -1 : main.indexWhere((m) => m.month == month) + 1;
-    final marked = {indexOf(lowest.month), indexOf(threeMonths), indexOf(sixMonths)}
-      ..remove(-1)
-      ..remove(0);
+    final marked =
+        {
+            indexOf(widget.lowest.month),
+            indexOf(widget.threeMonths),
+            indexOf(widget.sixMonths),
+          }
+          ..remove(-1)
+          ..remove(0);
 
-    LineChartBarData bar(List<double> v, Color color, {bool dashed = false}) =>
-        LineChartBarData(
-          spots: [for (final (i, y) in v.indexed) FlSpot(i.toDouble(), y)],
-          color: color,
-          barWidth: dashed ? 2 : 2.4,
-          dashArray: dashed ? [5, 4] : null,
-          isCurved: true,
-          preventCurveOverShooting: true,
-          // [STYLING] A soft fade under the main line
-          belowBarData: BarAreaData(
-            show: !dashed,
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [color.withValues(alpha: 0.16), color.withValues(alpha: 0)],
-            ),
+    List<FlSpot> spotsOf(Map<int, double> v) => [
+      for (final i in v.keys.toList()..sort()) FlSpot(i.toDouble(), v[i]!),
+    ];
+
+    LineChartBarData bar(
+      ForecastLine which,
+      Map<int, double> v, {
+      double width = 2.4,
+      double fade = 0, // [STYLING] The soft fade under it
+      Set<int> dots = const {},
+    }) {
+      final (color, dashed) = which.styleOf(context);
+      final show = on(which);
+      return LineChartBarData(
+        spots: spotsOf(v),
+        show: show,
+        color: color,
+        barWidth: width,
+        dashArray: dashed ? [6, 4] : null,
+        isStrokeCapRound: !dashed,
+        isCurved: true,
+        curveSmoothness: 0.2,
+        preventCurveOverShooting: true,
+        belowBarData: BarAreaData(
+          show: fade > 0,
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [color.withValues(alpha: fade), color.withValues(alpha: 0)],
           ),
-          dotData: FlDotData(
-            show: !dashed,
-            checkToShowDot: (spot, _) => marked.contains(spot.x.round()),
-            getDotPainter: (spot, percent, bar, index) => FlDotCirclePainter(
-              radius: 4.5,
-              color: color,
-              strokeWidth: 2,
-              strokeColor: colors.surfaceContainerLowest,
-            ),
+        ),
+        dotData: FlDotData(
+          checkToShowDot: (spot, _) =>
+              spot.x.round() == hover || dots.contains(spot.x.round()),
+          getDotPainter: (spot, percent, bar, index) => FlDotCirclePainter(
+            radius: 4.5,
+            color: color,
+            strokeWidth: 2,
+            strokeColor: colors.surfaceContainerLowest,
           ),
-        );
+        ),
+      );
+    }
+
+    // An invisible line: the crosshair follows it, and the gap fills between
+    LineChartBarData unseen(Map<int, double> v) => LineChartBarData(
+      spots: spotsOf(v),
+      color: Colors.transparent,
+      barWidth: 0,
+      isCurved: true,
+      curveSmoothness: 0.2,
+      preventCurveOverShooting: true,
+      dotData: const FlDotData(show: false),
+    );
+
+    final track = <int, double>{};
+    for (var i = first; i <= last; i++) {
+      track[i] = i > 0
+          ? ahead[i]!
+          : actual[i] ?? track[i - 1] ?? tracked[i] ?? basis.startBalance;
+    }
+    final trackBar = unseen(track);
 
     HorizontalLine safetyLine(double y, String label, Color color) =>
         HorizontalLine(
           y: y,
-          color: color,
+          color: color.withValues(alpha: 0.7),
           strokeWidth: 1,
-          dashArray: [4, 4],
+          dashArray: [2, 4],
           label: HorizontalLineLabel(
             show: true,
             alignment: Alignment.topRight,
@@ -3387,17 +3475,95 @@ class ForecastChart extends StatelessWidget {
           ),
         );
 
-    final labelled = {
-      0,
-      for (var i = 1; i <= last; i++)
-        if (i % (last <= 12 ? 3 : last <= 24 ? 6 : 12) == 0) i,
-    };
+    VerticalLine mark(
+      int i,
+      String? label, {
+      required Color color,
+      List<int>? dashes,
+      Alignment alignment = Alignment.topRight,
+    }) => VerticalLine(
+      x: i.toDouble(),
+      color: color.withValues(alpha: 0.6),
+      strokeWidth: 1,
+      dashArray: dashes,
+      label: VerticalLineLabel(
+        show: label != null,
+        alignment: alignment,
+        padding: const EdgeInsets.only(left: 4, top: 2, bottom: 4),
+        labelResolver: (_) => label ?? '',
+        style: muted?.copyWith(
+          color: color,
+          fontWeight: FontWeight.w600,
+          background: Paint()..color = colors.surfaceContainerLowest,
+        ),
+      ),
+    );
+
+    /// The value card: the month, then every line's value there.
+    LineTooltipItem card(int i) {
+      final base = tooltipTextStyle(context).copyWith(
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+      final quiet = base.copyWith(
+        color: colors.onInverseSurface.withValues(alpha: 0.75),
+      );
+      final bold = base.copyWith(fontWeight: FontWeight.w700);
+      final now = i > 0 ? ahead[i] : actual[i];
+      final plan = tracked[i];
+      final other = i > 0 ? withoutPlan : null;
+      final month = i > 0 ? main[i - 1] : null;
+      final goals = [
+        for (final (k, g) in flags)
+          if (k == i) g,
+      ];
+      TextSpan row(String label, double v) => TextSpan(
+        children: [
+          TextSpan(text: '\n$label  ', style: quiet),
+          TextSpan(text: formatDollars(v), style: bold),
+        ],
+      );
+      return LineTooltipItem(
+        i == 0 ? 'Today' : DateFormat('MMMM yyyy').format(monthAt(i)),
+        bold,
+        textAlign: TextAlign.left,
+        children: [
+          if (now != null) row(i > 0 ? 'Forecast' : 'Actual', now),
+          if (plan != null) row(ForecastLine.tracked.label, plan),
+          // Today's month isn't over: nothing to compare yet
+          if (now != null && plan != null && i != 0)
+            TextSpan(
+              text:
+                  '\n${formatDollars((now - plan).abs())} '
+                  '${now >= plan ? 'above' : 'below'} plan',
+              style: bold,
+            ),
+          if (other != null) row(ForecastLine.withoutPlan.label, other[i]!),
+          if (month?.monthsCovered case final m?)
+            TextSpan(
+              text: '\nCovers ${m.toStringAsFixed(1)} months',
+              style: quiet,
+            ),
+          if (month != null && month.paychecks >= 3)
+            TextSpan(text: '\n3 paychecks', style: quiet),
+          for (final g in goals)
+            TextSpan(
+              text:
+                  '\n${g.goal.name}: ${formatDollars(g.cumulative)}'
+                  '${g.onTrack ? ' · on track' : ' · short ${formatDollars(g.shortBy)}'}',
+              style: quiet,
+            ),
+        ],
+      );
+    }
+
+    final span = last - first;
+    final every = span <= 18 ? 3 : span <= 36 ? 6 : 12; // Months per label
 
     return SizedBox(
-      height: height, // [LAYOUT] Ends level with the Drivers panel
+      height: widget.height, // [LAYOUT] Ends level with the Drivers panel
       child: LineChart(
         LineChartData(
-          minX: 0,
+          minX: first.toDouble(),
           maxX: last.toDouble(),
           minY: minY,
           maxY: maxY,
@@ -3406,7 +3572,7 @@ class ForecastChart extends StatelessWidget {
             drawVerticalLine: false,
             horizontalInterval: step,
             getDrawingHorizontalLine: (_) => FlLine(
-              color: colors.outlineVariant.withValues(alpha: 0.6),
+              color: colors.outlineVariant.withValues(alpha: 0.5),
               strokeWidth: 1,
             ),
           ),
@@ -3436,18 +3602,21 @@ class ForecastChart extends StatelessWidget {
                 interval: 1,
                 getTitlesWidget: (v, meta) {
                   final i = v.round();
-                  if (v != i || !labelled.contains(i)) {
-                    return const SizedBox.shrink();
-                  }
+                  if (v != i || i % every != 0) return const SizedBox.shrink();
                   return SideTitleWidget(
                     meta: meta,
                     fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
                     child: Text(
                       i == 0
                           ? 'Today'
-                          : DateFormat(last <= 12 ? 'MMM' : 'MMM yy')
-                              .format(main[i - 1].month),
-                      style: muted,
+                          : DateFormat(every == 3 ? 'MMM' : 'MMM yy')
+                              .format(monthAt(i)),
+                      style: i == 0
+                          ? muted?.copyWith(
+                              color: colors.onSurface,
+                              fontWeight: FontWeight.w600,
+                            )
+                          : muted,
                     ),
                   );
                 },
@@ -3455,28 +3624,32 @@ class ForecastChart extends StatelessWidget {
             ),
           ),
           extraLinesData: ExtraLinesData(
-            // Where each plan starts: a thin line with a short label
             verticalLines: [
-              for (final (start, label) in events)
+              // Today, between what happened and what's ahead
+              if (first < 0) mark(0, null, color: colors.outline),
+              // Where the tracked plan begins
+              if (planStart != null &&
+                  planStart >= first &&
+                  planStart <= last &&
+                  on(ForecastLine.tracked))
+                mark(
+                  planStart,
+                  'Plan starts',
+                  color: palette.plan,
+                  dashes: [3, 3],
+                  alignment: Alignment.bottomRight,
+                ),
+              // Where each of Your plan's items starts
+              for (final (start, label) in widget.events)
                 if (indexOf(start) > 0)
-                  VerticalLine(
-                    x: indexOf(start).toDouble(),
-                    color: palette.cash.withValues(alpha: 0.6),
-                    strokeWidth: 1,
-                    dashArray: [3, 3],
-                    label: VerticalLineLabel(
-                      show: true,
-                      alignment: Alignment.topRight,
-                      padding: const EdgeInsets.only(left: 4, top: 2),
-                      labelResolver: (_) => label,
-                      style: muted?.copyWith(
-                        color: palette.cash,
-                        fontWeight: FontWeight.w600,
-                        background: Paint()
-                          ..color = colors.surfaceContainerLowest,
-                      ),
-                    ),
+                  mark(
+                    indexOf(start),
+                    label,
+                    color: palette.cash,
+                    dashes: [3, 3],
                   ),
+              // The crosshair
+              if (hover != null) mark(hover, null, color: colors.onSurface),
             ],
             horizontalLines: [
               if (basis.essentials > 0) ...[
@@ -3486,57 +3659,62 @@ class ForecastChart extends StatelessWidget {
               if (minY < 0) HorizontalLine(y: 0, color: colors.outline),
             ],
           ),
+          // The crosshair moves month by month; one card shows every value
           lineTouchData: LineTouchData(
+            handleBuiltInTouches: false,
+            touchSpotThreshold: 1000, // Always the nearest month
+            touchCallback: (event, response) {
+              final spots = event.isInterestedForInteractions
+                  ? response?.lineBarSpots
+                  : null;
+              int? next;
+              for (final s in spots ?? const <LineBarSpot>[]) {
+                if (s.barIndex == 0) next = s.x.round();
+              }
+              if (next != _hover) setState(() => _hover = next); // [STATE]
+            },
             touchTooltipData: LineTouchTooltipData(
               getTooltipColor: (_) => tooltipColor(context),
+              maxContentWidth: 260,
               fitInsideHorizontally: true, // [LAYOUT] Never cut at an edge
               fitInsideVertically: true,
               getTooltipItems: (touched) => [
-                for (final (k, s) in touched.indexed)
-                  () {
-                    final i = s.x.round();
-                    // A goal flag: its name and total
-                    final goalBar = withPlan == null ? 1 : 2;
-                    if (flags.isNotEmpty && s.barIndex == goalBar) {
-                      final g = flags.firstWhere((f) => f.$1 == i).$2;
-                      return LineTooltipItem(
-                        'Goal: ${g.goal.name}\n${formatDollars(g.cumulative)}'
-                        '${g.onTrack ? ' · on track' : ' · short ${formatDollars(g.shortBy)}'}',
-                        tooltipTextStyle(context),
-                      );
-                    }
-                    final f = withPlan != null && s.barIndex == 0 ? asIs : main;
-                    if (i == 0) {
-                      return k > 0
-                          ? null
-                          : LineTooltipItem(
-                              'Today\n${formatDollars(s.y)}',
-                              tooltipTextStyle(context),
-                            );
-                    }
-                    final m = f[i - 1];
-                    final who = withPlan == null
-                        ? ''
-                        : s.barIndex == 0
-                        ? 'As you\'re going: '
-                        : 'With your plan: ';
-                    return LineTooltipItem(
-                      '${k == 0 ? '${DateFormat('MMM yyyy').format(m.month)}\n' : ''}'
-                      '$who${formatDollars(s.y)}'
-                      '${m.monthsCovered == null ? '' : ' · ${m.monthsCovered!.toStringAsFixed(1)} mo'}'
-                      '${k == touched.length - 1 && m.paychecks >= 3 ? '\n3 paychecks' : ''}',
-                      tooltipTextStyle(context),
-                    );
-                  }(),
+                for (final s in touched) card(s.x.round()),
               ],
             ),
           ),
+          showingTooltipIndicators: [
+            if (hover != null)
+              ShowingTooltipIndicators([
+                LineBarSpot(trackBar, 0, trackBar.spots[hover - first]),
+              ]),
+          ],
+          betweenBarsData: [
+            if (showGap)
+              BetweenBarsData(
+                fromIndex: 1,
+                toIndex: 2,
+                color: gapColor.withValues(alpha: 0.16),
+              ),
+          ],
           lineBarsData: [
-            if (withPlan != null) ...[
-              bar(line(asIs), colors.outline, dashed: true),
-              bar(line(withPlan!), palette.cash),
-            ] else
-              bar(line(asIs), palette.cash),
+            trackBar, // First: the crosshair counts on it
+            if (showGap) ...[
+              unseen({for (final i in judged) i: actual[i]!}),
+              unseen({for (final i in judged) i: tracked[i]!}),
+            ],
+            if (withoutPlan != null)
+              bar(ForecastLine.withoutPlan, withoutPlan, width: 1.8),
+            if (tracked.isNotEmpty)
+              bar(ForecastLine.tracked, tracked, width: 2),
+            bar(ForecastLine.forecast, ahead, fade: 0.06, dots: marked),
+            bar(
+              ForecastLine.actual,
+              actual,
+              width: 2.8,
+              fade: 0.18,
+              dots: const {0}, // Today
+            ),
             // The goal flags: dots only, green when on track, amber if short
             if (flags.isNotEmpty)
               LineChartBarData(
@@ -5232,17 +5410,20 @@ class AppCard extends StatelessWidget {
 
 /// A month picker: a button with the selected month that opens a floating
 /// panel (Material's MenuAnchor) with the year, ‹ › to change it, and a grid
-/// of the twelve months. Months without data can't be picked.
+/// of the twelve months. Months that aren't available can't be picked. With
+/// a [label] it's a form field showing the month's first day.
 class MonthPicker extends StatefulWidget {
   const MonthPicker({
     super.key,
     required this.value,
     required this.available,
     required this.onChanged,
+    this.label,
   });
 
+  final String? label; // Given = a form field, to sit beside text fields
   final DateTime value; // The selected month (its 1st day)
-  final Set<DateTime> available; // Months with data
+  final Set<DateTime> available; // Months that can be picked
   final ValueChanged<DateTime> onChanged;
 
   @override
@@ -5266,12 +5447,34 @@ class _MonthPickerState extends State<MonthPicker> {
       style: const MenuStyle(
         padding: WidgetStatePropertyAll(EdgeInsets.all(12)),
       ),
-      builder: (context, controller, _) => FilledButton.tonalIcon(
-        onPressed: () =>
-            controller.isOpen ? controller.close() : controller.open(),
-        icon: const Icon(Icons.calendar_month_outlined, size: 18),
-        label: Text(DateFormat('MMMM yyyy').format(widget.value)),
-      ),
+      builder: (context, controller, _) {
+        void toggle() =>
+            controller.isOpen ? controller.close() : controller.open();
+        if (widget.label case final label?) {
+          return InkWell(
+            onTap: toggle,
+            borderRadius: BorderRadius.circular(12),
+            child: InputDecorator(
+              isFocused: controller.isOpen, // Highlighted while open
+              decoration: InputDecoration(
+                labelText: label,
+                suffixIcon: const Icon(Icons.calendar_today_outlined, size: 18),
+              ),
+              child: Text(
+                DateFormat('MMM d, yyyy').format(widget.value),
+                style: textTheme.bodyLarge,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          );
+        }
+        return FilledButton.tonalIcon(
+          onPressed: toggle,
+          icon: const Icon(Icons.calendar_month_outlined, size: 18),
+          label: Text(DateFormat('MMMM yyyy').format(widget.value)),
+        );
+      },
       menuChildren: [
         SizedBox(
           width: 264,
