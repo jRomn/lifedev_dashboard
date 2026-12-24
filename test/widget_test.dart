@@ -1059,6 +1059,47 @@ void main() {
     expect(starters.map((g) => g.target), [12000, 12000]);
   });
 
+  test('Drivers: where discretionary goes, largest first', () {
+    final month = MonthDetail(
+      paychecks: const [],
+      startingBalance: 0,
+      fixedExpenses: const [],
+      variableExpenses: const [],
+      categorySpends: const [
+        CategorySpend(['Clothing', 'Tops'], 900),
+        CategorySpend(['Food', 'Coffee Shops'], 120),
+        CategorySpend(['Food', 'Groceries'], 700, essential: true), // Not it
+      ],
+      loans: const [
+        LoanPayment(
+          'Auto loan',
+          payment: 465,
+          extraPrincipal: 465,
+          paymentEssential: true,
+        ),
+      ],
+    );
+    final data = sampleSnapshot();
+    final basis = forecastBasis(
+      FinanceSnapshot(
+        accounts: data.accounts,
+        netWorthHistory: data.netWorthHistory,
+        months: {DateTime(2026, 10): month},
+        monthlyTotals: data.monthlyTotals,
+        days: data.days,
+        projectionMonth: data.projectionMonth,
+        projection: data.projection,
+        updatedOn: DateTime(2026, 11, 27),
+      ),
+      months: 1,
+    );
+    expect(basis.discretionaryTop, [
+      ('Clothing > Tops', 900.0),
+      ('Loans > Auto loan > Extra principal', 465.0),
+      ('Food > Coffee Shops', 120.0),
+    ]);
+  });
+
   test('Trend scale: round steps of 1, 2 or 5', () {
     expect(NetWorthTrend.niceStep(3300), 5000);
     expect(NetWorthTrend.niceStep(1800), 2000);

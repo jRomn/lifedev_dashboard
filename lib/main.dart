@@ -2509,6 +2509,7 @@ class DriversPanel extends StatelessWidget {
       double? dataValue,
       String? note,
       double scale = 1,
+      String? tooltip, // Detail on hover: where the money goes
     }) {
       final mine = key != null && numbers.containsKey(key);
       final body = Padding(
@@ -2545,11 +2546,18 @@ class DriversPanel extends StatelessWidget {
           ],
         ),
       );
+      final shown = tooltip == null
+          ? body
+          : Tooltip(
+              message: tooltip,
+              waitDuration: const Duration(milliseconds: 300),
+              child: body,
+            );
       return Column(
         children: [
           const Divider(height: 1),
           key == null
-              ? body
+              ? shown
               : InkWell(
                   onTap: () => _edit(
                     context,
@@ -2559,11 +2567,19 @@ class DriversPanel extends StatelessWidget {
                     source,
                     scale: scale,
                   ),
-                  child: body,
+                  child: shown,
                 ),
         ],
       );
     }
+
+    // Where discretionary goes: the top categories, a month on average
+    final top = fromData.discretionaryTop;
+    final where = top.isEmpty
+        ? null
+        : 'Where it goes (average a month, $window):\n'
+              '${[for (final (name, amount) in top.take(8)) '${formatDollars(amount)}   ${name.replaceAll(' > ', ' › ')}'].join('\n')}'
+              '${top.length > 8 ? '\n…and ${top.length - 8} more' : ''}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2623,7 +2639,8 @@ class DriversPanel extends StatelessWidget {
           value: basis.otherSpending,
           key: 'otherSpending',
           dataValue: fromData.otherSpending,
-          source: 'Average of $window, everything included',
+          source: 'Average of $window · hover to see where',
+          tooltip: where,
         ),
         const Divider(height: 1),
         const SizedBox(height: 8),

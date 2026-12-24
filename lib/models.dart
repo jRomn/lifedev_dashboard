@@ -987,6 +987,7 @@ class ForecastBasis {
     this.extraPrincipal = 0,
     this.latestNetPay,
     this.months = 3,
+    this.discretionaryTop = const [],
   });
 
   final DateTime start; // Today: the forecast begins after this
@@ -999,6 +1000,7 @@ class ForecastBasis {
   final double extraPrincipal; // Typical extra loan principal, not repeated
   final double? latestNetPay; // The newest paycheck, to compare with the average
   final int months; // How many complete months the averages cover
+  final List<(String, double)> discretionaryTop; // Category → average a month
 
   /// The same basis with the user's own numbers where given (keys:
   /// startBalance, netPay, essentials, otherSpending).
@@ -1013,6 +1015,7 @@ class ForecastBasis {
     extraPrincipal: extraPrincipal,
     latestNetPay: latestNetPay,
     months: this.months,
+    discretionaryTop: discretionaryTop,
   );
 
   /// Take-home in a usual month: two paychecks.
@@ -1061,6 +1064,30 @@ class ForecastMonth {
 /// The assumptions, from the snapshot: today's accessible money, the latest
 /// paycheck repeated every 14 days, and typical monthly spending. One-time
 /// income is left out of the future.
+/// Where discretionary spending goes: each non-essential category (and
+/// non-essential loan payments, extra principal), as a monthly average over
+/// [months], largest first.
+List<(String, double)> _discretionaryTop(List<MonthDetail> months) {
+  if (months.isEmpty) return const [];
+  final totals = <String, double>{};
+  void add(String label, double amount) {
+    if (amount != 0) totals[label] = (totals[label] ?? 0) + amount;
+  }
+
+  for (final m in months) {
+    for (final c in m.categorySpends) {
+      if (!c.essential) add(c.path.join(' > '), c.amount);
+    }
+    for (final l in m.loans) {
+      if (!l.paymentEssential) add('Loans > ${l.name} > Payment', l.payment);
+      add('Loans > ${l.name} > Extra principal', l.extraPrincipal);
+    }
+  }
+  return [
+    for (final e in totals.entries) (e.key, e.value / months.length),
+  ]..sort((a, b) => b.$2.compareTo(a.$2));
+}
+
 ForecastBasis forecastBasis(FinanceSnapshot data, {int months = 3}) {
   final recent = completeMonths(data).take(months).toList();
   final all = [
@@ -1078,6 +1105,7 @@ ForecastBasis forecastBasis(FinanceSnapshot data, {int months = 3}) {
         ? average(inWindow.map((p) => p.netPay))
         : (all.isEmpty ? 0 : all.last.netPay),
     latestNetPay: all.isEmpty ? null : all.last.netPay,
+    discretionaryTop: _discretionaryTop(recent),
     lastPayDate: all.isEmpty ? null : all.last.payDate,
     // Spending: the monthly average in the window, everything included
     essentials: average(recent.map((m) => m.essentialTotal)),
