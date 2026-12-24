@@ -316,11 +316,9 @@ void main() {
     expect(find.textContaining('Your number · data says'), findsOneWidget);
     expect(find.textContaining('kept until the app closes'), findsOneWidget);
 
-    // Goals: the standard ones are suggested (no essentials in the sample:
-    // education and a home down payment)
-    expect(find.text('Goals'), findsOneWidget); // One place for them
-    expect(find.text('Education fund'), findsOneWidget);
-    expect(find.text('Home down payment'), findsOneWidget);
+    // Goals: one place for them, empty to start
+    expect(find.text('Goals'), findsOneWidget);
+    expect(find.text('Your goals'), findsOneWidget);
 
     // The employer match: confirmed right there
     Future<void> openStop(int i) async {
@@ -354,24 +352,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Confirm'), findsNothing);
 
-    // The roadmap: a click on a stop shows it, and a suggestion can be added
-    expect(find.text('Add to goals'), findsNothing);
-    await openStop(3);
-    await tester.ensureVisible(find.text('Add to goals'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Add to goals'));
-    await tester.pumpAndSettle();
+    // Add goal: the standard ones first (no essentials in the sample:
+    // education and a home down payment), or one of your own
+    final addGoal = find.text('Add goal');
+    Future<void> addFrom(String item) async {
+      await tester.ensureVisible(addGoal);
+      await tester.pumpAndSettle();
+      await tester.tap(addGoal);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(item));
+      await tester.pumpAndSettle();
+    }
+
+    await addFrom('Education fund');
     expect(find.byType(GoalEditor), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
+    expect(find.byType(GoalsList), findsNothing);
 
-    // Add one of your own, and it gets a stop, a row and a verdict
-    await openStop(0);
-    final addGoal = find.text('Add goal');
-    await tester.ensureVisible(addGoal);
-    await tester.pumpAndSettle();
-    await tester.tap(addGoal);
-    await tester.pumpAndSettle();
+    // One of your own: listed, not on the path yet
+    await addFrom('Custom goal');
     await tester.enterText(find.byKey(const ValueKey('goal-name')), 'Summer class');
     await tester.enterText(find.byKey(const ValueKey('goal-target')), '5620');
     await tester.tap(find.text('Save'));
@@ -383,18 +383,29 @@ void main() {
       ),
       findsOneWidget,
     );
-    // Both in sync: a click on the row shows its stop on top
+    expect(find.text('Not on the path'), findsOneWidget); // On top
+    expect(find.text('Your goals'), findsOneWidget); // The path's empty place
+    // Add it to the path: it takes that place
+    final toPath = find.text('Add to path');
+    await tester.ensureVisible(toPath);
+    await tester.pumpAndSettle();
+    await tester.tap(toPath);
+    await tester.pumpAndSettle();
+    expect(find.text('Not on the path'), findsNothing);
+    expect(find.text('Your goals'), findsNothing);
+    // Both in sync: a click on its row brings it back on top
+    await openStop(0);
+    final onTop = find.descendant(
+      of: find.byType(RoadmapSection), // The chart may name it too
+      matching: find.text('Summer class'),
+    );
+    expect(onTop, findsNWidgets(2)); // The stop and the row
     final row = find.byKey(const ValueKey('goal-row-0'));
     await tester.ensureVisible(row);
     await tester.pumpAndSettle();
-    expect(find.text('Goal date'), findsNothing);
     await tester.tapAt(tester.getTopLeft(row) + const Offset(60, 20));
     await tester.pumpAndSettle();
-    expect(
-      find.text('Amount').evaluate().length +
-          find.text('Goal date').evaluate().length,
-      1, // Its amount when it's already covered, or else its date
-    );
+    expect(onTop, findsNWidgets(3)); // And the headline
     expect(find.textContaining('a month'), findsWidgets);
 
     // Expected vs. actual: inside the Forecast card, above the chart
@@ -539,11 +550,15 @@ void main() {
     // A row with its switch, and the forecast's second line
     expect(find.text('Cuts'), findsOneWidget);
     expect(find.textContaining('Saves \$700.00 a month'), findsOneWidget);
-    expect(find.byType(Switch), findsOneWidget);
+    final planSwitchOn = find.descendant(
+      of: find.byType(YourPlanCard),
+      matching: find.byType(Switch),
+    );
+    expect(planSwitchOn, findsOneWidget);
     expect(find.textContaining('with your plan'), findsOneWidget); // Headline
 
     // Switched off: not counted
-    await tester.tap(find.byType(Switch));
+    await tester.tap(planSwitchOn);
     await tester.pumpAndSettle();
     expect(find.textContaining('with your plan'), findsNothing);
   });
@@ -1427,7 +1442,6 @@ void main() {
       basis,
       months,
       goalStatuses(goals, 11000, months),
-      suggestedGoals(goals, 4000, today),
     );
 
     final stops = path(goals);
@@ -1437,9 +1451,7 @@ void main() {
       'High-interest debt',
       '3 months',
       '6 months',
-      'Irregular expenses',
-      'Education fund',
-      'Home down payment',
+      'Your goals',
       'Invest',
     ]);
     expect(stops[0].state, StopState.done); // 11,000 of 4,000
@@ -1454,21 +1466,36 @@ void main() {
     // 7,000 of the 8,000 between 1 month and 3 months, three stops apart
     expect(roadPosition(stops, 11000), closeTo(3 * 7 / 8, 0.0001));
 
-    // A goal of your own has its stop, before the suggestions
+    // A goal chosen for the path has its stop
     final mine = path([
       ...goals,
       Goal(name: 'Trip', target: 3000, by: DateTime(2028, 6)),
     ]);
     expect(mine[5].label, 'Trip');
     expect(mine[5].amount, 27000); // On top of the 6 months
-    expect(mine[6].state, StopState.suggested);
+    expect(mine[6].label, 'Invest'); // No empty place now
+
+    // One that's only listed: no stop, and nothing taken from the next one
+    final listed = [
+      ...goals,
+      Goal(name: 'Boat', target: 9000, by: DateTime(2028), onPath: false),
+      Goal(name: 'Trip', target: 3000, by: DateTime(2028, 6)),
+    ];
+    final chosen = path(listed);
+    expect(chosen.any((s) => s.label == 'Boat'), isFalse);
+    expect(chosen[5].amount, 27000);
+    // What it would take if it were added
+    expect(goalStatuses(listed, 11000, months)[2].cumulative, 33000);
+    // Saved and read back; files from before have every goal on the path
+    final saved = goalsFromCsv(goalsToCsv(listed));
+    expect(saved.map((g) => g.onPath), [true, true, false, true]);
+    expect(saved[2].by, DateTime(2028));
 
     // An emergency goal of another size: a stop of its own, never lost
     final odd = path([
       Goal(name: 'Emergency fund: 9 months', target: 36000, by: DateTime(2029)),
     ]);
-    expect(odd[3].suggestion!.name, 'Emergency fund: 3 months'); // To add
-    expect(odd[4].suggestion!.name, 'Emergency fund: to 6 months');
+    expect(odd[4].label, '6 months');
     expect(odd[5].label, 'Emergency fund: 9 months');
     expect(odd[5].stage, RoadStage.protect);
 
@@ -1477,7 +1504,6 @@ void main() {
       for (final s in roadmapOf(
         basis,
         months,
-        const [],
         const [],
         contributing: share,
         matchPercent: 6,

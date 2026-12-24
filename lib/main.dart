@@ -918,8 +918,10 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     widget.plans.saveGoals(goals);
   }
 
-  /// Adds a goal, a suggested one or from scratch, once it's confirmed.
-  Future<void> _addGoal(List<Goal> goals, Goal? suggestion) async {
+  /// Adds a goal to the list, a suggested one or from scratch, once it's
+  /// confirmed. It joins the path only when the user says so. Returns its
+  /// name, or null when cancelled.
+  Future<String?> _addGoal(List<Goal> goals, Goal? suggestion) async {
     final today = widget.data.updatedOn;
     final added = await showDialog<Goal>(
       context: context,
@@ -929,7 +931,9 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
         firstMonth: DateTime(today.year, today.month + 1),
       ),
     );
-    if (added != null && mounted) _updateGoals([...goals, added]);
+    if (added == null || !mounted) return null;
+    _updateGoals([...goals, added.copyWith(onPath: false)]);
+    return added.name;
   }
 
   /// Starts (a saved forecast) or stops (null) tracking, and saves it. The
@@ -1055,7 +1059,10 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                   for (final p in _plans)
                     if (p.on) (p.start, YourPlanCard.markerOf(p)),
                 ],
-                goals: statuses,
+                goals: [
+                  for (final g in statuses)
+                    if (g.goal.counted) g,
+                ],
                 tracking: _tracking,
                 actuals: actuals,
                 // What's next, and the whole path
@@ -1064,7 +1071,6 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                     basis,
                     ahead,
                     statuses,
-                    suggestions,
                     contributing: contributing,
                     matchPercent: _numbers['matchPercent'],
                     highInterestDebt: switch (_numbers['highInterestDebt']) {
@@ -1079,6 +1085,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                   onConfirm: (key, value) =>
                       _updateNumbers({..._numbers, key: value}),
                   onAdd: (suggestion) => _addGoal(goals, suggestion),
+                  suggestions: suggestions,
                   goals: statuses,
                   firstMonth: firstMonth,
                   onGoalsChanged: _updateGoals,
@@ -1373,8 +1380,8 @@ class _PlanFormState extends State<PlanForm> {
 
 /// The goals under the roadmap, in priority order: each with its amount and
 /// date, how much of it Accessible covers today, what it needs a month, and
-/// whether the forecast gets there in time. A click shows its stop; the menu
-/// edits it, moves it, or deletes it.
+/// whether the forecast gets there in time. The switch puts it on the path;
+/// a click shows its numbers; the menu edits it, moves it, or deletes it.
 class GoalsList extends StatelessWidget {
   const GoalsList({
     super.key,
@@ -1404,7 +1411,8 @@ class GoalsList extends StatelessWidget {
     );
     if (edited == null) return;
     onChanged([
-      for (final (i, g) in _goals.indexed) i == index ? edited : g,
+      for (final (i, g) in _goals.indexed)
+        i == index ? edited.copyWith(onPath: g.onPath) : g,
     ]);
   }
 
@@ -1458,7 +1466,11 @@ class GoalsList extends StatelessWidget {
                             value: st.progress,
                             minHeight: 6,
                             backgroundColor: colors.surfaceContainerHigh,
-                            color: st.onTrack ? palette.good : palette.watch,
+                            color: !st.goal.counted
+                                ? colors.outline
+                                : st.onTrack
+                                ? palette.good
+                                : palette.watch,
                           ),
                         ),
                       ],
@@ -1478,7 +1490,16 @@ class GoalsList extends StatelessWidget {
                   // The verdict; when short, what closes the gap
                   SizedBox(
                     width: 170,
-                    child: st.onTrack
+                    child: !st.goal.counted
+                        // Only listed: what it would take
+                        ? Text(
+                            st.onTrack
+                                ? 'Would be on track'
+                                : 'Would need +${formatDollars(st.extra)} /mo',
+                            style: muted?.copyWith(fontFeatures: tabular),
+                            textAlign: TextAlign.right,
+                          )
+                        : st.onTrack
                         ? Text(
                             'On track · ${st.reached == null ? '' : monthFormat.format(st.reached!)}',
                             style: textTheme.labelLarge?.copyWith(
@@ -1510,6 +1531,33 @@ class GoalsList extends StatelessWidget {
                               ],
                             ),
                           ),
+                  ),
+                  // On the path or only listed. The emergency fund always is.
+                  SizedBox(
+                    width: 68,
+                    child: Center(
+                      child: isEmergencyGoal(st.goal)
+                          ? Tooltip(
+                              message: 'Always on the path',
+                              child: Icon(
+                                Icons.shield_outlined,
+                                size: 18,
+                                color: colors.primary,
+                              ),
+                            )
+                          : Tooltip(
+                              message: st.goal.onPath
+                                  ? 'On the path'
+                                  : 'Not on the path',
+                              child: Switch(
+                                value: st.goal.onPath,
+                                onChanged: (on) => onChanged([
+                                  for (final (k, g) in _goals.indexed)
+                                    k == i ? g.copyWith(onPath: on) : g,
+                                ]),
+                              ),
+                            ),
+                    ),
                   ),
                   PopupMenuButton<String>(
                     tooltip: 'More',
@@ -3099,6 +3147,7 @@ class RoadmapSection extends StatefulWidget {
     required this.stops,
     required this.today,
     required this.onAdd,
+    this.suggestions = const [],
     required this.goals,
     required this.firstMonth,
     required this.onGoalsChanged,
@@ -3110,7 +3159,9 @@ class RoadmapSection extends StatefulWidget {
 
   final List<RoadStop> stops;
   final double today; // Accessible today
-  final ValueChanged<Goal?> onAdd; // Adds a suggested goal, or a new one
+  // Adds a suggested goal, or a new one, to the list; returns its name
+  final Future<String?> Function(Goal? suggestion) onAdd;
+  final List<Goal> suggestions; // Standard goals not added yet
   final List<GoalStatus> goals; // In priority order, listed below the path
   final DateTime firstMonth; // The earliest date a goal can have
   final ValueChanged<List<Goal>> onGoalsChanged; // The new list, to save
@@ -3196,12 +3247,25 @@ class _RoadmapSectionState extends State<RoadmapSection> {
     final stops = widget.stops;
     final next = nextStop(stops);
     final picked = stops.indexWhere((s) => s.name == _picked);
-    final shown = picked >= 0 ? picked : next ?? stops.length - 1;
+    // A goal that's only listed has no stop, but shows its numbers too
+    final listed = picked >= 0
+        ? null
+        : widget.goals
+              .where((g) => !g.goal.counted && g.goal.name == _picked)
+              .firstOrNull;
+    final shown = picked >= 0
+        ? picked
+        : listed != null
+        ? -1
+        : next ?? stops.length - 1;
+    final stop = listed == null
+        ? stops[shown]
+        : stopOf(listed, widget.today);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _detail(context, stops[shown], isNext: shown == next),
+        _detail(context, stop, isNext: shown == next),
         const SizedBox(height: 16),
         LayoutBuilder(
           builder: (context, box) {
@@ -3231,15 +3295,23 @@ class _RoadmapSectionState extends State<RoadmapSection> {
             statuses: widget.goals,
             firstMonth: widget.firstMonth,
             onChanged: widget.onGoalsChanged,
-            selected: stops[shown].status,
+            selected: stop.status,
             onSelect: (g) {
               final i = stops.indexWhere((s) => identical(s.status, g));
-              if (i >= 0) setState(() => _picked = stops[i].name); // [STATE]
+              setState(
+                () => _picked = i >= 0 ? stops[i].name : g.goal.name,
+              ); // [STATE]
             },
           ),
         ],
       ],
     );
+  }
+
+  /// Adds a goal to the list and shows it, to decide about the path.
+  Future<void> _add(Goal? suggestion) async {
+    final name = await widget.onAdd(suggestion);
+    if (name != null && mounted) setState(() => _picked = name); // [STATE]
   }
 
   /// THE ANSWER: the stop's name, whether it's on track, and its numbers
@@ -3251,7 +3323,9 @@ class _RoadmapSectionState extends State<RoadmapSection> {
     final month = DateFormat('MMM yyyy');
     final late = _late(s);
 
+    final listed = s.status != null && !s.status!.goal.counted;
     final (String, Color)? verdict = switch (s.state) {
+      _ when listed => ('Not on the path', colors.onSurfaceVariant),
       StopState.done => ('Done', palette.good),
       StopState.ahead when s.check != null => ('To do', palette.watch),
       StopState.unknown when s.check != null => ('To confirm', palette.watch),
@@ -3268,8 +3342,7 @@ class _RoadmapSectionState extends State<RoadmapSection> {
         if (s.status case final g? when g.extra > 0)
           ('To make it', '+${formatDollars(g.extra)} /mo'),
       ],
-      if (s.check == null &&
-          (s.state == StopState.done || s.state == StopState.suggested))
+      if (s.check == null && s.state == StopState.done)
         ('Amount', formatDollars(s.amount)),
       if (s.check == RoadCheck.match)
         if (widget.contributing case final share?)
@@ -3401,11 +3474,39 @@ class _RoadmapSectionState extends State<RoadmapSection> {
                   ),
                 ],
               ),
-            // One button in the corner: the suggestion showing, or a new goal
-            FilledButton.tonalIcon(
-              onPressed: () => widget.onAdd(s.suggestion),
-              icon: const Icon(Icons.add, size: 18),
-              label: Text(s.suggestion == null ? 'Add goal' : 'Add to goals'),
+            if (listed)
+              FilledButton.icon(
+                onPressed: () => widget.onGoalsChanged([
+                  for (final g in widget.goals)
+                    identical(g, s.status)
+                        ? g.goal.copyWith(onPath: true)
+                        : g.goal,
+                ]),
+                icon: const Icon(Icons.route_outlined, size: 18),
+                label: const Text('Add to path'),
+              ),
+            // In the corner: the standard goals, or one of your own
+            MenuAnchor(
+              menuChildren: [
+                for (final g in widget.suggestions)
+                  MenuItemButton(
+                    leadingIcon: const Icon(Icons.add, size: 18),
+                    onPressed: () => _add(g),
+                    child: Text(g.name),
+                  ),
+                if (widget.suggestions.isNotEmpty) const Divider(height: 1),
+                MenuItemButton(
+                  leadingIcon: const Icon(Icons.edit_outlined, size: 18),
+                  onPressed: () => _add(null),
+                  child: const Text('Custom goal'),
+                ),
+              ],
+              builder: (context, controller, _) => FilledButton.tonalIcon(
+                onPressed: () =>
+                    controller.isOpen ? controller.close() : controller.open(),
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Add goal'),
+              ),
             ),
           ],
         ),

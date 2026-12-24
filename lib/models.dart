@@ -1990,17 +1990,28 @@ class MemoryPlanStore implements PlanStore {
 
 /// One goal: an amount to have set aside by a month.
 class Goal {
-  const Goal({required this.name, required this.target, required this.by});
+  const Goal({
+    required this.name,
+    required this.target,
+    required this.by,
+    this.onPath = true,
+  });
 
+  final bool onPath; // On the roadmap; false = only listed, not counted
   final String name; // "Summer class"
   final double target; // This goal's own amount (its bucket)
   final DateTime by; // The month it's needed
 
-  Goal copyWith({String? name, double? target, DateTime? by}) => Goal(
-    name: name ?? this.name,
-    target: target ?? this.target,
-    by: by ?? this.by,
-  );
+  /// Whether it's on the path. The emergency fund always is.
+  bool get counted => onPath || isEmergencyGoal(this);
+
+  Goal copyWith({String? name, double? target, DateTime? by, bool? onPath}) =>
+      Goal(
+        name: name ?? this.name,
+        target: target ?? this.target,
+        by: by ?? this.by,
+        onPath: onPath ?? this.onPath,
+      );
 }
 
 /// How a goal stands against the forecast.
@@ -2027,7 +2038,9 @@ class GoalStatus {
   bool get onTrack => shortBy <= 0;
 }
 
-/// Each goal against the forecast [months], in priority order.
+/// Each goal against the forecast [months], in priority order. A goal that
+/// is only listed gets the numbers it would have if it were added to the
+/// path; it takes nothing from the goals after it.
 List<GoalStatus> goalStatuses(
   List<Goal> goals,
   double startBalance,
@@ -2069,7 +2082,7 @@ List<GoalStatus> goalStatuses(
         extra: monthsLeft > 0 ? shortBy / monthsLeft : shortBy,
       ),
     );
-    before = cumulative;
+    if (g.counted) before = cumulative;
   }
   return result;
 }
@@ -2146,7 +2159,6 @@ class RoadStop {
     this.amount = 0,
     this.reached,
     this.status,
-    this.suggestion,
     this.check,
   });
 
@@ -2158,7 +2170,6 @@ class RoadStop {
   final double amount; // Accessible needed, the stops before it included
   final DateTime? reached; // When the forecast gets there; null = it doesn't
   final GoalStatus? status; // The goal behind it, with its date
-  final Goal? suggestion; // A standard goal not added yet
 }
 
 /// Whether a goal is the emergency fund, whatever its size.
@@ -2167,9 +2178,24 @@ bool isEmergencyGoal(Goal g) {
   return name.contains('emergency fund') || name.contains('safety net');
 }
 
+/// The stop of a goal, on the path or not.
+RoadStop stopOf(
+  GoalStatus g,
+  double today, {
+  RoadStage stage = RoadStage.goals,
+}) => RoadStop(
+  stage: stage,
+  name: g.goal.name,
+  label: g.goal.name,
+  amount: g.cumulative,
+  state: today >= g.cumulative ? StopState.done : StopState.ahead,
+  reached: g.reached,
+  status: g,
+);
+
 /// The path from today, in the usual order: a month of essentials, the full
 /// employer match, high-interest debt, 3 then 6 months of essentials; then
-/// every goal and the suggested ones; then investing.
+/// the goals chosen for the path; then investing.
 ///
 /// [contributing] is the share of pay going to the 401(k), and
 /// [matchPercent] the share that earns the full match (0 = no match).
@@ -2177,8 +2203,7 @@ bool isEmergencyGoal(Goal g) {
 List<RoadStop> roadmapOf(
   ForecastBasis basis,
   List<ForecastMonth> months,
-  List<GoalStatus> goals,
-  List<Goal> suggestions, {
+  List<GoalStatus> goals, {
   double? contributing,
   double? matchPercent,
   bool? highInterestDebt,
@@ -2186,19 +2211,16 @@ List<RoadStop> roadmapOf(
   final today = basis.startBalance;
   final essentials = basis.essentials;
   final funds = [for (final g in goals) if (isEmergencyGoal(g.goal)) g];
+  final chosen = [
+    for (final g in goals)
+      if (g.goal.onPath && !isEmergencyGoal(g.goal)) g,
+  ];
 
-  RoadStop goalStop(RoadStage stage, GoalStatus g) => RoadStop(
-    stage: stage,
-    name: g.goal.name,
-    label: g.goal.name,
-    amount: g.cumulative,
-    state: today >= g.cumulative ? StopState.done : StopState.ahead,
-    reached: g.reached,
-    status: g,
-  );
+  RoadStop goalStop(RoadStage stage, GoalStatus g) =>
+      stopOf(g, today, stage: stage);
 
   // The emergency fund at [n] months, with the user's own goal for it when
-  // the amounts match, or the standard one to add
+  // the amounts match
   RoadStop fund(int n) {
     final amount = essentials * n;
     final own = n == 1
@@ -2215,11 +2237,6 @@ List<RoadStop> roadmapOf(
       state: today >= amount ? StopState.done : StopState.ahead,
       reached: months.where((m) => m.balance >= amount).firstOrNull?.month,
       status: own,
-      suggestion: own != null || n == 1
-          ? null
-          : suggestions
-                .where((g) => isEmergencyGoal(g) && g.name.contains('$n months'))
-                .firstOrNull,
     );
   }
 
@@ -2258,18 +2275,14 @@ List<RoadStop> roadmapOf(
     if (essentials > 0) ...[fund(3), fund(6)],
     // Emergency goals of another size: every goal has its stop
     for (final g in funds) goalStop(RoadStage.protect, g),
-    for (final g in goals)
-      if (!isEmergencyGoal(g.goal)) goalStop(RoadStage.goals, g),
-    for (final g in suggestions)
-      if (!isEmergencyGoal(g))
-        RoadStop(
-          stage: RoadStage.goals,
-          name: g.name,
-          label: g.name,
-          amount: g.target,
-          state: StopState.suggested,
-          suggestion: g,
-        ),
+    if (chosen.isEmpty)
+      const RoadStop(
+        stage: RoadStage.goals,
+        name: 'Your goals',
+        label: 'Your goals',
+        state: StopState.suggested, // A place for the first one
+      ),
+    for (final g in chosen) goalStop(RoadStage.goals, g),
     const RoadStop(
       stage: RoadStage.build,
       name: 'Invest for the long term',
@@ -2310,21 +2323,25 @@ double roadPosition(List<RoadStop> stops, double today) {
   return from.toDouble();
 }
 
-/// Goals as CSV: Name,Target,By (YYYY-MM), in priority order.
+/// Goals as CSV: Name,Target,By (YYYY-MM),Path (on/off), in priority order.
 String goalsToCsv(List<Goal> goals) {
   String cell(String s) =>
       s.contains(RegExp('[",\n]')) ? '"${s.replaceAll('"', '""')}"' : s;
   return [
-    'Name,Target,By',
+    'Name,Target,By,Path',
     for (final g in goals)
-      '${cell(g.name)},${g.target},${g.by.year}-${g.by.month.toString().padLeft(2, '0')}',
+      '${cell(g.name)},${g.target},${g.by.year}-${g.by.month.toString().padLeft(2, '0')},'
+          '${g.onPath ? 'on' : 'off'}',
   ].join('\n');
 }
 
 List<Goal> goalsFromCsv(String text) {
   final goals = <Goal>[];
-  for (final line in text.split(RegExp(r'\r?\n')).skip(1)) {
-    if (line.trim().isEmpty) continue;
+  for (final row in text.split(RegExp(r'\r?\n')).skip(1)) {
+    if (row.trim().isEmpty) continue;
+    // Files from before the Path column: every goal is on it
+    final path = RegExp(r',\s*(on|off)\s*$').firstMatch(row);
+    final line = path == null ? row : row.substring(0, path.start);
     // The name may be quoted; the last two cells are plain
     final lastComma = line.lastIndexOf(',');
     final midComma = line.lastIndexOf(',', lastComma - 1);
@@ -2344,7 +2361,14 @@ List<Goal> goalsFromCsv(String text) {
     final y = int.tryParse(ym[0]);
     final m = ym.length > 1 ? int.tryParse(ym[1]) : null;
     if (target == null || y == null || m == null) continue;
-    goals.add(Goal(name: name, target: target, by: DateTime(y, m)));
+    goals.add(
+      Goal(
+        name: name,
+        target: target,
+        by: DateTime(y, m),
+        onPath: path?.group(1) != 'off',
+      ),
+    );
   }
   return goals;
 }
