@@ -113,6 +113,151 @@ class CategorySpend {
   String get item => path.length > 1 ? path[1] : path.first;
 }
 
+/// One purchase or payment, for the "where it goes" detail.
+class Purchase {
+  const Purchase(
+    this.date,
+    this.path,
+    this.amount, {
+    this.label = '',
+    this.essential = false,
+  });
+
+  final DateTime date;
+  final List<String> path; // ["Clothing", "Tops"]
+  final double amount; // Negative for a refund
+  final String label; // What it was: the description
+  final bool essential;
+}
+
+/// One subcategory of a [SpendGroup], with its purchases, largest first.
+class SpendItem {
+  const SpendItem(this.name, this.amount, this.purchases);
+
+  final String name; // "Tops"
+  final double amount;
+  final List<Purchase> purchases;
+}
+
+/// One category of the month's spending, with its subcategories.
+class SpendGroup {
+  const SpendGroup(this.name, this.amount, {this.difference, this.items = const []});
+
+  final String name; // "Clothing"
+  final double amount;
+  final double? difference; // Against last month; null when not compared
+  final List<SpendItem> items; // Largest first; empty when only totals exist
+}
+
+/// A month's spending by category, compared with the month before.
+class SpendingBreakdown {
+  const SpendingBreakdown({
+    required this.groups,
+    required this.total,
+    this.difference,
+    this.driver,
+  });
+
+  final List<SpendGroup> groups; // Largest first
+  final double total;
+  final double? difference; // Against last month
+  final String? driver; // The category behind half or more of the difference
+}
+
+/// Groups [month]'s spending by category, largest first. Loans are a
+/// category too (payment and extra principal), so the totals match the
+/// essential and discretionary totals everywhere else in the app.
+///
+/// [before] is last month: while the month is under way, only its days up to
+/// [throughDay] count, so the comparison is fair. [essential] keeps only
+/// essential (true) or discretionary (false) spending; null keeps all.
+SpendingBreakdown spendingBreakdown(
+  MonthDetail month, {
+  MonthDetail? before,
+  int? throughDay,
+  bool? essential,
+}) {
+  List<Purchase> kept(MonthDetail m, {int? through}) => [
+    for (final p in m.purchases)
+      if ((essential == null || p.essential == essential) &&
+          (through == null || p.date.day <= through))
+        p,
+  ];
+  Map<String, double> totals(MonthDetail m, {int? through}) {
+    final result = <String, double>{};
+    if (m.purchases.isEmpty) {
+      // Only category totals are known
+      for (final c in m.allExpenses) {
+        result[c.name] = (result[c.name] ?? 0) + c.amount;
+      }
+    } else {
+      for (final p in kept(m, through: through)) {
+        result[p.path.first] = (result[p.path.first] ?? 0) + p.amount;
+      }
+    }
+    return result;
+  }
+
+  final now = totals(month);
+  // Totals alone can't be cut at a day: no comparison then
+  final comparable =
+      before != null &&
+      before.purchases.isEmpty == month.purchases.isEmpty &&
+      (throughDay == null || before.purchases.isNotEmpty);
+  final then = comparable ? totals(before, through: throughDay) : null;
+
+  List<SpendItem> itemsOf(String group) {
+    final byItem = <String, List<Purchase>>{};
+    for (final p in kept(month)) {
+      if (p.path.first != group) continue;
+      final name = p.path.length > 1 ? p.path.skip(1).join(' › ') : group;
+      (byItem[name] ??= []).add(p);
+    }
+    return [
+      for (final e in byItem.entries)
+        SpendItem(
+          e.key,
+          e.value.fold(0.0, (sum, p) => sum + p.amount),
+          e.value..sort((a, b) => b.amount.compareTo(a.amount)),
+        ),
+    ]..sort((a, b) => b.amount.compareTo(a.amount));
+  }
+
+  final groups = [
+    for (final e in now.entries)
+      SpendGroup(
+        e.key,
+        e.value,
+        difference: then == null ? null : e.value - (then[e.key] ?? 0),
+        items: itemsOf(e.key),
+      ),
+  ]..sort((a, b) {
+      final byAmount = b.amount.compareTo(a.amount);
+      return byAmount != 0 ? byAmount : a.name.compareTo(b.name);
+    });
+  double sum(Map<String, double> m) => m.values.fold(0.0, (a, b) => a + b);
+  final total = sum(now);
+  if (then == null) return SpendingBreakdown(groups: groups, total: total);
+
+  // The driver: the category that moved most in the total's direction
+  final difference = total - sum(then);
+  String? driver;
+  var most = 0.0;
+  for (final name in {...now.keys, ...then.keys}) {
+    final moved = (now[name] ?? 0) - (then[name] ?? 0);
+    if (moved.sign == difference.sign && moved.abs() > most) {
+      most = moved.abs();
+      driver = name;
+    }
+  }
+  return SpendingBreakdown(
+    groups: groups,
+    total: total,
+    difference: difference,
+    driver: most > 0 && most >= difference.abs() / 2 ? driver : null,
+  );
+}
+
 /// One group of the statement's Expenses section, such as "Utilities",
 /// with its second-level items.
 class ExpenseGroup {
@@ -253,7 +398,12 @@ class MonthDetail {
     this.otherIncome = const [],
     this.transfers = const [],
     this.oneTimePurchases = const [],
+    this.purchases = const [],
   });
+
+  /// Every purchase and loan payment, for "where it goes". Empty when only
+  /// category totals are known.
+  final List<Purchase> purchases;
 
   final List<Paycheck> paychecks; // Each paycheck paid this month (usually 2)
   final double startingBalance; // Available balance at the start: checking + cash − cards

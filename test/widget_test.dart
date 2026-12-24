@@ -581,6 +581,127 @@ void main() {
     expect(find.textContaining('Discretionary income'), findsNothing);
   });
 
+  // A month with purchases, for "where it goes"
+  Purchase bought(
+    int month,
+    int day,
+    List<String> path,
+    double amount, {
+    bool essential = false,
+  }) => Purchase(
+    DateTime(2026, month, day),
+    path,
+    amount,
+    label: '${path.last} $day',
+    essential: essential,
+  );
+  MonthDetail monthOf(List<Purchase> purchases) => MonthDetail(
+    paychecks: const [],
+    startingBalance: 0,
+    fixedExpenses: const [],
+    variableExpenses: const [],
+    categorySpends: [
+      for (final p in purchases)
+        if (p.path.first != 'Loans')
+          CategorySpend(p.path, p.amount, essential: p.essential),
+    ],
+    loans: const [
+      LoanPayment(
+        'Auto loan',
+        payment: 465,
+        extraPrincipal: 465,
+        paymentEssential: true,
+      ),
+    ],
+    purchases: purchases,
+  );
+  final december = monthOf([
+    bought(12, 1, ['Loans', 'Auto loan', 'Payment'], 465, essential: true),
+    bought(12, 1, ['Loans', 'Auto loan', 'Extra principal'], 465),
+    bought(12, 2, ['Housing', 'Rent'], 2440, essential: true),
+    bought(12, 4, ['Clothing', 'Tops'], 200),
+    bought(12, 5, ['Clothing', 'Tops'], 140),
+    bought(12, 6, ['Clothing', 'Footwear'], 240),
+    bought(12, 9, ['Clothing', 'Footwear'], -40), // A refund
+  ]);
+  final novemberBefore = monthOf([
+    bought(11, 1, ['Loans', 'Auto loan', 'Payment'], 465, essential: true),
+    bought(11, 1, ['Loans', 'Auto loan', 'Extra principal'], 465),
+    bought(11, 2, ['Housing', 'Rent'], 2440, essential: true),
+    bought(11, 5, ['Clothing', 'Tops'], 100),
+    bought(11, 28, ['Clothing', 'Tops'], 900), // After the 10th
+  ]);
+
+  test('Where it goes: categories, the fair comparison, the filter', () {
+    final all = spendingBreakdown(
+      december,
+      before: novemberBefore,
+      throughDay: 10,
+    );
+    expect(all.groups.map((g) => g.name), ['Housing', 'Loans', 'Clothing']);
+    expect(all.total, 3910); // 2,440 + 930 + 540
+    expect(all.difference, 440); // November 1–10 only: 3,470
+    expect(all.driver, 'Clothing');
+    final clothing = all.groups.last;
+    expect(clothing.difference, 440);
+    expect(clothing.items.map((i) => (i.name, i.amount)), [
+      ('Tops', 340.0),
+      ('Footwear', 200.0),
+    ]);
+    expect(clothing.items.first.purchases.map((p) => p.amount), [200, 140]);
+
+    // A full month compares with all of the month before
+    expect(spendingBreakdown(december, before: novemberBefore).difference, -460);
+
+    // The filters add up to the same totals as the rest of the app
+    expect(
+      spendingBreakdown(december, essential: true).total,
+      december.essentialTotal,
+    );
+    expect(
+      spendingBreakdown(december, essential: false).total,
+      december.discretionarySpendTotal,
+    );
+    expect(spendingBreakdown(december).difference, isNull); // Nothing to compare
+  });
+
+  testWidgets('Expenses overview: opens to subcategories, then purchases', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: AppCard(
+              child: ExpensesOverview(
+                detail: december,
+                month: DateTime(2026, 12),
+                previous: novemberBefore,
+                asOf: DateTime(2026, 12, 10),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('\$3,910.00'), findsOneWidget);
+    expect(find.textContaining('than Nov 1–10 · mostly Clothing'), findsOneWidget);
+    expect(find.text('Tops'), findsNothing);
+
+    await tester.tap(find.text('Clothing')); // Category → subcategories
+    await tester.pumpAndSettle();
+    expect(find.text('Tops'), findsOneWidget);
+    expect(find.text('Dec 4 · Tops 4'), findsNothing);
+    await tester.tap(find.text('Tops')); // Subcategory → purchases
+    await tester.pumpAndSettle();
+    expect(find.text('Dec 4 · Tops 4'), findsOneWidget);
+
+    await tester.tap(find.text('Discretionary')); // The filter
+    await tester.pumpAndSettle();
+    expect(find.text('Housing'), findsNothing);
+    expect(find.text('\$1,005.00'), findsOneWidget); // 465 + 540
+  });
+
   testWidgets('This month: the arrows step between months', (tester) async {
     await pumpApp(tester);
 
@@ -1373,6 +1494,13 @@ void main() {
     expect(november.spentTotal, 105); // Groceries + Coffee; transfer excluded
     expect(november.startingBalance, 5000); // Checking on Oct 31
     expect(november.savingsGoal, 300);
+    // Every purchase and loan payment, for "where it goes"; no transfers
+    expect(november.purchases.length, 5);
+    expect(november.purchases.first.label, 'Rent');
+    expect(
+      spendingBreakdown(november).total,
+      november.essentialTotal + november.discretionarySpendTotal,
+    );
 
     // Net worth from the latest balances: 6000 − 0 − 10000.
     expect(netWorthOf(data.accounts), -4000);

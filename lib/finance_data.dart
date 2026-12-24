@@ -707,6 +707,7 @@ FinanceSnapshot buildSnapshot(
     final otherIncome = <String, double>{}; // "Relocation" → amount in
     final transfers = <String, double>{}; // "Savings" → amount out
     final oneTime = <OneTimePurchase>[]; // Big single purchases
+    final purchases = <Purchase>[]; // Every one, for "where it goes"
 
     for (final t in transactions.where((t) => inMonth(t.date))) {
       if (t.type == CategoryType.income) {
@@ -721,6 +722,15 @@ FinanceSnapshot buildSnapshot(
         }
         continue;
       }
+      purchases.add(
+        Purchase(
+          t.date,
+          t.path,
+          t.amount,
+          label: t.description.isEmpty ? t.leaf : t.description,
+          essential: essential.contains(t.pathLabel),
+        ),
+      );
       if (t.type == CategoryType.loan) {
         final paid = t.isExtraPrincipal ? loanExtra : loanPaid;
         paid[t.loanName] = (paid[t.loanName] ?? 0) + t.amount;
@@ -804,6 +814,7 @@ FinanceSnapshot buildSnapshot(
       otherIncome: totalsOf(otherIncome),
       transfers: totalsOf(transfers),
       oneTimePurchases: oneTime,
+      purchases: purchases,
     );
   }
 

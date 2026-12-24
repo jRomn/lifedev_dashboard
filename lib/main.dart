@@ -6964,7 +6964,7 @@ class _ThisMonthSectionState extends State<ThisMonthSection> {
     final older = index < keys.length - 1 ? keys[index + 1] : null;
     final inProgress =
         month == DateTime(widget.updatedOn.year, widget.updatedOn.month);
-    // Last month, for the comparison (only for a complete month).
+    // Last month, for the comparison
     final previous = widget.months[DateTime(month.year, month.month - 1)];
 
     return Column(
@@ -7020,12 +7020,10 @@ class _ThisMonthSectionState extends State<ThisMonthSection> {
               Expanded(
                 child: AppCard(
                   child: ExpensesOverview(
-                    categories: detail.allExpenses,
-                    previous: inProgress ? null : previous?.allExpenses,
-                    previousName: DateFormat(
-                      'MMMM',
-                    ).format(DateTime(month.year, month.month - 1)),
-                    soFar: inProgress,
+                    detail: detail,
+                    month: month,
+                    previous: previous,
+                    asOf: inProgress ? widget.updatedOn : null,
                   ),
                 ),
               ),
@@ -7180,25 +7178,71 @@ class SpendingPlanView extends StatelessWidget {
   }
 }
 
-/// A month's expenses: total (compared with last month when the month is
-/// complete), a proportional bar, and the category list.
-class ExpensesOverview extends StatelessWidget {
+/// Where the month's money went, answer first: the total and how it compares
+/// with last month (the same days, while the month is under way), then the
+/// categories, largest first. Click one to open it: category → subcategory
+/// → purchases. Pills filter essential or discretionary spending.
+class ExpensesOverview extends StatefulWidget {
   const ExpensesOverview({
     super.key,
-    required this.categories,
+    required this.detail,
+    required this.month,
     this.previous,
-    this.previousName = '',
-    this.soFar = false,
+    this.asOf,
   });
 
-  final List<CategoryTotal> categories;
-  final List<CategoryTotal>? previous; // Last month's, to compare totals
-  final String previousName; // "October"
-  final bool soFar; // The month is still under way
+  final MonthDetail detail;
+  final DateTime month; // The month shown
+  final MonthDetail? previous; // Last month, to compare
+  final DateTime? asOf; // Set while the month is under way: the newest record
 
-  Color _colorFor(AppColors palette, int index, CategoryTotal category) {
-    if (category.name == 'Other') return palette.otherCategory;
-    return palette.categories[index % palette.categories.length];
+  @override
+  State<ExpensesOverview> createState() => _ExpensesOverviewState();
+}
+
+class _ExpensesOverviewState extends State<ExpensesOverview> {
+  static const _shownFirst = 5; // Categories before "more"
+
+  bool? _essential; // [STATE] The filter: null = all
+  bool _showAll = false; // [STATE] Every category, or the first five
+  final _open = <String>{}; // [STATE] Opened rows: "Food", "Food > Lunch"
+
+  void _toggle(String key) => setState(() {
+    if (!_open.remove(key)) _open.add(key); // [STATE]
+  });
+
+  static IconData _iconOf(String category) => switch (category) {
+    'Housing' => Icons.home_outlined,
+    'Food' => Icons.restaurant_outlined,
+    'Clothing' => Icons.checkroom_outlined,
+    'Loans' || 'Auto loan' => Icons.account_balance_outlined,
+    'Healthcare' => Icons.favorite_outline,
+    'Transportation' => Icons.directions_car_outlined,
+    'Utilities' => Icons.bolt_outlined,
+    'Bills' => Icons.receipt_long_outlined,
+    'Personal Care' || 'Personal care' => Icons.spa_outlined,
+    'Shopping' => Icons.shopping_bag_outlined,
+    'Travel' => Icons.flight_outlined,
+    'Financial' => Icons.savings_outlined,
+    'Entertainment' => Icons.theaters_outlined,
+    'Education' => Icons.school_outlined,
+    'Gifts & Giving' => Icons.card_giftcard_outlined,
+    'Caregiving' => Icons.volunteer_activism_outlined,
+    'Pets' => Icons.pets_outlined,
+    _ => Icons.category_outlined,
+  };
+
+  /// "$1,234.50", with a real minus sign for a refund.
+  static String _money(double v) =>
+      '${v < 0 ? '−' : ''}${formatDollars(v.abs())}';
+
+  /// "+$47" or "−$27": a change in whole dollars.
+  static String _change(double v) {
+    final whole = NumberFormat.simpleCurrency(
+      locale: 'en_US',
+      decimalDigits: 0,
+    ).format(v.abs());
+    return '${v < 0 ? '−' : '+'}$whole';
   }
 
   @override
@@ -7206,88 +7250,362 @@ class ExpensesOverview extends StatelessWidget {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    const tabular = [FontFeature.tabularFigures()];
+    final muted = textTheme.bodySmall?.copyWith(
+      color: colors.onSurfaceVariant,
+      fontFeatures: tabular,
+    );
 
-    final items = categoriesForDisplay(categories);
-    final total = items.fold(0.0, (sum, c) => sum + c.amount);
-    final before = previous?.fold(0.0, (sum, c) => sum + c.amount);
-    final change = before == null ? null : percentChange(total, before);
+    final detail = widget.detail;
+    final canFilter = detail.purchases.isNotEmpty && detail.hasEssentials;
+    final breakdown = spendingBreakdown(
+      detail,
+      before: widget.previous,
+      throughDay: widget.asOf?.day,
+      essential: canFilter ? _essential : null,
+    );
+    final groups = breakdown.groups;
+    final difference = breakdown.difference;
+
+    // What it's compared with: "Nov 1–23", or "November" for a full month
+    final last = DateTime(widget.month.year, widget.month.month - 1);
+    final lastDay = DateTime(last.year, last.month + 1, 0).day;
+    final compared = widget.asOf == null
+        ? DateFormat('MMMM').format(last)
+        : '${DateFormat('MMM').format(last)} 1–${math.min(widget.asOf!.day, lastDay)}';
+
+    // [STYLING] Red and green only for a change that matters: $50 or more
+    Color changeColor(double v) => v.abs() < 50
+        ? colors.onSurfaceVariant
+        : v > 0
+        ? palette.bad
+        : palette.good;
+
+    final largest = groups.isEmpty ? 0.0 : groups.first.amount;
+    final shown = _showAll ? groups : groups.take(_shownFirst).toList();
+    final rest = groups.skip(shown.length).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const CardTitle('Expenses overview'),
         const SizedBox(height: 8),
+
+        // THE ANSWER: the total, and what changed
         Text(
-          formatDollars(total),
-          style: textTheme.headlineSmall,
+          _money(breakdown.total),
+          style: textTheme.headlineMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+            fontFeatures: tabular,
+          ),
         ),
-        const SizedBox(height: 4),
-        if (change != null)
-          ChangeLine(
-            text: '${formatChange(change)} vs $previousName',
-            up: change >= 0,
-            good: change <= 0, // Spending less is good
+        if (difference != null)
+          Text.rich(
+            TextSpan(
+              style: muted,
+              children: [
+                TextSpan(
+                  text:
+                      '${_change(difference.abs()).substring(1)} '
+                      '${difference >= 0 ? 'more' : 'less'}',
+                  style: TextStyle(
+                    color: changeColor(difference),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                TextSpan(text: ' than $compared'),
+                if (breakdown.driver case final driver?)
+                  TextSpan(text: ' · mostly $driver'),
+              ],
+            ),
           )
         else
-          Text(soFar ? 'Spent so far this month' : 'Spent this month', style: muted),
-        const SizedBox(height: 16),
-        if (items.isEmpty)
-          Text('No expenses this month', style: textTheme.bodyMedium)
-        else ...[
-          // PROPORTIONAL BAR: same look as the asset bar
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: SizedBox(
-              height: 12,
+          Text(
+            widget.asOf == null ? 'Spent this month' : 'Spent so far this month',
+            style: muted,
+          ),
+
+        // THE FILTER
+        if (canFilter) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            key: const ValueKey('expense-filter'),
+            spacing: 4,
+            children: [
+              for (final (value, label) in const [
+                (null, 'All'),
+                (true, 'Essential'),
+                (false, 'Discretionary'),
+              ])
+                ChoiceChip(
+                  label: Text(label),
+                  selected: value == _essential,
+                  onSelected: (_) =>
+                      setState(() => _essential = value), // [STATE]
+                  showCheckmark: false,
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  labelStyle: textTheme.labelMedium,
+                  side: BorderSide.none,
+                  shape: const StadiumBorder(),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 12),
+
+        // THE CATEGORIES, largest first
+        if (groups.isEmpty)
+          Text('No expenses this month', style: textTheme.bodyMedium),
+        for (final group in shown) ...[
+          const Divider(height: 1),
+          _row(
+            context,
+            open: group.items.isEmpty ? null : _open.contains(group.name),
+            onTap: () => _toggle(group.name),
+            icon: _iconOf(group.name),
+            name: group.name,
+            share: largest <= 0
+                ? 0
+                : (group.amount / largest).clamp(0.0, 1.0).toDouble(),
+            amount: _money(group.amount),
+            change: group.difference == null ? '' : _change(group.difference!),
+            changeColor: changeColor(group.difference ?? 0),
+          ),
+          if (_open.contains(group.name)) _detail(context, group, muted),
+        ],
+        if (rest.isNotEmpty || (_showAll && groups.length > _shownFirst)) ...[
+          const Divider(height: 1),
+          InkWell(
+            onTap: () => setState(() => _showAll = !_showAll), // [STATE]
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (var i = 0; i < items.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 2),
-                    Expanded(
-                      flex: math.max(1, (items[i].amount * 100).round()),
-                      child: Tooltip(
-                        message:
-                            '${items[i].name}: ${formatDollars(items[i].amount)}',
-                        child: ColoredBox(color: _colorFor(palette, i, items[i])),
-                      ),
+                  const SizedBox(width: 32),
+                  Expanded(
+                    child: Text(
+                      _showAll ? 'Show less' : '${rest.length} more',
+                      style: muted,
                     ),
-                  ],
+                  ),
+                  if (!_showAll)
+                    Text(
+                      _money(rest.fold(0.0, (sum, g) => sum + g.amount)),
+                      style: muted,
+                    ),
+                  const SizedBox(width: 8),
+                  Icon(
+                    _showAll ? Icons.expand_less : Icons.expand_more,
+                    size: 18,
+                    color: colors.onSurfaceVariant,
+                  ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 16),
+        ],
+      ],
+    );
+  }
 
-          // CATEGORY LIST
-          for (var i = 0; i < items.length; i++)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
+  /// One category: icon, name over a thin bar, amount, change, arrow.
+  Widget _row(
+    BuildContext context, {
+    required bool? open, // Null when there's nothing to open
+    required VoidCallback onTap,
+    required IconData icon,
+    required String name,
+    required double share, // Of the largest category
+    required String amount,
+    required String change,
+    required Color changeColor,
+  }) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    const tabular = [FontFeature.tabularFigures()];
+    return InkWell(
+      onTap: open == null ? null : onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: colors.onSurfaceVariant),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.circle, size: 10, color: _colorFor(palette, i, items[i])),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(items[i].name, style: textTheme.bodyMedium),
-                  ),
                   Text(
-                    formatDollars(items[i].amount),
-                    style: textTheme.titleSmall,
+                    name,
+                    style: textTheme.bodyMedium?.copyWith(
+                      fontWeight: open == true ? FontWeight.w600 : null,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  SizedBox(
-                    width: 56,
-                    child: Text(
-                      '${(items[i].amount / total * 100).round()}%',
-                      textAlign: TextAlign.right,
-                      style: muted,
+                  const SizedBox(height: 5),
+                  // Its size against the largest category
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: SizedBox(
+                      height: 4,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (share > 0)
+                            Expanded(
+                              flex: math.max(1, (share * 1000).round()),
+                              child: ColoredBox(color: colors.primary),
+                            ),
+                          if (share < 1)
+                            Expanded(
+                              flex: math.max(1, ((1 - share) * 1000).round()),
+                              child: ColoredBox(
+                                color: colors.surfaceContainerHigh,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-        ],
+            const SizedBox(width: 12),
+            SizedBox(
+              width: 80,
+              child: Text(
+                amount,
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                softWrap: false,
+                style: textTheme.titleSmall?.copyWith(fontFeatures: tabular),
+              ),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 56,
+              child: Text(
+                change,
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                softWrap: false,
+                style: textTheme.bodySmall?.copyWith(
+                  color: changeColor,
+                  fontFeatures: tabular,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 18,
+              child: open == null
+                  ? null
+                  : Icon(
+                      open ? Icons.expand_more : Icons.chevron_right,
+                      size: 18,
+                      color: colors.onSurfaceVariant,
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// An opened category: its subcategories, each opening to its purchases.
+  /// A category with no subcategories shows its purchases right away.
+  Widget _detail(BuildContext context, SpendGroup group, TextStyle? muted) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final dayFormat = DateFormat('MMM d');
+
+    Widget line(String label, double amount, {TextStyle? style}) => Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: style,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Text(
+          _money(amount),
+          style: style?.copyWith(
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
       ],
+    );
+    List<Widget> purchases(SpendItem item, double indent) => [
+      for (final p in item.purchases)
+        Padding(
+          padding: EdgeInsets.fromLTRB(indent, 3, 0, 3),
+          child: line(
+            '${dayFormat.format(p.date)} · ${p.label}',
+            p.amount,
+            style: muted,
+          ),
+        ),
+    ];
+
+    final single =
+        group.items.length == 1 && group.items.single.name == group.name;
+    return Container(
+      margin: const EdgeInsets.only(left: 32, bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow, // [STYLING] A quiet panel
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (single)
+            ...purchases(group.items.single, 0)
+          else
+            for (final item in group.items)
+              ...() {
+                final key = '${group.name} > ${item.name}';
+                final open = _open.contains(key);
+                return [
+                  // [LAYOUT] Its own Material: the ripple shows on the panel
+                  Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      onTap: () => _toggle(key),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        child: Row(
+                          children: [
+                            Icon(
+                              open ? Icons.expand_more : Icons.chevron_right,
+                              size: 16,
+                              color: colors.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: line(
+                                item.name,
+                                item.amount,
+                                style: textTheme.bodyMedium?.copyWith(
+                                  fontWeight: open ? FontWeight.w600 : null,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (open) ...purchases(item, 22),
+                ];
+              }(),
+        ],
+      ),
     );
   }
 }
