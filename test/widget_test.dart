@@ -318,20 +318,45 @@ void main() {
 
     // Goals: the standard ones are suggested (no essentials in the sample:
     // education and a home down payment)
-    expect(
-      find.descendant(of: find.byType(GoalsCard), matching: find.text('Goals')),
-      findsOneWidget,
+    expect(find.text('Goals'), findsOneWidget); // One place for them
+    expect(find.text('Education fund'), findsOneWidget);
+    expect(find.text('Home down payment'), findsOneWidget);
+
+    // The employer match: confirmed right there
+    Future<void> openStop(int i) async {
+      final stop = find.byKey(ValueKey('stop-$i'));
+      await tester.ensureVisible(stop);
+      await tester.pumpAndSettle();
+      await tester.tap(stop);
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Confirm'), findsNWidgets(2)); // The match and the debt
+    await openStop(1);
+    expect(find.text('Full employer match'), findsOneWidget);
+    final match = find.byKey(const ValueKey('match-field'));
+    await tester.ensureVisible(match);
+    await tester.pumpAndSettle();
+    await tester.enterText(match, '0'); // No match offered: nothing to miss
+    await tester.tap(find.byTooltip('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm'), findsOneWidget);
+
+    // High-interest debt: a yes or no
+    await openStop(2);
+    final no = find.descendant(
+      of: find.byKey(const ValueKey('debt-answer')),
+      matching: find.text('No'),
     );
-    expect(find.widgetWithText(ActionChip, 'Education fund'), findsOneWidget);
-    expect(find.widgetWithText(ActionChip, 'Home down payment'), findsOneWidget);
+    await tester.ensureVisible(no);
+    await tester.pumpAndSettle();
+    await tester.tap(no);
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm'), findsNothing);
 
     // The roadmap: a click on a stop shows it, and a suggestion can be added
-    final education = find.byKey(const ValueKey('stop-1'));
-    await tester.ensureVisible(education);
-    await tester.pumpAndSettle();
     expect(find.text('Add to goals'), findsNothing);
-    await tester.tap(education);
-    await tester.pumpAndSettle();
+    await openStop(3);
     await tester.ensureVisible(find.text('Add to goals'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add to goals'));
@@ -340,7 +365,8 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 
-    // Add one, and it gets a verdict
+    // Add one of your own, and it gets a stop, a row and a verdict
+    await openStop(0);
     final addGoal = find.text('Add goal');
     await tester.ensureVisible(addGoal);
     await tester.pumpAndSettle();
@@ -352,10 +378,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.descendant(
-        of: find.byType(GoalsCard),
+        of: find.byType(GoalsList),
         matching: find.text('Summer class'),
       ),
       findsOneWidget,
+    );
+    // Both in sync: a click on the row shows its stop on top
+    final row = find.byKey(const ValueKey('goal-row-0'));
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    expect(find.text('Goal date'), findsNothing);
+    await tester.tapAt(tester.getTopLeft(row) + const Offset(60, 20));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Amount').evaluate().length +
+          find.text('Goal date').evaluate().length,
+      1, // Its amount when it's already covered, or else its date
     );
     expect(find.textContaining('a month'), findsWidgets);
 
@@ -1395,29 +1433,60 @@ void main() {
     final stops = path(goals);
     expect(stops.map((s) => s.label), [
       '1 month',
+      'Employer match',
+      'High-interest debt',
       '3 months',
       '6 months',
+      'Irregular expenses',
       'Education fund',
       'Home down payment',
       'Invest',
     ]);
     expect(stops[0].state, StopState.done); // 11,000 of 4,000
-    expect(nextStop(stops), 1);
-    expect(stops[1].amount, 12000);
-    expect(stops[1].reached, DateTime(2027, 1));
-    expect(stops[1].status!.goal.by, DateTime(2027, 6)); // Its goal's date
-    expect(stops[3].state, StopState.suggested);
-    // 7,000 of the 8,000 between the first stop and the second
-    expect(roadPosition(stops, 11000), closeTo(7 / 8, 0.0001));
+    // Not confirmed yet: they don't hide the next real step
+    expect(stops[1].state, StopState.unknown);
+    expect(stops[2].state, StopState.unknown);
+    expect(nextStop(stops), 3);
+    expect(stops[3].amount, 12000);
+    expect(stops[3].reached, DateTime(2027, 1));
+    expect(stops[3].status!.goal.by, DateTime(2027, 6)); // Its goal's date
+    expect(stops[5].state, StopState.suggested);
+    // 7,000 of the 8,000 between 1 month and 3 months, three stops apart
+    expect(roadPosition(stops, 11000), closeTo(3 * 7 / 8, 0.0001));
 
-    // A goal of your own takes a suggestion's place
+    // A goal of your own has its stop, before the suggestions
     final mine = path([
       ...goals,
       Goal(name: 'Trip', target: 3000, by: DateTime(2028, 6)),
     ]);
-    expect(mine[3].label, 'Trip');
-    expect(mine[3].amount, 27000); // On top of the 6 months
-    expect(mine[4].state, StopState.suggested);
+    expect(mine[5].label, 'Trip');
+    expect(mine[5].amount, 27000); // On top of the 6 months
+    expect(mine[6].state, StopState.suggested);
+
+    // An emergency goal of another size: a stop of its own, never lost
+    final odd = path([
+      Goal(name: 'Emergency fund: 9 months', target: 36000, by: DateTime(2029)),
+    ]);
+    expect(odd[3].suggestion!.name, 'Emergency fund: 3 months'); // To add
+    expect(odd[4].suggestion!.name, 'Emergency fund: to 6 months');
+    expect(odd[5].label, 'Emergency fund: 9 months');
+    expect(odd[5].stage, RoadStage.protect);
+
+    // The match and the debt, once confirmed
+    List<StopState> confirmed(double share, bool debt) => [
+      for (final s in roadmapOf(
+        basis,
+        months,
+        const [],
+        const [],
+        contributing: share,
+        matchPercent: 6,
+        highInterestDebt: debt,
+      ))
+        if (s.check != null) s.state,
+    ];
+    expect(confirmed(6, false), [StopState.done, StopState.done]);
+    expect(confirmed(3, true), [StopState.ahead, StopState.ahead]);
 
     // Goals saved with the old name get the standard one
     final old = goalsFromCsv('Name,Target,By\nSafety net: 3 months,13792,2027-06');

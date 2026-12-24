@@ -2121,7 +2121,7 @@ List<Goal> suggestedGoals(List<Goal> goals, double essentials, DateTime today) {
 /// The stages of the roadmap, in order. The order is the usual one in
 /// financial planning; the names are ours.
 enum RoadStage {
-  protect('Protect'), // The emergency fund
+  protect('Protect'), // Emergency fund, employer match, costly debt
   goals('Goals'), // What you're saving for
   build('Build'); // Growing what's left
 
@@ -2132,7 +2132,11 @@ enum RoadStage {
 /// How a stop on the roadmap stands today.
 enum StopState { done, ahead, suggested, later, unknown }
 
-/// One stop on the roadmap: an amount of Accessible money to reach.
+/// A stop that isn't an amount to save: the user confirms where it stands.
+enum RoadCheck { match, debt }
+
+/// One stop on the roadmap: an amount of Accessible money to reach, or a
+/// [check] to confirm.
 class RoadStop {
   const RoadStop({
     required this.stage,
@@ -2143,8 +2147,10 @@ class RoadStop {
     this.reached,
     this.status,
     this.suggestion,
+    this.check,
   });
 
+  final RoadCheck? check;
   final RoadStage stage;
   final String name; // "3-month emergency fund"
   final String label; // "3 months", under the stop
@@ -2161,75 +2167,109 @@ bool isEmergencyGoal(Goal g) {
   return name.contains('emergency fund') || name.contains('safety net');
 }
 
-/// The path from today: the emergency fund at 1, 3 and 6 months of
-/// essentials, then the goals (or suggestions, to start), then investing.
+/// The path from today, in the usual order: a month of essentials, the full
+/// employer match, high-interest debt, 3 then 6 months of essentials; then
+/// every goal and the suggested ones; then investing.
+///
+/// [contributing] is the share of pay going to the 401(k), and
+/// [matchPercent] the share that earns the full match (0 = no match).
+/// Null = not known yet.
 List<RoadStop> roadmapOf(
   ForecastBasis basis,
   List<ForecastMonth> months,
   List<GoalStatus> goals,
-  List<Goal> suggestions,
-) {
+  List<Goal> suggestions, {
+  double? contributing,
+  double? matchPercent,
+  bool? highInterestDebt,
+}) {
   final today = basis.startBalance;
+  final essentials = basis.essentials;
   final funds = [for (final g in goals) if (isEmergencyGoal(g.goal)) g];
-  final others = [for (final g in goals) if (!isEmergencyGoal(g.goal)) g];
+
+  RoadStop goalStop(RoadStage stage, GoalStatus g) => RoadStop(
+    stage: stage,
+    name: g.goal.name,
+    label: g.goal.name,
+    amount: g.cumulative,
+    state: today >= g.cumulative ? StopState.done : StopState.ahead,
+    reached: g.reached,
+    status: g,
+  );
+
+  // The emergency fund at [n] months, with the user's own goal for it when
+  // the amounts match, or the standard one to add
+  RoadStop fund(int n) {
+    final amount = essentials * n;
+    final own = n == 1
+        ? null
+        : funds
+              .where((g) => (g.cumulative - amount).abs() <= essentials * 0.5)
+              .firstOrNull;
+    if (own != null) funds.remove(own);
+    return RoadStop(
+      stage: RoadStage.protect,
+      name: '$n-month emergency fund',
+      label: n == 1 ? '1 month' : '$n months',
+      amount: amount,
+      state: today >= amount ? StopState.done : StopState.ahead,
+      reached: months.where((m) => m.balance >= amount).firstOrNull?.month,
+      status: own,
+      suggestion: own != null || n == 1
+          ? null
+          : suggestions
+                .where((g) => isEmergencyGoal(g) && g.name.contains('$n months'))
+                .firstOrNull,
+    );
+  }
+
   return [
-    if (basis.essentials <= 0)
+    if (essentials > 0)
+      fund(1)
+    else
       const RoadStop(
         stage: RoadStage.protect,
         name: 'Emergency fund',
         label: 'Emergency fund',
         state: StopState.unknown, // No essentials to size it
-      )
-    else
-      for (final n in const [1, 3, 6])
+      ),
+    RoadStop(
+      stage: RoadStage.protect,
+      name: 'Full employer match',
+      label: 'Employer match',
+      check: RoadCheck.match,
+      state: matchPercent == null
+          ? StopState.unknown
+          : (contributing ?? 0) >= matchPercent - 0.05 // Rounded pay stubs
+          ? StopState.done
+          : StopState.ahead,
+    ),
+    RoadStop(
+      stage: RoadStage.protect,
+      name: 'No high-interest debt',
+      label: 'High-interest debt',
+      check: RoadCheck.debt,
+      state: highInterestDebt == null
+          ? StopState.unknown
+          : highInterestDebt
+          ? StopState.ahead
+          : StopState.done,
+    ),
+    if (essentials > 0) ...[fund(3), fund(6)],
+    // Emergency goals of another size: every goal has its stop
+    for (final g in funds) goalStop(RoadStage.protect, g),
+    for (final g in goals)
+      if (!isEmergencyGoal(g.goal)) goalStop(RoadStage.goals, g),
+    for (final g in suggestions)
+      if (!isEmergencyGoal(g))
         RoadStop(
-          stage: RoadStage.protect,
-          name: '$n-month emergency fund',
-          label: n == 1 ? '1 month' : '$n months',
-          amount: basis.essentials * n,
-          state: today >= basis.essentials * n
-              ? StopState.done
-              : StopState.ahead,
-          reached: months
-              .where((m) => m.balance >= basis.essentials * n)
-              .firstOrNull
-              ?.month,
-          // The user's own goal for it, when the amounts match
-          status: funds
-              .where(
-                (g) =>
-                    (g.cumulative - basis.essentials * n).abs() <=
-                    basis.essentials * 0.5,
-              )
-              .firstOrNull,
+          stage: RoadStage.goals,
+          name: g.name,
+          label: g.name,
+          amount: g.target,
+          state: StopState.suggested,
+          suggestion: g,
         ),
-    for (final g in others.take(3))
-      RoadStop(
-        stage: RoadStage.goals,
-        name: g.goal.name,
-        label: g.goal.name,
-        amount: g.cumulative,
-        state: today >= g.cumulative ? StopState.done : StopState.ahead,
-        reached: g.reached,
-        status: g,
-      ),
-    // Two at least, so the path always shows where it leads
-    for (final g
-        in suggestions
-            .where((g) => !isEmergencyGoal(g))
-            .toList()
-            .reversed
-            .take(math.max(0, 2 - others.length))
-            .toList()
-            .reversed)
-      RoadStop(
-        stage: RoadStage.goals,
-        name: g.name,
-        label: g.name,
-        amount: g.target,
-        state: StopState.suggested,
-        suggestion: g,
-      ),
     const RoadStop(
       stage: RoadStage.build,
       name: 'Invest for the long term',
@@ -2239,27 +2279,35 @@ List<RoadStop> roadmapOf(
   ];
 }
 
-/// The next stop to reach: the first one not done yet. Null = all done.
+/// The next stop to reach: the first one known not to be done. One still to
+/// confirm is next only when nothing else is. Null = all done.
 int? nextStop(List<RoadStop> stops) {
-  final i = stops.indexWhere(
-    (s) => s.state == StopState.ahead || s.state == StopState.unknown,
-  );
-  return i < 0 ? null : i;
+  for (final state in const [StopState.ahead, StopState.unknown]) {
+    final i = stops.indexWhere((s) => s.state == state);
+    if (i >= 0) return i;
+  }
+  return null;
 }
 
-/// Where today sits along [stops], in stops: 0.5 = halfway from the first
-/// to the second. −1 = nothing saved yet.
+/// Where today's money sits along [stops], in stops: 0.5 = halfway from the
+/// first to the second. −1 = nothing saved yet. Only the stops that are an
+/// amount count.
 double roadPosition(List<RoadStop> stops, double today) {
-  final next = nextStop(stops);
-  if (next == null) {
-    return stops.lastIndexWhere((s) => s.state == StopState.done).toDouble();
+  var from = -1; // The last amount reached
+  var saved = 0.0;
+  for (final (i, s) in stops.indexed) {
+    if (s.amount <= 0) continue;
+    if (s.state == StopState.done) {
+      from = i;
+      saved = s.amount;
+    } else if (s.state == StopState.ahead) {
+      final part = s.amount <= saved
+          ? 0.0
+          : ((today - saved) / (s.amount - saved)).clamp(0.0, 1.0).toDouble();
+      return from + part * (i - from);
+    }
   }
-  final to = stops[next].amount;
-  final from = next == 0 ? 0.0 : stops[next - 1].amount;
-  final part = to <= from
-      ? 0.0
-      : ((today - from) / (to - from)).clamp(0.0, 1.0).toDouble();
-  return next - 1 + part;
+  return from.toDouble();
 }
 
 /// Goals as CSV: Name,Target,By (YYYY-MM), in priority order.
