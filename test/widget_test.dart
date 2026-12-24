@@ -330,15 +330,33 @@ void main() {
 
     // Expected vs. actual: start tracking today's forecast
     expect(find.text('Expected vs. actual'), findsOneWidget);
+    // Drivers is only a what-if: its edited number shows no target bar
+    expect(find.byType(TargetProgress), findsNothing);
     final start = find.text('Start tracking');
     await tester.ensureVisible(start);
     await tester.pumpAndSettle();
+
+    // Cancel: nothing is tracked
     await tester.tap(start);
     await tester.pumpAndSettle();
+    expect(find.textContaining('From Drivers: \$2,500.00'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Tracking since'), findsNothing);
+
+    // Confirm a different target: it's saved, and Drivers keeps its number
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('target-field')), '2000');
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('Tracking since'), findsOneWidget);
-    // The target was saved with it: this month against it
-    expect(find.textContaining('Discretionary vs. target'), findsOneWidget);
-    expect(find.byType(TargetProgress), findsWidgets);
+    expect(
+      find.text('Discretionary vs. target · \$2,000.00 /mo'),
+      findsOneWidget,
+    );
+    expect(find.byType(TargetProgress), findsOneWidget);
+    expect(find.text('\$2,500.00'), findsOneWidget); // Drivers, unchanged
     expect(find.text('First check at the end of December'), findsOneWidget);
 
     // Your plan: empty, with the templates as chips

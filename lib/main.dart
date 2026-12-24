@@ -982,8 +982,6 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                 'basedOn': basedOn.toDouble(),
               }),
               basedOn: basedOn,
-              soFar: soFar,
-              asOf: data.updatedOn,
               onBasedOnChanged: (months) => _updateNumbers({
                 ..._numbers,
                 'basedOn': months.toDouble(),
@@ -1031,17 +1029,24 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                           DateTime(p.date.year, p.date.month + 1, 0).day)
                     DateTime(p.date.year, p.date.month): p.accessible!,
               },
-              onStart: () {
-                final plan = [
-                  for (final p in _plans)
-                    if (p.on) ...p.items,
-                ];
+              onStart: () async {
+                // The commitment: confirm the target, then save it with
+                // today's forecast. Drivers can change later; this doesn't.
+                final target = await showDialog<double>(
+                  context: context,
+                  builder: (_) => TargetDialog(fromDrivers: basis.otherSpending),
+                );
+                if (target == null || !mounted) return; // Cancelled
                 _track(
                   Tracking(
                     started: data.updatedOn,
-                    discretionaryTarget: basis.otherSpending,
+                    discretionaryTarget: target,
                     expected: {
-                      for (final m in forecast(basis, plan: plan, months: 12))
+                      for (final m in forecast(
+                        basis,
+                        plan: planItems,
+                        months: 12,
+                      ))
                         m.month: m.balance,
                     },
                   ),
@@ -1137,6 +1142,77 @@ class _NumberDialogState extends State<NumberDialog> {
           ),
           child: const Text('Save'),
         ),
+      ],
+    );
+  }
+}
+
+/// Starting to track: confirm the discretionary target to be held to. It
+/// opens with the Drivers' number. Returns the target, or null on Cancel.
+class TargetDialog extends StatefulWidget {
+  const TargetDialog({super.key, required this.fromDrivers});
+
+  final double fromDrivers; // Discretionary a month in the forecast
+
+  @override
+  State<TargetDialog> createState() => _TargetDialogState();
+}
+
+class _TargetDialogState extends State<TargetDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.fromDrivers.toStringAsFixed(2),
+  );
+  String? _error; // [STATE] Shown under the field
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _start() {
+    final target = double.tryParse(
+      _controller.text.replaceAll(RegExp(r'[\$,\s]'), ''),
+    );
+    if (target == null || target < 0) {
+      setState(() => _error = 'Enter an amount'); // [STATE]
+      return;
+    }
+    Navigator.pop(context, target);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Start tracking'),
+      content: SizedBox(
+        width: 360,
+        child: TextField(
+          key: const ValueKey('target-field'),
+          controller: _controller,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            labelText: 'Discretionary target /mo',
+            prefixText: '\$ ',
+            helperText:
+                'From Drivers: ${formatDollars(widget.fromDrivers)}. '
+                'Include any cuts in Your plan.',
+            helperMaxLines: 2,
+            errorText: _error,
+          ),
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null); // [STATE]
+          },
+          onSubmitted: (_) => _start(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _start, child: const Text('Start')),
       ],
     );
   }
@@ -2246,12 +2322,8 @@ class ForecastCard extends StatefulWidget {
     this.plan = const [],
     this.events = const [],
     this.goals = const [],
-    this.soFar = 0,
-    this.asOf,
   });
 
-  final double soFar; // Discretionary spent so far this month
-  final DateTime? asOf; // The newest record: how far into the month
 
   final List<(DateTime, String)> events; // Where each plan starts: "+8% pay"
   final List<GoalStatus> goals; // Flagged on the chart at their date
@@ -2497,8 +2569,6 @@ class _ForecastCardState extends State<ForecastCard> {
                 onChanged: widget.onNumbersChanged,
                 basedOn: widget.basedOn,
                 onBasedOnChanged: widget.onBasedOnChanged,
-                soFar: widget.soFar,
-                asOf: widget.asOf,
               ),
             ),
           ],
@@ -2535,12 +2605,8 @@ class DriversPanel extends StatelessWidget {
     required this.onChanged,
     required this.basedOn,
     required this.onBasedOnChanged,
-    this.soFar = 0,
-    this.asOf,
   });
 
-  final double soFar; // Discretionary spent so far this month
-  final DateTime? asOf; // How far into the month
   final ForecastBasis basis; // With your numbers
   final ForecastBasis fromData; // From your data only
   final Map<String, double> numbers;
@@ -2593,7 +2659,6 @@ class DriversPanel extends StatelessWidget {
       String? note,
       double scale = 1,
       String? tooltip, // Detail on hover: where the money goes
-      Widget? extra, // Under the source: the target's progress
     }) {
       final mine = key != null && numbers.containsKey(key);
       final body = Padding(
@@ -2627,7 +2692,6 @@ class DriversPanel extends StatelessWidget {
               style: mine ? muted?.copyWith(color: palette.cash) : muted,
             ),
             if (note != null) Text(note, style: muted),
-            if (extra != null) extra,
           ],
         ),
       );
@@ -2726,14 +2790,6 @@ class DriversPanel extends StatelessWidget {
           dataValue: fromData.otherSpending,
           source: 'Average of $window · hover to see where',
           tooltip: where,
-          // Your number is a target: this month against it, like a budget
-          extra: numbers.containsKey('otherSpending') && asOf != null
-              ? TargetProgress(
-                  target: basis.otherSpending,
-                  spent: soFar,
-                  asOf: asOf!,
-                )
-              : null,
         ),
         const Divider(height: 1),
         const SizedBox(height: 8),
