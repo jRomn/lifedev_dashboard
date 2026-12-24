@@ -268,11 +268,13 @@ void main() {
     await pumpApp(tester);
     await openScreen(tester, 'Projection');
 
-    // The forecast: the answer first, the chart, the milestone steps
+    // The forecast: the answer first, the chart, the roadmap
     expect(find.textContaining("At this pace you'll"), findsOneWidget);
     expect(find.byType(ForecastChart), findsOneWidget);
-    expect(find.byType(MilestoneSteps), findsOneWidget);
-    expect(find.text('Tightest month'), findsOneWidget);
+    expect(find.byType(RoadmapSection), findsOneWidget);
+    expect(find.textContaining('You are here'), findsOneWidget);
+    // The hero: today, then where it's heading
+    expect(find.text('in 12 months'), findsOneWidget);
     // No explanatory rows
     expect(find.textContaining('Where your Accessible'), findsNothing);
     expect(find.text('Click one to change it'), findsNothing);
@@ -286,7 +288,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(twoYears);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Accessible in 2 years'), findsOneWidget);
+    expect(find.text('in 2 years'), findsOneWidget);
 
     // The drivers: based on 3 months by default; switch to last month
     expect(find.byType(DriversPanel), findsOneWidget);
@@ -316,9 +318,27 @@ void main() {
 
     // Goals: the standard ones are suggested (no essentials in the sample:
     // education and a home down payment)
-    expect(find.text('Goals'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(GoalsCard), matching: find.text('Goals')),
+      findsOneWidget,
+    );
     expect(find.widgetWithText(ActionChip, 'Education fund'), findsOneWidget);
     expect(find.widgetWithText(ActionChip, 'Home down payment'), findsOneWidget);
+
+    // The roadmap: a click on a stop shows it, and a suggestion can be added
+    final education = find.byKey(const ValueKey('stop-1'));
+    await tester.ensureVisible(education);
+    await tester.pumpAndSettle();
+    expect(find.text('Add to goals'), findsNothing);
+    await tester.tap(education);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Add to goals'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add to goals'));
+    await tester.pumpAndSettle();
+    expect(find.byType(GoalEditor), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
 
     // Add one, and it gets a verdict
     final addGoal = find.text('Add goal');
@@ -1185,7 +1205,7 @@ void main() {
     final up = basis(11000, 1000);
     expect(
       forecastHeadline(forecast(up), up),
-      "At this pace you'll reach a 3-month safety net in January 2027.",
+      "At this pace you'll reach a 3-month emergency fund in January 2027.",
     );
     // Spending down: below 1 month in January, out of money in March.
     // Running out is the bigger risk, so the headline names it.
@@ -1203,7 +1223,7 @@ void main() {
     final flat = basis(11000, 2000);
     expect(
       forecastHeadline(forecast(flat, months: 3), flat, within: 'the next year'),
-      "At this pace you'll stay below a 3-month safety net for the next year.",
+      "At this pace you'll stay below a 3-month emergency fund for the next year.",
     );
   });
 
@@ -1353,6 +1373,58 @@ void main() {
     expect(find.text('Second'), findsOneWidget);
   });
 
+  test('Roadmap: the stops, what is next, and where today is', () {
+    final basis = ForecastBasis(
+      start: DateTime(2026, 12, 24),
+      startBalance: 11000,
+      netPay: 3000,
+      lastPayDate: DateTime(2026, 12, 24),
+      essentials: 4000,
+      otherSpending: 1000, // +1,000 in a 2-paycheck month
+    );
+    final months = forecast(basis, months: 36);
+    final today = DateTime(2026, 12, 24);
+    final goals = starterGoals(4000, today);
+    List<RoadStop> path(List<Goal> goals) => roadmapOf(
+      basis,
+      months,
+      goalStatuses(goals, 11000, months),
+      suggestedGoals(goals, 4000, today),
+    );
+
+    final stops = path(goals);
+    expect(stops.map((s) => s.label), [
+      '1 month',
+      '3 months',
+      '6 months',
+      'Education fund',
+      'Home down payment',
+      'Invest',
+    ]);
+    expect(stops[0].state, StopState.done); // 11,000 of 4,000
+    expect(nextStop(stops), 1);
+    expect(stops[1].amount, 12000);
+    expect(stops[1].reached, DateTime(2027, 1));
+    expect(stops[1].status!.goal.by, DateTime(2027, 6)); // Its goal's date
+    expect(stops[3].state, StopState.suggested);
+    // 7,000 of the 8,000 between the first stop and the second
+    expect(roadPosition(stops, 11000), closeTo(7 / 8, 0.0001));
+
+    // A goal of your own takes a suggestion's place
+    final mine = path([
+      ...goals,
+      Goal(name: 'Trip', target: 3000, by: DateTime(2028, 6)),
+    ]);
+    expect(mine[3].label, 'Trip');
+    expect(mine[3].amount, 27000); // On top of the 6 months
+    expect(mine[4].state, StopState.suggested);
+
+    // Goals saved with the old name get the standard one
+    final old = goalsFromCsv('Name,Target,By\nSafety net: 3 months,13792,2027-06');
+    expect(old.single.name, 'Emergency fund: 3 months');
+    expect(isEmergencyGoal(old.single), isTrue);
+  });
+
   test('Goals: in priority order, against the forecast', () {
     final basis = ForecastBasis(
       start: DateTime(2026, 12, 24),
@@ -1406,8 +1478,8 @@ void main() {
     // The standard goals, and suggestions for the ones not added yet
     final standard = standardGoals(4000, DateTime(2026, 12, 24));
     expect(standard.map((g) => g.name), [
-      'Safety net: 3 months',
-      'Safety net: to 6 months',
+      'Emergency fund: 3 months',
+      'Emergency fund: to 6 months',
       'Irregular expenses',
       'Education fund',
       'Home down payment',
@@ -1418,7 +1490,7 @@ void main() {
       ['Irregular expenses', 'Education fund', 'Home down payment'],
     );
 
-    // The starting goals: the two safety nets
+    // The starting goals: the emergency fund, in two steps
     final starters = starterGoals(4000, DateTime(2026, 12, 24));
     expect(starters.map((g) => g.target), [12000, 12000]);
   });

@@ -1330,15 +1330,15 @@ String forecastHeadline(
   }
   if (now < 3) {
     return s.threeMonths == null
-        ? "At this pace you'll stay below a 3-month safety net for $within."
-        : "At this pace you'll reach a 3-month safety net in ${when(s.threeMonths!)}.";
+        ? "At this pace you'll stay below a 3-month emergency fund for $within."
+        : "At this pace you'll reach a 3-month emergency fund in ${when(s.threeMonths!)}.";
   }
   if (now < 6) {
     return s.sixMonths == null
-        ? "At this pace you'll stay below a 6-month safety net for $within."
-        : "At this pace you'll reach a 6-month safety net in ${when(s.sixMonths!)}.";
+        ? "At this pace you'll stay below a 6-month emergency fund for $within."
+        : "At this pace you'll reach a 6-month emergency fund in ${when(s.sixMonths!)}.";
   }
-  return "At this pace you'll keep more than a 6-month safety net.";
+  return "At this pace you'll keep more than a 6-month emergency fund.";
 }
 
 const _monthNames = [
@@ -1346,7 +1346,7 @@ const _monthNames = [
   'September', 'October', 'November', 'December',
 ];
 
-/// How realistic a forecast is, from its lowest point and its safety net.
+/// How realistic a forecast is, from its lowest point and its emergency fund.
 enum Outlook {
   realistic('Realistic'), // Never below 3 months of essentials
   tight('Tight'), // Dips below 3 months, never below 1
@@ -1912,7 +1912,7 @@ abstract class PlanStore {
   Future<void> saveHistory(List<Tracking> history);
 
   /// The goals in priority order; null when never saved (start with the
-  /// safety nets).
+  /// emergency fund).
   Future<List<Goal>?> loadGoals();
   Future<void> saveGoals(List<Goal> goals);
 
@@ -2074,25 +2074,25 @@ List<GoalStatus> goalStatuses(
   return result;
 }
 
-/// The goals to start with: the safety nets, as the agreement puts
+/// The goals to start with: the emergency fund, as the agreement puts
 /// Protect first. Goal 2 is the next 3 months on top of goal 1.
 List<Goal> starterGoals(double essentials, DateTime today) => [
   Goal(
-    name: 'Safety net: 3 months',
+    name: 'Emergency fund: 3 months',
     target: (essentials * 3).roundToDouble(),
     by: DateTime(today.year, today.month + 6),
   ),
   Goal(
-    name: 'Safety net: to 6 months',
+    name: 'Emergency fund: to 6 months',
     target: (essentials * 3).roundToDouble(),
     by: DateTime(today.year, today.month + 18),
   ),
 ];
 
 /// The standard goals, in the order of the planning layers: the two
-/// safety nets (Protect), then the usual sinking funds (Fund the goals):
+/// emergency-fund goals (Protect), then the usual sinking funds (Fund the goals):
 /// irregular expenses, education, a home down payment. Starting amounts
-/// and dates are suggestions to adjust; the safety nets and irregular
+/// and dates are suggestions to adjust; the emergency fund and irregular
 /// expenses need essentials to size them.
 List<Goal> standardGoals(double essentials, DateTime today) {
   DateTime inMonths(int n) => DateTime(today.year, today.month + n);
@@ -2118,6 +2118,150 @@ List<Goal> suggestedGoals(List<Goal> goals, double essentials, DateTime today) {
   ];
 }
 
+/// The stages of the roadmap, in order. The order is the usual one in
+/// financial planning; the names are ours.
+enum RoadStage {
+  protect('Protect'), // The emergency fund
+  goals('Goals'), // What you're saving for
+  build('Build'); // Growing what's left
+
+  const RoadStage(this.label);
+  final String label;
+}
+
+/// How a stop on the roadmap stands today.
+enum StopState { done, ahead, suggested, later, unknown }
+
+/// One stop on the roadmap: an amount of Accessible money to reach.
+class RoadStop {
+  const RoadStop({
+    required this.stage,
+    required this.name,
+    required this.label,
+    required this.state,
+    this.amount = 0,
+    this.reached,
+    this.status,
+    this.suggestion,
+  });
+
+  final RoadStage stage;
+  final String name; // "3-month emergency fund"
+  final String label; // "3 months", under the stop
+  final StopState state;
+  final double amount; // Accessible needed, the stops before it included
+  final DateTime? reached; // When the forecast gets there; null = it doesn't
+  final GoalStatus? status; // The goal behind it, with its date
+  final Goal? suggestion; // A standard goal not added yet
+}
+
+/// Whether a goal is the emergency fund, whatever its size.
+bool isEmergencyGoal(Goal g) {
+  final name = g.name.toLowerCase();
+  return name.contains('emergency fund') || name.contains('safety net');
+}
+
+/// The path from today: the emergency fund at 1, 3 and 6 months of
+/// essentials, then the goals (or suggestions, to start), then investing.
+List<RoadStop> roadmapOf(
+  ForecastBasis basis,
+  List<ForecastMonth> months,
+  List<GoalStatus> goals,
+  List<Goal> suggestions,
+) {
+  final today = basis.startBalance;
+  final funds = [for (final g in goals) if (isEmergencyGoal(g.goal)) g];
+  final others = [for (final g in goals) if (!isEmergencyGoal(g.goal)) g];
+  return [
+    if (basis.essentials <= 0)
+      const RoadStop(
+        stage: RoadStage.protect,
+        name: 'Emergency fund',
+        label: 'Emergency fund',
+        state: StopState.unknown, // No essentials to size it
+      )
+    else
+      for (final n in const [1, 3, 6])
+        RoadStop(
+          stage: RoadStage.protect,
+          name: '$n-month emergency fund',
+          label: n == 1 ? '1 month' : '$n months',
+          amount: basis.essentials * n,
+          state: today >= basis.essentials * n
+              ? StopState.done
+              : StopState.ahead,
+          reached: months
+              .where((m) => m.balance >= basis.essentials * n)
+              .firstOrNull
+              ?.month,
+          // The user's own goal for it, when the amounts match
+          status: funds
+              .where(
+                (g) =>
+                    (g.cumulative - basis.essentials * n).abs() <=
+                    basis.essentials * 0.5,
+              )
+              .firstOrNull,
+        ),
+    for (final g in others.take(3))
+      RoadStop(
+        stage: RoadStage.goals,
+        name: g.goal.name,
+        label: g.goal.name,
+        amount: g.cumulative,
+        state: today >= g.cumulative ? StopState.done : StopState.ahead,
+        reached: g.reached,
+        status: g,
+      ),
+    // Two at least, so the path always shows where it leads
+    for (final g
+        in suggestions
+            .where((g) => !isEmergencyGoal(g))
+            .toList()
+            .reversed
+            .take(math.max(0, 2 - others.length))
+            .toList()
+            .reversed)
+      RoadStop(
+        stage: RoadStage.goals,
+        name: g.name,
+        label: g.name,
+        amount: g.target,
+        state: StopState.suggested,
+        suggestion: g,
+      ),
+    const RoadStop(
+      stage: RoadStage.build,
+      name: 'Invest for the long term',
+      label: 'Invest',
+      state: StopState.later,
+    ),
+  ];
+}
+
+/// The next stop to reach: the first one not done yet. Null = all done.
+int? nextStop(List<RoadStop> stops) {
+  final i = stops.indexWhere(
+    (s) => s.state == StopState.ahead || s.state == StopState.unknown,
+  );
+  return i < 0 ? null : i;
+}
+
+/// Where today sits along [stops], in stops: 0.5 = halfway from the first
+/// to the second. −1 = nothing saved yet.
+double roadPosition(List<RoadStop> stops, double today) {
+  final next = nextStop(stops);
+  if (next == null) {
+    return stops.lastIndexWhere((s) => s.state == StopState.done).toDouble();
+  }
+  final to = stops[next].amount;
+  final from = next == 0 ? 0.0 : stops[next - 1].amount;
+  final part = to <= from
+      ? 0.0
+      : ((today - from) / (to - from)).clamp(0.0, 1.0).toDouble();
+  return next - 1 + part;
+}
+
 /// Goals as CSV: Name,Target,By (YYYY-MM), in priority order.
 String goalsToCsv(List<Goal> goals) {
   String cell(String s) =>
@@ -2141,6 +2285,12 @@ List<Goal> goalsFromCsv(String text) {
     if (name.startsWith('"') && name.endsWith('"')) {
       name = name.substring(1, name.length - 1).replaceAll('""', '"');
     }
+    // Saved before the emergency fund had its standard name
+    name = switch (name) {
+      'Safety net: 3 months' => 'Emergency fund: 3 months',
+      'Safety net: to 6 months' => 'Emergency fund: to 6 months',
+      _ => name,
+    };
     final target = double.tryParse(line.substring(midComma + 1, lastComma));
     final ym = line.substring(lastComma + 1).trim().split('-');
     final y = int.tryParse(ym[0]);

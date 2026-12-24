@@ -898,6 +898,20 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     widget.plans.saveGoals(goals);
   }
 
+  /// Adds a suggested goal, once its amount and date are confirmed.
+  Future<void> _addGoal(List<Goal> goals, Goal suggestion) async {
+    final today = widget.data.updatedOn;
+    final added = await showDialog<Goal>(
+      context: context,
+      builder: (_) => GoalEditor(
+        goal: suggestion,
+        isNew: true,
+        firstMonth: DateTime(today.year, today.month + 1),
+      ),
+    );
+    if (added != null && mounted) _updateGoals([...goals, added]);
+  }
+
   /// Starts (a saved forecast) or stops (null) tracking, and saves it. The
   /// one it replaces goes to the history, unless it never got going.
   void _track(Tracking? tracking) {
@@ -939,7 +953,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
         if (p.on) ...p.items,
     ];
 
-    // Goals: saved, or the safety nets to start with
+    // Goals: saved, or the emergency fund to start with
     final goals = _goals ??
         (basis.essentials > 0
             ? starterGoals(basis.essentials, data.updatedOn)
@@ -951,7 +965,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     final horizon = math.min(
       120,
       math.max(
-        12,
+        36, // Far enough for the roadmap
         // Two years past the last goal, to say when a late one gets there
         (latestBy.year - data.updatedOn.year) * 12 +
             latestBy.month -
@@ -970,11 +984,9 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
           DateTime(p.date.year, p.date.month): p.accessible!,
     };
 
-    final statuses = goalStatuses(
-      goals,
-      basis.startBalance,
-      forecast(basis, plan: planItems, months: horizon),
-    );
+    final ahead = forecast(basis, plan: planItems, months: horizon);
+    final statuses = goalStatuses(goals, basis.startBalance, ahead);
+    final suggestions = suggestedGoals(goals, basis.essentials, data.updatedOn);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
@@ -1010,6 +1022,12 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
               goals: statuses,
               tracking: _tracking,
               actuals: actuals,
+              // What's next, and the whole path
+              roadmapSection: RoadmapSection(
+                stops: roadmapOf(basis, ahead, statuses, suggestions),
+                today: basis.startBalance,
+                onAdd: (goal) => _addGoal(goals, goal),
+              ),
               // Does reality follow the plan?
               trackingSection: TrackingCard(
                 tracking: _tracking,
@@ -1043,11 +1061,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
           AppCard(
             child: GoalsCard(
               statuses: statuses,
-              suggestions: suggestedGoals(
-                goals,
-                basis.essentials,
-                data.updatedOn,
-              ),
+              suggestions: suggestions,
               firstMonth: DateTime(data.updatedOn.year, data.updatedOn.month + 1),
               onChanged: _updateGoals,
             ),
@@ -2429,7 +2443,7 @@ enum ForecastRange {
 
 /// The Forecast card, answer first. From the top: the hero ("At this pace
 /// you'll …" with the outlook pill), the tracking section, the chart with
-/// the Drivers panel beside it, and the milestones as a row of steps.
+/// the Drivers panel beside it, and the roadmap.
 class ForecastCard extends StatefulWidget {
   const ForecastCard({
     super.key,
@@ -2445,11 +2459,13 @@ class ForecastCard extends StatefulWidget {
     this.tracking,
     this.actuals = const {},
     this.trackingSection,
+    this.roadmapSection,
   });
 
   final Tracking? tracking; // The plan being tracked, on the chart
   final Map<DateTime, double> actuals; // Month → Accessible at its end
   final Widget? trackingSection; // Between the hero and the chart
+  final Widget? roadmapSection; // Under the chart
   final List<(DateTime, String)> events; // Where each plan starts: "+8% pay"
   final List<GoalStatus> goals; // Flagged on the chart at their date
   final ForecastBasis basis; // What the forecast runs on (with your numbers)
@@ -2505,7 +2521,6 @@ class _ForecastCardState extends State<ForecastCard> {
       ForecastRange.twoYears => 'the next 2 years',
       ForecastRange.fiveYears => 'the next 5 years',
     };
-    final monthFormat = DateFormat('MMM yyyy');
 
     final outlookColor = switch (summary.outlook) {
       Outlook.realistic => palette.good,
@@ -2560,20 +2575,50 @@ class _ForecastCardState extends State<ForecastCard> {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    Text(
-                      formatDollars(shown.last.balance),
-                      style: textTheme.headlineMedium?.copyWith(
-                        color: colors.onPrimary,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    Text(
-                      'Accessible $endLabel'
-                      '${withPlan == null ? '' : ' with your plan'}',
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colors.onPrimary.withValues(alpha: 0.8),
-                      ),
+                    // Today → where it's heading
+                    Wrap(
+                      spacing: 20,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        for (final (k, (value, label)) in [
+                          (basis.startBalance, 'Accessible today'),
+                          (
+                            shown.last.balance,
+                            '$endLabel${withPlan == null ? '' : ' with your plan'}',
+                          ),
+                        ].indexed) ...[
+                          if (k == 1)
+                            Icon(
+                              Icons.arrow_forward_rounded,
+                              color: colors.onPrimary.withValues(alpha: 0.7),
+                            ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                formatDollars(value),
+                                style: textTheme.headlineMedium?.copyWith(
+                                  color: colors.onPrimary,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                label,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: colors.onPrimary.withValues(
+                                    alpha: 0.8,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
                     ),
                     if (withPlan != null)
                       Text(
@@ -2734,17 +2779,8 @@ class _ForecastCardState extends State<ForecastCard> {
         const Divider(height: 1),
         const SizedBox(height: 16),
 
-        // THE MILESTONES, as steps in date order
-        MilestoneSteps(
-          today: basis.startBalance,
-          todayMonths: basis.essentials > 0
-              ? basis.startBalance / basis.essentials
-              : null,
-          summary: summary,
-          essentials: basis.essentials,
-          within: _range.label,
-          monthFormat: monthFormat,
-        ),
+        // THE ROADMAP: what's next, and the whole path
+        ?widget.roadmapSection,
       ],
     );
   }
@@ -3041,129 +3077,451 @@ class TargetProgress extends StatelessWidget {
   }
 }
 
-/// The milestones as a row of steps in date order, like a progress
-/// tracker: today, the tightest month, and the 3- and 6-month safety nets.
-/// A milestone reached in the range is a filled dot; one not reached is
-/// hollow, at the end.
-class MilestoneSteps extends StatelessWidget {
-  const MilestoneSteps({
+/// The roadmap: Protect → Goals → Build as one path, with today on it. The
+/// top says what's next; a click on any stop shows its numbers instead.
+class RoadmapSection extends StatefulWidget {
+  const RoadmapSection({
     super.key,
+    required this.stops,
     required this.today,
-    required this.todayMonths,
-    required this.summary,
-    required this.essentials,
-    required this.within,
-    required this.monthFormat,
+    required this.onAdd,
   });
 
+  final List<RoadStop> stops;
   final double today; // Accessible today
-  final double? todayMonths; // Months of essentials it covers
-  final ForecastSummary summary;
-  final double essentials; // A month of essentials
-  final String within; // "1Y": for milestones not reached
-  final DateFormat monthFormat;
+  final ValueChanged<Goal> onAdd; // Adds a suggested goal
+
+  @override
+  State<RoadmapSection> createState() => _RoadmapSectionState();
+}
+
+class _RoadmapSectionState extends State<RoadmapSection> {
+  String? _picked; // [STATE] The stop clicked, by name; null = the next one
+
+  // [LAYOUT] From the top: stage name, today's pill, the track, the labels
+  static const _height = 196.0;
+  static const _pillTop = 40.0;
+  static const _trackY = 94.0;
+  static const _node = 32.0;
+
+  IconData _iconOf(RoadStop s) {
+    final name = s.name.toLowerCase();
+    if (s.state == StopState.done) return Icons.check_rounded;
+    return switch (s.stage) {
+      RoadStage.protect => Icons.shield_outlined,
+      RoadStage.build => Icons.trending_up_rounded,
+      RoadStage.goals =>
+        name.contains('educ') || name.contains('class') || name.contains('degree')
+            ? Icons.school_outlined
+            : name.contains('home') || name.contains('house')
+            ? Icons.home_outlined
+            : name.contains('car')
+            ? Icons.directions_car_outlined
+            : Icons.flag_outlined,
+    };
+  }
+
+  /// Late = the forecast misses it, or gets there after the goal's date.
+  bool _late(RoadStop s) =>
+      s.state == StopState.ahead &&
+      (s.reached == null || !(s.status?.onTrack ?? true));
 
   @override
   Widget build(BuildContext context) {
+    final stops = widget.stops;
+    final next = nextStop(stops);
+    final picked = stops.indexWhere((s) => s.name == _picked);
+    final shown = picked >= 0 ? picked : next ?? stops.length - 1;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _detail(context, stops[shown], isNext: shown == next),
+        const SizedBox(height: 16),
+        LayoutBuilder(
+          builder: (context, box) => _path(context, box.maxWidth, shown, next),
+        ),
+      ],
+    );
+  }
+
+  /// THE ANSWER: the stop's name, whether it's on track, and its numbers
+  Widget _detail(BuildContext context, RoadStop s, {required bool isNext}) {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final month = DateFormat('MMM yyyy');
+    final late = _late(s);
 
-    String covered(double? m) =>
-        m == null ? '' : ' · ${m.toStringAsFixed(1)} months';
-
-    // (date or null if not reached, title, detail, color)
-    final lowest = summary.lowest;
-    final steps = <(DateTime?, String, String, Color)>[
-      (null, 'Today', '${formatDollars(today)}${covered(todayMonths)}', colors.primary),
-      (
-        lowest.month,
-        'Tightest month',
-        '${formatDollars(lowest.balance)}${covered(lowest.monthsCovered)}',
-        (lowest.monthsCovered ?? 3) < 1 ? palette.bad : palette.watch,
-      ),
-      if (essentials > 0) ...[
-        (
-          summary.threeMonths,
-          '3-month safety net',
-          formatDollars(essentials * 3),
-          palette.watch,
-        ),
-        (
-          summary.sixMonths,
-          '6-month safety net',
-          formatDollars(essentials * 6),
-          palette.good,
-        ),
+    final (String, Color)? verdict = switch (s.state) {
+      StopState.done => ('Reached', palette.good),
+      StopState.ahead when s.reached == null => ('Out of reach', palette.watch),
+      StopState.ahead when late => ('Late', palette.watch),
+      StopState.ahead => ('On track', palette.good),
+      _ => null,
+    };
+    final facts = <(String, String)>[
+      if (s.state == StopState.ahead) ...[
+        ('To go', formatDollars(math.max(0, s.amount - widget.today))),
+        if (s.reached case final date?) ('Expected', month.format(date)),
+        if (s.status case final g?) ('Goal date', month.format(g.goal.by)),
+        if (s.status case final g? when g.extra > 0)
+          ('To make it', '+${formatDollars(g.extra)} /mo'),
       ],
-    ];
-    // Today first, then by date; milestones not reached at the end
-    final ordered = [
-      steps.first,
-      ...steps.skip(1).where((s) => s.$1 != null).toList()
-        ..sort((a, b) => a.$1!.compareTo(b.$1!)),
-      ...steps.skip(1).where((s) => s.$1 == null),
+      if (s.state == StopState.done || s.state == StopState.suggested)
+        ('Amount', formatDollars(s.amount)),
     ];
 
-    return Row(
-      key: const ValueKey('milestones'),
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.end,
+      spacing: 32,
+      runSpacing: 12,
       children: [
-        for (final (i, (date, title, detail, color)) in ordered.indexed)
-          Expanded(
-            child: Column(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              isNext ? 'Next' : s.stage.label,
+              style: textTheme.labelLarge?.copyWith(color: colors.primary),
+            ),
+            const SizedBox(height: 2),
+            Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                // The track: a line through the dot, joining the steps
-                SizedBox(
-                  height: 16,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: i == 0
-                            ? const SizedBox()
-                            : Divider(color: colors.outlineVariant, thickness: 2),
+                Text(
+                  s.name,
+                  style: textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (verdict case (final text, final color))
+                  DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: color.withValues(alpha: 0.12),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
                       ),
-                      Container(
-                        width: 14,
-                        height: 14,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: date != null || i == 0
-                              ? color
-                              : colors.surfaceContainerLowest,
-                          border: Border.all(color: color, width: 2),
+                      child: Text(
+                        text,
+                        style: textTheme.labelMedium?.copyWith(
+                          color: color,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      Expanded(
-                        child: i == ordered.length - 1
-                            ? const SizedBox()
-                            : Divider(color: colors.outlineVariant, thickness: 2),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Text(title, style: textTheme.labelLarge, textAlign: TextAlign.center),
-                Text(
-                  i == 0
-                      ? 'Now'
-                      : date == null
-                      ? 'Not within $within'
-                      : monthFormat.format(date),
-                  style: textTheme.bodySmall?.copyWith(
-                    color: date == null && i > 0 ? colors.onSurfaceVariant : color,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                Text(detail, style: muted, textAlign: TextAlign.center),
               ],
             ),
-          ),
+          ],
+        ),
+        Wrap(
+          spacing: 32,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.end,
+          children: [
+            for (final (label, value) in facts)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(label, style: muted),
+                  Text(
+                    value,
+                    style: textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            if (s.state == StopState.unknown)
+              Text('Needs your essential expenses', style: muted),
+            if (s.suggestion case final goal?)
+              FilledButton.tonalIcon(
+                onPressed: () => widget.onAdd(goal),
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Add to goals'),
+              ),
+          ],
+        ),
       ],
     );
   }
+
+  /// THE PATH: a lane for each stage, the track filled up to today, the stops
+  Widget _path(BuildContext context, double width, int shown, int? next) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final month = DateFormat('MMM yyyy');
+    final stops = widget.stops;
+    final slot = width / stops.length;
+    double centerOf(double i) => (i + 0.5) * slot;
+    final here = centerOf(
+      roadPosition(stops, widget.today),
+    ).clamp(8.0, width).toDouble();
+    final stageNow = stops[next ?? stops.length - 1].stage;
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+    return SizedBox(
+      height: _height,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // THE LANES: the current stage in the brand's tint
+          Positioned.fill(
+            child: Row(
+              children: [
+                for (final stage in RoadStage.values)
+                  if (stops.where((s) => s.stage == stage).length case final n
+                      when n > 0)
+                    SizedBox(
+                      width: slot * n,
+                      child: Container(
+                        margin: EdgeInsets.only(
+                          right: stage == RoadStage.build ? 0 : 6,
+                        ),
+                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                        alignment: Alignment.topLeft,
+                        decoration: BoxDecoration(
+                          color: stage == stageNow
+                              ? colors.primary.withValues(alpha: 0.07)
+                              : colors.surfaceContainerLow,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(
+                          stage.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.labelLarge?.copyWith(
+                            color: stage == stageNow
+                                ? colors.primary
+                                : colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+              ],
+            ),
+          ),
+
+          // THE TRACK, filled up to today once when the screen opens
+          Positioned(
+            left: 14,
+            right: slot / 2,
+            top: _trackY - 3,
+            child: Container(
+              height: 6,
+              decoration: BoxDecoration(
+                color: colors.outlineVariant,
+                borderRadius: BorderRadius.circular(3),
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: here),
+              duration: Duration(milliseconds: reduce ? 0 : 900),
+              curve: Curves.easeOutCubic,
+              builder: (context, x, _) => Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned(
+                    left: math.min(14, x),
+                    top: _trackY - 3,
+                    width: math.max(0, x - 14),
+                    child: Container(
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: colors.primary,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ),
+                  // Today: the stem down from its pill
+                  Positioned(
+                    left: x - 1,
+                    top: _pillTop + 20,
+                    child: Container(
+                      width: 2,
+                      height: _trackY - _pillTop - 20,
+                      color: colors.primary,
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: _pillTop,
+                    height: 40,
+                    child: CustomSingleChildLayout(
+                      delegate: _CenteredAt(x),
+                      child: DecoratedBox(
+                        decoration: ShapeDecoration(
+                          color: colors.primary,
+                          shape: const StadiumBorder(),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
+                          ),
+                          child: Text(
+                            'You are here · ${formatDollars(widget.today)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.labelMedium?.copyWith(
+                              color: colors.onPrimary,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // THE STOPS: done is filled, the next one ringed, the rest quiet
+          for (final (i, s) in stops.indexed) ...[
+            Positioned(
+              left: centerOf(i.toDouble()) - _node / 2,
+              top: _trackY - _node / 2,
+              child: Container(
+                width: _node,
+                height: _node,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: s.state == StopState.done
+                      ? colors.primary
+                      : colors.surfaceContainerLowest,
+                  border: Border.all(
+                    color: s.state == StopState.done || i == next
+                        ? colors.primary
+                        : colors.outlineVariant,
+                    width: i == next ? 3 : 2,
+                  ),
+                ),
+                child: Icon(
+                  _iconOf(s),
+                  size: 16,
+                  color: s.state == StopState.done
+                      ? colors.onPrimary
+                      : i == next
+                      ? colors.primary
+                      : colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+            Positioned(
+              left: i * slot + 4,
+              top: _trackY + _node / 2 + 10,
+              width: slot - 8,
+              child: Column(
+                children: [
+                  Text(
+                    s.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: textTheme.titleSmall?.copyWith(
+                      fontWeight: i == shown ? FontWeight.w700 : null,
+                    ),
+                  ),
+                  Text(
+                    switch (s.state) {
+                      StopState.done => 'Done',
+                      StopState.ahead =>
+                        s.reached == null
+                            ? 'Out of reach'
+                            : month.format(s.reached!),
+                      StopState.suggested => '+ Add',
+                      StopState.later => 'Later',
+                      StopState.unknown => '—',
+                    },
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: s.state == StopState.done
+                          ? palette.good
+                          : _late(s)
+                          ? palette.watch
+                          : colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (s.amount > 0 && s.state != StopState.suggested)
+                    Text(
+                      formatShortDollars(s.amount),
+                      style: muted,
+                      maxLines: 1,
+                    ),
+                ],
+              ),
+            ),
+          ],
+
+          // On top: each stop's whole column can be clicked
+          for (final (i, s) in stops.indexed)
+            Positioned(
+              left: i * slot,
+              top: _trackY - _node / 2 - 6,
+              width: slot - 6,
+              bottom: 4,
+              child: Material(
+                type: MaterialType.transparency,
+                child: Semantics(
+                  button: true,
+                  selected: i == shown,
+                  label: s.name,
+                  child: InkWell(
+                    key: ValueKey('stop-$i'),
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => setState(() => _picked = s.name), // [STATE]
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Centers its child on [x], kept inside the space it has.
+class _CenteredAt extends SingleChildLayoutDelegate {
+  const _CenteredAt(this.x);
+
+  final double x;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size child) => Offset(
+    (x - child.width / 2)
+        .clamp(0.0, math.max(0.0, size.width - child.width))
+        .toDouble(),
+    0,
+  );
+
+  @override
+  bool shouldRelayout(_CenteredAt old) => old.x != x;
 }
 
 /// The lines of the forecast chart. Each can be shown or hidden.
@@ -3268,7 +3626,7 @@ class ForecastLegend extends StatelessWidget {
 /// Accessible on one timeline: what happened (solid), today, and where it's
 /// heading (dashed), with the tracked plan over both. The gap between actual
 /// and plan is green when ahead, red when behind. Plus the 3- and 6-month
-/// safety nets, goals, milestones, and a crosshair with every value.
+/// emergency fund lines, goals, and a crosshair with every value.
 class ForecastChart extends StatefulWidget {
   const ForecastChart({
     super.key,
@@ -3582,13 +3940,13 @@ class _ForecastChartState extends State<ForecastChart> {
           for (final (month, name) in [
             (widget.threeMonths, '3 months reached'),
             (widget.sixMonths, '6 months reached'),
-            (widget.lowest.month, 'Tightest'),
+            (widget.lowest.month, 'Tightest month'),
           ])
             if (indexOf(month) case final i when i > 0)
               (i, ahead[i]!, name, colors.onSurface, false),
       ];
 
-      // The safety nets' own labels, at the right, are already there
+      // The emergency fund lines' own labels, at the right, are already there
       final taken = <Rect>[
         if (basis.essentials > 0)
           for (final v in [three, six])
