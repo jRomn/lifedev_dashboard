@@ -1047,6 +1047,26 @@ class FilePlanStore implements PlanStore {
     await file.writeAsString(trackingToCsv(tracking));
   }
 
+  /// The trackings that ended: tracking_history.csv, next to plans.csv.
+  String get _historyPath => [
+    File(path).parent.path,
+    'tracking_history.csv',
+  ].join(Platform.pathSeparator);
+
+  @override
+  Future<List<Tracking>> loadHistory() async {
+    final file = File(_historyPath);
+    if (!await file.exists()) return [];
+    return trackingHistoryFromCsv(await file.readAsString());
+  }
+
+  @override
+  Future<void> saveHistory(List<Tracking> history) async {
+    final file = File(_historyPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsString(trackingHistoryToCsv(history));
+  }
+
   /// The goals: goals.csv, next to plans.csv.
   String get _goalsPath =>
       [File(path).parent.path, 'goals.csv'].join(Platform.pathSeparator);

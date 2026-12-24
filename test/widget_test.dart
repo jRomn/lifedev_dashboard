@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart'
     show ColoredBox, SingleChildScrollView, ValueKey;
 import 'package:material_ui/material_ui.dart'
-    show ActionChip, ChoiceChip, DropdownButton, MaterialApp, Scaffold, SegmentedButton, Switch, TextButton;
+    show ActionChip, ChoiceChip, DropdownButton, FilledButton, MaterialApp, Scaffold, SegmentedButton, Switch, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -336,26 +336,40 @@ void main() {
     await tester.ensureVisible(start);
     await tester.pumpAndSettle();
 
-    // Cancel: nothing is tracked
+    // Cancel: nothing is tracked. The numbers come from Drivers.
     await tester.tap(start);
     await tester.pumpAndSettle();
-    expect(find.textContaining('From Drivers: \$2,500.00'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
+    expect(find.text('Plan to track'), findsOneWidget);
+    expect(find.text('2500.00'), findsOneWidget);
+    final cancel = find.text('Cancel');
+    await tester.ensureVisible(cancel);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Tracking since'), findsNothing);
+    await tester.tap(cancel);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Starts Dec 1'), findsNothing);
+    await tester.ensureVisible(start);
+    await tester.pumpAndSettle();
 
     // Confirm a different target: it's saved, and Drivers keeps its number
     await tester.tap(start);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('target-field')), '2000');
-    await tester.tap(find.text('Start'));
+    await tester.enterText(
+      find.byKey(const ValueKey('track-otherSpending')),
+      '2000',
+    );
     await tester.pumpAndSettle();
-    expect(find.textContaining('Tracking since'), findsOneWidget);
+    final begin = find.widgetWithText(FilledButton, 'Start');
+    await tester.ensureVisible(begin);
+    await tester.pumpAndSettle();
+    await tester.tap(begin);
+    await tester.pumpAndSettle();
+    // The sample is on Nov 27: it starts with the next full month
+    expect(find.text('Starts Dec 1, 2026'), findsOneWidget);
     expect(
       find.text('Discretionary vs. target · \$2,000.00 /mo'),
       findsOneWidget,
     );
-    expect(find.byType(TargetProgress), findsOneWidget);
+    expect(find.byType(TargetProgress), findsNothing); // Not begun yet
     expect(find.text('\$2,500.00'), findsOneWidget); // Drivers, unchanged
     expect(find.text('First check at the end of December'), findsOneWidget);
 
@@ -1145,6 +1159,101 @@ void main() {
     // Pace: $1,000 by Dec 10 → $3,100 by Dec 31
     expect(paceFor(1000, DateTime(2026, 12, 10)), closeTo(3100, 0.001));
     expect(trackingFromCsv('nonsense'), isNull);
+  });
+
+  test('Tracking: the plan, its targets, why, and the history', () {
+    final basis = ForecastBasis(
+      start: DateTime(2026, 12, 24),
+      startBalance: 11000,
+      netPay: 3000,
+      lastPayDate: DateTime(2026, 12, 24),
+      essentials: 4000,
+      otherSpending: 2000, // Nothing left over in a 2-paycheck month
+    );
+    final cuts = Plan(
+      name: 'Cuts',
+      kind: PlanKind.monthly,
+      start: DateTime(2027, 2),
+      values: {'amount': -500},
+    ).items;
+
+    // From January 1, for 12 months
+    final t = Tracking.commit(basis, from: DateTime(2027, 1), plan: cuts);
+    expect(t.started, DateTime(2027, 1, 1));
+    expect(t.startBalance, 11000);
+    expect(t.expected.length, 12);
+    expect(t.expected[DateTime(2027, 1)], 11000);
+    expect(t.expected[DateTime(2027, 2)], 11500); // The cuts
+    expect(t.discretionaryIn(DateTime(2027, 1)), 2000);
+    expect(t.discretionaryIn(DateTime(2027, 2)), 1500); // With the cuts
+
+    // A month under way can't be the start: it moves to the next one
+    expect(
+      Tracking.commit(basis, from: DateTime(2026, 12)).started,
+      DateTime(2027, 1, 1),
+    );
+
+    // From March: it begins with February's expected balance
+    final later = Tracking.commit(basis, from: DateTime(2027, 3), plan: cuts);
+    expect(later.startBalance, 11500);
+    expect(later.expected.length, 12);
+
+    // What happened before January 1 isn't judged: December ended $400
+    // lower than assumed, January held its ground → on plan
+    expect(
+      t.latestCheck({
+        DateTime(2026, 12): 10600,
+        DateTime(2027, 1): 10600,
+      })!.difference,
+      0,
+    );
+
+    // Why: no paychecks recorded, essentials 400 over, discretionary 200
+    final january = MonthDetail(
+      paychecks: const [],
+      startingBalance: 0,
+      fixedExpenses: const [],
+      variableExpenses: const [],
+      categorySpends: const [
+        CategorySpend(['Housing', 'Rent'], 4400, essential: true),
+        CategorySpend(['Clothing', 'Tops'], 2200),
+      ],
+    );
+    expect(
+      t.reasons(DateTime(2027, 1), -6500, {DateTime(2027, 1): january}),
+      [
+        ('Take-home', -6000.0),
+        ('Essentials', -400.0),
+        ('Discretionary', -200.0),
+        ('Other', 100.0),
+      ],
+    );
+
+    // Ended on March 10: January and February count, March doesn't
+    final past = t.endedOn(DateTime(2027, 3, 10));
+    final check = past.latestCheck({
+      DateTime(2027, 1): 11200,
+      DateTime(2027, 2): 11300,
+      DateTime(2027, 3): 9000,
+    })!;
+    expect((check.month, check.difference), (DateTime(2027, 2), -200.0));
+    final score = past.discretionaryScore({
+      DateTime(2026, 12): 2400, // Before it started
+      DateTime(2027, 1): 1900, // On target
+      DateTime(2027, 2): 1600, // Over: 1,500 with the cuts
+      DateTime(2027, 3): 100, // Unfinished when it ended
+    });
+    expect((score.onTarget, score.months), (1, 2));
+
+    // The history: saved and read back, in order
+    final back = trackingHistoryFromCsv(trackingHistoryToCsv([past, later]));
+    expect(back.length, 2);
+    expect(back[0].ended, DateTime(2027, 3, 10));
+    expect(back[0].startBalance, 11000);
+    expect(back[0].targets[DateTime(2027, 1)]!.takeHome, 6000);
+    expect(back[0].discretionaryIn(DateTime(2027, 2)), 1500);
+    expect(back[1].started, DateTime(2027, 3));
+    expect(back[1].ended, isNull);
   });
 
   test('Goals: in priority order, against the forecast', () {

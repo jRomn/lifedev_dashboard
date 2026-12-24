@@ -867,6 +867,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
   List<Plan> _plans = const []; // [STATE] The plans entered
   Map<String, double> _numbers = const {}; // [STATE] The user's own numbers
   Tracking? _tracking; // [STATE] The saved forecast being tracked
+  List<Tracking> _history = const []; // [STATE] Past ones, newest first
   List<Goal>? _goals; // [STATE] Goals in priority order; null = never saved
 
   @override
@@ -881,6 +882,9 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     widget.plans.loadTracking().then((loaded) {
       if (mounted) setState(() => _tracking = loaded); // [STATE]
     });
+    widget.plans.loadHistory().then((loaded) {
+      if (mounted) setState(() => _history = loaded); // [STATE]
+    });
     widget.plans.loadGoals().then((loaded) {
       if (mounted && loaded != null) setState(() => _goals = loaded); // [STATE]
     });
@@ -892,10 +896,22 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     widget.plans.saveGoals(goals);
   }
 
-  /// Starts (a saved forecast) or stops (null) tracking, and saves it.
+  /// Starts (a saved forecast) or stops (null) tracking, and saves it. The
+  /// one it replaces goes to the history, unless it never got going.
   void _track(Tracking? tracking) {
+    final old = _tracking;
+    final today = widget.data.updatedOn;
+    if (old != null && today.isAfter(old.started)) {
+      _updateHistory([old.endedOn(today), ..._history]);
+    }
     setState(() => _tracking = tracking); // [STATE]
     widget.plans.saveTracking(tracking);
+  }
+
+  /// Replaces the past trackings and saves them.
+  void _updateHistory(List<Tracking> history) {
+    setState(() => _history = history); // [STATE]
+    widget.plans.saveHistory(history);
   }
 
   /// Replaces the user's numbers and saves them.
@@ -944,10 +960,6 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     // This month's discretionary so far, and each month's, for the target
     final thisMonth = DateTime(data.updatedOn.year, data.updatedOn.month);
     final soFar = data.months[thisMonth]?.discretionarySpendTotal ?? 0;
-    final discretionaryByMonth = {
-      for (final e in data.months.entries)
-        if (e.key.isBefore(thisMonth)) e.key: e.value.discretionarySpendTotal,
-    };
 
     final statuses = goalStatuses(
       goals,
@@ -1018,7 +1030,9 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
           AppCard(
             child: TrackingCard(
               tracking: _tracking,
-              discretionary: discretionaryByMonth,
+              history: _history,
+              onForget: (i) => _updateHistory([..._history]..removeAt(i)),
+              months: data.months,
               soFar: soFar,
               asOf: data.updatedOn,
               actuals: {
@@ -1029,29 +1043,20 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                           DateTime(p.date.year, p.date.month + 1, 0).day)
                     DateTime(p.date.year, p.date.month): p.accessible!,
               },
-              onStart: () async {
-                // The commitment: confirm the target, then save it with
-                // today's forecast. Drivers can change later; this doesn't.
-                final target = await showDialog<double>(
-                  context: context,
-                  builder: (_) => TargetDialog(fromDrivers: basis.otherSpending),
-                );
-                if (target == null || !mounted) return; // Cancelled
-                _track(
-                  Tracking(
-                    started: data.updatedOn,
-                    discretionaryTarget: target,
-                    expected: {
-                      for (final m in forecast(
-                        basis,
-                        plan: planItems,
-                        months: 12,
-                      ))
-                        m.month: m.balance,
-                    },
-                  ),
-                );
-              },
+              suggested: basis,
+              plans: [
+                for (final p in _plans)
+                  if (p.on) p,
+              ],
+              // Saved apart from Drivers: changing those later doesn't
+              // touch the plan being tracked
+              onStart: (from, numbers) => _track(
+                Tracking.commit(
+                  basis.withNumbers(numbers),
+                  from: from,
+                  plan: planItems,
+                ),
+              ),
               onStop: () => _track(null),
             ),
           ),
@@ -1147,72 +1152,181 @@ class _NumberDialogState extends State<NumberDialog> {
   }
 }
 
-/// Starting to track: confirm the discretionary target to be held to. It
-/// opens with the Drivers' number. Returns the target, or null on Cancel.
-class TargetDialog extends StatefulWidget {
-  const TargetDialog({super.key, required this.fromDrivers});
+/// Setting the plan to track, inside the tracking card: the numbers to
+/// follow, suggested from Drivers and free to change, and the month to start.
+/// Drivers stays a what-if; what's saved here is what gets tracked.
+class PlanForm extends StatefulWidget {
+  const PlanForm({
+    super.key,
+    required this.suggested,
+    this.plans = const [],
+    required this.onStart,
+    required this.onCancel,
+  });
 
-  final double fromDrivers; // Discretionary a month in the forecast
+  final ForecastBasis suggested; // Drivers' numbers now
+  final List<Plan> plans; // The items switched on in Your plan
+  final void Function(DateTime from, Map<String, double> numbers) onStart;
+  final VoidCallback onCancel;
 
   @override
-  State<TargetDialog> createState() => _TargetDialogState();
+  State<PlanForm> createState() => _PlanFormState();
 }
 
-class _TargetDialogState extends State<TargetDialog> {
-  late final TextEditingController _controller = TextEditingController(
-    text: widget.fromDrivers.toStringAsFixed(2),
-  );
-  String? _error; // [STATE] Shown under the field
+class _PlanFormState extends State<PlanForm> {
+  // Key, label, the value shown, and shown ÷ saved (a month has 2 paychecks)
+  late final List<(String, String, double, double)> _fields = [
+    ('netPay', 'Take-home pay /mo', widget.suggested.monthlyPay, 2),
+    ('essentials', 'Essential expenses /mo', widget.suggested.essentials, 1),
+    (
+      'otherSpending',
+      'Discretionary spending /mo',
+      widget.suggested.otherSpending,
+      1,
+    ),
+  ];
+  late final Map<String, TextEditingController> _text = {
+    for (final (key, _, value, _) in _fields)
+      key: TextEditingController(text: value.toStringAsFixed(2)),
+  };
+  // Next month on: a month already under way is mostly spent
+  late final List<DateTime> _months = [
+    for (var i = 1; i <= 12; i++)
+      DateTime(widget.suggested.start.year, widget.suggested.start.month + i),
+  ];
+  late DateTime _from = _months.first; // [STATE] The first month tracked
+  String? _error; // [STATE]
 
   @override
   void dispose() {
-    _controller.dispose();
+    for (final c in _text.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
-  void _start() {
-    final target = double.tryParse(
-      _controller.text.replaceAll(RegExp(r'[\$,\s]'), ''),
+  /// The amount typed, or null when it isn't one.
+  double? _amount(String key) {
+    final v = double.tryParse(
+      _text[key]!.text.replaceAll(RegExp(r'[\$,\s]'), ''),
     );
-    if (target == null || target < 0) {
-      setState(() => _error = 'Enter an amount'); // [STATE]
-      return;
+    return v == null || v < 0 ? null : v;
+  }
+
+  void _start() {
+    final numbers = <String, double>{};
+    for (final (key, label, _, scale) in _fields) {
+      final value = _amount(key);
+      if (value == null) {
+        setState(() => _error = '$label: enter an amount'); // [STATE]
+        return;
+      }
+      numbers[key] = value / scale;
     }
-    Navigator.pop(context, target);
+    widget.onStart(_from, numbers);
   }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Start tracking'),
-      content: SizedBox(
-        width: 360,
-        child: TextField(
-          key: const ValueKey('target-field'),
-          controller: _controller,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            labelText: 'Discretionary target /mo',
-            prefixText: '\$ ',
-            helperText:
-                'From Drivers: ${formatDollars(widget.fromDrivers)}. '
-                'Include any cuts in Your plan.',
-            helperMaxLines: 2,
-            errorText: _error,
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    // What a usual month leaves with these numbers
+    final pay = _amount('netPay');
+    final essentials = _amount('essentials');
+    final other = _amount('otherSpending');
+    final left = pay == null || essentials == null || other == null
+        ? null
+        : pay - essentials - other;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const CardTitle('Plan to track'),
+        Text('Suggested from Drivers. Change what you need.', style: muted),
+        const SizedBox(height: 16),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: DropdownButtonFormField<DateTime>(
+                key: const ValueKey('plan-from'),
+                initialValue: _from,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Start',
+                  helperText: 'On the 1st, so the whole month counts',
+                  helperMaxLines: 2,
+                ),
+                items: [
+                  for (final m in _months)
+                    DropdownMenuItem(
+                      value: m,
+                      child: Text(
+                        DateFormat('MMM yyyy').format(m),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (m) => setState(() => _from = m ?? _from), // [STATE]
+              ),
+            ),
+            for (final (key, label, _, _) in _fields) ...[
+              const SizedBox(width: 16),
+              Expanded(
+                child: TextField(
+                  key: ValueKey('track-$key'),
+                  controller: _text[key],
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: label,
+                    prefixText: '\$ ',
+                  ),
+                  // [STATE] Updates what's left, and clears the error
+                  onChanged: (_) => setState(() => _error = null),
+                ),
+              ),
+            ],
+          ],
+        ),
+        if (left != null) ...[
+          const SizedBox(height: 12),
+          Text(
+            '${left >= 0 ? '+' : '−'}${formatDollars(left.abs())} left over '
+            'in a 2-paycheck month',
+            style: textTheme.titleSmall?.copyWith(
+              color: left >= 0 ? palette.good : palette.bad,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
-          onChanged: (_) {
-            if (_error != null) setState(() => _error = null); // [STATE]
-          },
-          onSubmitted: (_) => _start(),
+        ],
+        if (widget.plans.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('Also included, from Your plan', style: muted),
+          for (final p in widget.plans)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '${p.name} · ${YourPlanCard.summaryOf(p)}',
+                style: textTheme.bodySmall,
+              ),
+            ),
+        ],
+        if (_error case final error?) ...[
+          const SizedBox(height: 12),
+          Text(error, style: TextStyle(color: colors.error)),
+        ],
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            TextButton(onPressed: widget.onCancel, child: const Text('Cancel')),
+            const SizedBox(width: 8),
+            FilledButton(onPressed: _start, child: const Text('Start')),
+          ],
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(onPressed: _start, child: const Text('Start')),
       ],
     );
   }
@@ -1532,36 +1646,161 @@ class _GoalEditorState extends State<GoalEditor> {
   }
 }
 
-/// Expected vs. actual: the forecast saved on the day tracking started
-/// (dashed), your real month-end Accessible (solid), a "Started" marker,
-/// and how far ahead or behind you are. Before tracking: an invitation.
-class TrackingCard extends StatelessWidget {
+/// Expected vs. actual: the plan being tracked (dashed) against your real
+/// month-end Accessible (solid), how far ahead or behind you are and why,
+/// then each month's discretionary against its target. Before tracking: an
+/// invitation, then the plan's numbers to confirm, right in the card. Past
+/// plans fold below.
+class TrackingCard extends StatefulWidget {
   const TrackingCard({
     super.key,
     required this.tracking,
     required this.actuals,
+    required this.suggested,
+    this.plans = const [],
     required this.onStart,
     required this.onStop,
-    this.discretionary = const {},
+    this.months = const {},
+    this.history = const [],
+    this.onForget,
     this.soFar = 0,
     this.asOf,
   });
 
-  final Map<DateTime, double> discretionary; // Each complete month's
-  final double soFar; // This month's so far
-  final DateTime? asOf; // How far into this month
   final Tracking? tracking;
   final Map<DateTime, double> actuals; // Month → Accessible at its end
-  final VoidCallback onStart; // Saves today's forecast
-  final VoidCallback onStop; // Forgets it
+  final ForecastBasis suggested; // Drivers' numbers, to start a plan from
+  final List<Plan> plans; // The items switched on in Your plan
+  final void Function(DateTime from, Map<String, double> numbers) onStart;
+  final VoidCallback onStop; // Ends it
+  final Map<DateTime, MonthDetail> months; // What happened, month by month
+  final List<Tracking> history; // Past plans, newest first
+  final ValueChanged<int>? onForget; // Removes one from the history
+  final double soFar; // This month's discretionary so far
+  final DateTime? asOf; // How far into this month
+
+  @override
+  State<TrackingCard> createState() => _TrackingCardState();
+}
+
+class _TrackingCardState extends State<TrackingCard> {
+  bool _setting = false; // [STATE] The plan's numbers are being set
+
+  /// Each finished month's discretionary spending.
+  Map<DateTime, double> get _discretionary {
+    final now = widget.asOf;
+    return {
+      for (final e in widget.months.entries)
+        if (now == null || e.key.isBefore(DateTime(now.year, now.month)))
+          e.key: e.value.discretionarySpendTotal,
+    };
+  }
+
+  /// "Ahead by $640" or "Behind by $1,200".
+  static String _verdict(double difference) =>
+      '${difference >= 0 ? 'Ahead' : 'Behind'} by '
+      '${formatDollars(difference.abs())}';
 
   @override
   Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_setting)
+          PlanForm(
+            suggested: widget.suggested,
+            plans: widget.plans,
+            onCancel: () => setState(() => _setting = false), // [STATE]
+            onStart: (from, numbers) {
+              setState(() => _setting = false); // [STATE]
+              widget.onStart(from, numbers);
+            },
+          )
+        else
+          _current(context),
+        if (widget.history.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          const Divider(height: 1),
+          _past(context),
+        ],
+      ],
+    );
+  }
+
+  /// THE HISTORY: one row per past plan, how it went
+  Widget _past(BuildContext context) {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
-    final t = tracking;
+    final date = DateFormat('MMM d, yyyy');
+
+    Widget row(int i, Tracking t) {
+      final check = t.latestCheck(widget.actuals);
+      final score = t.discretionaryScore(_discretionary);
+      return Padding(
+        padding: const EdgeInsets.only(left: 22),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${date.format(t.started)} – '
+                    '${date.format(t.ended ?? t.started)}',
+                    style: textTheme.bodyMedium,
+                  ),
+                  if (score.months > 0)
+                    Text(
+                      'Discretionary on target ${score.onTarget} of '
+                      '${score.months} ${score.months == 1 ? 'month' : 'months'}',
+                      style: muted,
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              check == null
+                  ? 'Ended before the first check'
+                  : _verdict(check.difference),
+              style: check == null
+                  ? muted
+                  : textTheme.titleSmall?.copyWith(
+                      color: check.difference >= 0 ? palette.good : palette.bad,
+                    ),
+            ),
+            if (widget.onForget case final forget?)
+              IconButton(
+                tooltip: 'Remove',
+                iconSize: 16,
+                icon: const Icon(Icons.close),
+                onPressed: () => forget(i),
+              ),
+          ],
+        ),
+      );
+    }
+
+    return foldingTile(
+      title: Text(
+        'History (${widget.history.length})',
+        style: textTheme.titleSmall,
+      ),
+      children: [for (final (i, t) in widget.history.indexed) row(i, t)],
+    );
+  }
+
+  /// THE PLAN TRACKED NOW, or the invitation to start
+  Widget _current(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final t = widget.tracking;
+    final actuals = widget.actuals;
+    void openForm() => setState(() => _setting = true); // [STATE]
 
     // NOT TRACKING: what it does, and the button
     if (t == null) {
@@ -1575,15 +1814,14 @@ class TrackingCard extends StatelessWidget {
               children: [
                 const CardTitle('Expected vs. actual'),
                 Text(
-                  "Save today's forecast, then see each month whether reality "
-                  'follows.',
+                  'Set a plan, then see each month whether reality follows.',
                   style: muted,
                 ),
               ],
             ),
           ),
           FilledButton.tonalIcon(
-            onPressed: onStart,
+            onPressed: openForm,
             icon: const Icon(Icons.flag_outlined, size: 18),
             label: const Text('Start tracking'),
           ),
@@ -1592,19 +1830,26 @@ class TrackingCard extends StatelessWidget {
     }
 
     // TRACKING: the saved line, the real one, the verdict
-    final startMonth = DateTime(t.started.year, t.started.month);
-    final months = [startMonth, ...(t.expected.keys.toList()..sort())];
-    double? expectedAt(int i) =>
-        i == 0 ? actuals[startMonth] ?? t.expected.values.first : t.expected[months[i]];
+    // The line begins at the end of the month before the first one tracked
+    final keys = t.expected.keys.toList()..sort();
+    final before = DateTime(keys.first.year, keys.first.month - 1);
+    final axis = [before, ...keys];
+    final shift = t.startShift(actuals);
+    double expectedAt(int i) => i == 0
+        ? (t.startBalance ?? actuals[before] ?? t.expected[keys.first]!) + shift
+        : t.expected[axis[i]]! + shift;
     final check = t.latestCheck(actuals);
+    final reasons = check == null
+        ? const <(String, double)>[]
+        : t.reasons(check.month, check.difference, widget.months);
     final dateFormat = DateFormat('MMM d, yyyy');
-    final nextCheck = months.length > 1 ? DateFormat('MMMM').format(months[1]) : '';
+    final asOf = widget.asOf;
+    final waiting = asOf != null && asOf.isBefore(t.started); // Not begun yet
 
     final verdict = check == null
-        ? 'First check at the end of $nextCheck'
-        : check.difference >= 0
-        ? 'Ahead by ${formatDollars(check.difference)} in ${DateFormat('MMM').format(check.month)}'
-        : 'Behind by ${formatDollars(-check.difference)} in ${DateFormat('MMM').format(check.month)}';
+        ? 'First check at the end of ${DateFormat('MMMM').format(keys.first)}'
+        : '${_verdict(check.difference)} in '
+              '${DateFormat('MMM').format(check.month)}';
     final verdictColor = check == null
         ? colors.onSurfaceVariant
         : check.difference >= 0
@@ -1612,12 +1857,11 @@ class TrackingCard extends StatelessWidget {
         : palette.bad;
 
     final expectedSpots = [
-      for (var i = 0; i < months.length; i++)
-        if (expectedAt(i) case final v?) FlSpot(i.toDouble(), v),
+      for (var i = 0; i < axis.length; i++) FlSpot(i.toDouble(), expectedAt(i)),
     ];
     final actualSpots = [
-      for (var i = 1; i < months.length; i++)
-        if (actuals[months[i]] case final v?) FlSpot(i.toDouble(), v),
+      for (var i = 1; i < axis.length; i++)
+        if (actuals[axis[i]] case final v?) FlSpot(i.toDouble(), v),
     ];
     final all = [...expectedSpots, ...actualSpots].map((s) => s.y);
     final low = all.reduce(math.min), high = all.reduce(math.max);
@@ -1632,7 +1876,8 @@ class TrackingCard extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                'Tracking since ${dateFormat.format(t.started)}',
+                '${waiting ? 'Starts' : 'Tracking since'} '
+                '${dateFormat.format(t.started)}',
                 style: muted,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -1647,21 +1892,34 @@ class TrackingCard extends StatelessWidget {
             const SizedBox(width: 8),
             PopupMenuButton<String>(
               tooltip: 'More',
-              onSelected: (action) => action == 'restart' ? onStart() : onStop(),
+              onSelected: (action) =>
+                  action == 'restart' ? openForm() : widget.onStop(),
               itemBuilder: (_) => const [
-                PopupMenuItem(value: 'restart', child: Text("Restart from today")),
+                PopupMenuItem(value: 'restart', child: Text('Set a new plan')),
                 PopupMenuItem(value: 'stop', child: Text('Stop tracking')),
               ],
             ),
           ],
         ),
+
+        // WHY: what added to the difference and what took away, largest first
+        if (reasons.isNotEmpty)
+          Text(
+            [
+              for (final (name, amount) in reasons)
+                '$name ${amount >= 0 ? '+' : '−'}${formatDollars(amount.abs())}',
+            ].join(' · '),
+            style: muted?.copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
         const SizedBox(height: 12),
         SizedBox(
           height: 160,
           child: LineChart(
             LineChartData(
               minX: 0,
-              maxX: (months.length - 1).toDouble(),
+              maxX: (axis.length - 1).toDouble(),
               minY: (low / step).floor() * step.toDouble(),
               maxY: math.max((high / step).ceil() * step, (low / step).floor() * step + step).toDouble(),
               borderData: FlBorderData(show: false),
@@ -1701,7 +1959,7 @@ class TrackingCard extends StatelessWidget {
                       meta: meta,
                       fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
                       child: Text(
-                        DateFormat('MMM').format(months[v.round()]),
+                        DateFormat('MMM').format(axis[v.round()]),
                         style: muted,
                       ),
                     ),
@@ -1719,7 +1977,7 @@ class TrackingCard extends StatelessWidget {
                       show: true,
                       alignment: Alignment.topRight,
                       padding: const EdgeInsets.only(left: 4, top: 2),
-                      labelResolver: (_) => 'Started',
+                      labelResolver: (_) => 'Start',
                       style: muted?.copyWith(fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -1734,7 +1992,7 @@ class TrackingCard extends StatelessWidget {
                     for (final s in touched)
                       LineTooltipItem(
                         '${s.barIndex == 0 ? 'Expected' : 'Actual'} '
-                        '${DateFormat('MMM').format(months[s.x.round()])}: '
+                        '${DateFormat('MMM').format(axis[s.x.round()])}: '
                         '${formatDollars(s.y)}',
                         tooltipTextStyle(context),
                       ),
@@ -1783,12 +2041,14 @@ class TrackingCard extends StatelessWidget {
             runSpacing: 8,
             children: [
               for (final m in [
-                for (final k in discretionary.keys)
-                  if (k.isAfter(startMonth) || k == startMonth) k,
+                for (final k in _discretionary.keys)
+                  if (!k.isBefore(t.startMonth)) k,
               ]..sort())
                 () {
-                  final spent = discretionary[m]!;
-                  final under = spent <= target;
+                  final spent = _discretionary[m]!;
+                  // The month's own target, with Your plan's items
+                  final goal = t.discretionaryIn(m) ?? target;
+                  final under = spent <= goal;
                   final color = under ? palette.good : palette.bad;
                   return DecoratedBox(
                     decoration: ShapeDecoration(
@@ -1802,7 +2062,7 @@ class TrackingCard extends StatelessWidget {
                       ),
                       child: Text(
                         '${DateFormat('MMM').format(m)} ${formatDollars(spent)} '
-                        '${under ? '✓' : '+${formatDollars(spent - target)}'}',
+                        '${under ? '✓' : '+${formatDollars(spent - goal)}'}',
                         style: textTheme.labelMedium?.copyWith(
                           color: color,
                           fontFeatures: const [FontFeature.tabularFigures()],
@@ -1813,9 +2073,14 @@ class TrackingCard extends StatelessWidget {
                 }(),
             ],
           ),
-          if (asOf case final day?) ...[
+          if (asOf != null && !waiting) ...[
             const SizedBox(height: 8),
-            TargetProgress(target: target, spent: soFar, asOf: day),
+            TargetProgress(
+              target:
+                  t.discretionaryIn(DateTime(asOf.year, asOf.month)) ?? target,
+              spent: widget.soFar,
+              asOf: asOf,
+            ),
           ],
         ],
       ],

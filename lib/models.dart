@@ -1072,6 +1072,9 @@ HealthStatus healthStatus(List<VitalSign> signs) {
 // a plan (a class, a home, a car, a rent change) does to it.
 // ============================================================
 
+/// Which driver a plan item changes: it tells tracking where to expect it.
+enum PlanArea { discretionary, essentials, pay, income }
+
 /// One item of a plan. A positive amount is a cost (money out); a negative
 /// amount is a saving or extra income (money in).
 class PlanItem {
@@ -1083,7 +1086,10 @@ class PlanItem {
     this.times,
     this.payPercent,
     this.perPaycheck = false,
+    this.area = PlanArea.discretionary,
   });
+
+  final PlanArea area; // The driver it changes
 
   /// A pay change in percent of take-home (+8 = a raise of 8%), applied to
   /// every paycheck from [start]; [amount] is then unused.
@@ -1489,6 +1495,7 @@ class Plan {
               amount: value('monthly') - value('rent'),
               start: start,
               every: 1,
+              area: PlanArea.essentials,
             ),
         ];
       case PlanKind.car:
@@ -1503,6 +1510,7 @@ class Plan {
               start: start,
               every: 1,
               times: months > 0 ? months : null,
+              area: PlanArea.essentials,
             ),
         ];
       case PlanKind.payChange:
@@ -1515,6 +1523,7 @@ class Plan {
             perPaycheck: !percent,
             start: start,
             every: 1,
+            area: PlanArea.pay,
           ),
         ];
       case PlanKind.monthly:
@@ -1529,7 +1538,16 @@ class Plan {
           ),
         ];
       case PlanKind.oneTime:
-        return [PlanItem(label: name, amount: value('amount'), start: start)];
+        return [
+          PlanItem(
+            label: name,
+            amount: value('amount'),
+            start: start,
+            area: value('amount') < 0
+                ? PlanArea.income
+                : PlanArea.discretionary,
+          ),
+        ];
     }
   }
 }
@@ -1615,18 +1633,118 @@ List<Plan> plansFromCsv(String text) {
   return plans;
 }
 
-/// A saved forecast: what was expected each month from the day tracking
-/// started, to compare with what actually happens.
+/// What a month was committed to: take-home, essentials and discretionary,
+/// with the plan's changes for that month already added.
+class MonthTarget {
+  const MonthTarget({
+    required this.takeHome,
+    required this.essentials,
+    required this.discretionary,
+  });
+
+  final double takeHome;
+  final double essentials;
+  final double discretionary;
+}
+
+/// The plan being tracked: its numbers and the forecast they give, from the
+/// 1st of a month, to compare with what actually happens. Only one is
+/// tracked at a time; the ones that ended are kept as history.
 class Tracking {
   const Tracking({
     required this.started,
     required this.expected,
     this.discretionaryTarget,
+    this.startBalance,
+    this.targets = const {},
+    this.ended,
   });
 
-  final DateTime started; // The day the forecast was saved
+  /// The plan given by [basis] and [plan], from the 1st of [from] (next month
+  /// at the earliest): the expected Accessible for 12 months, and each
+  /// month's targets.
+  factory Tracking.commit(
+    ForecastBasis basis, {
+    required DateTime from,
+    List<PlanItem> plan = const [],
+  }) {
+    final thisMonth = DateTime(basis.start.year, basis.start.month);
+    final offset = math.max(
+      1,
+      (from.year - thisMonth.year) * 12 + from.month - thisMonth.month,
+    );
+    final first = DateTime(thisMonth.year, thisMonth.month + offset);
+    final all = forecast(basis, plan: plan, months: offset + 11);
+    final kept = [
+      for (final m in all)
+        if (!m.month.isBefore(first)) m,
+    ];
+
+    // A month's plan changes in one area (+ cost, − money in)
+    double planned(PlanArea area, DateTime month, int paychecks) => plan
+        .where((p) => p.area == area)
+        .fold(
+          0.0,
+          (sum, p) =>
+              sum + p.costIn(month, paychecks: paychecks, netPay: basis.netPay),
+        );
+    MonthTarget targetIn(DateTime month, int paychecks) => MonthTarget(
+          takeHome:
+              paychecks * basis.netPay -
+              planned(PlanArea.pay, month, paychecks),
+          essentials:
+              basis.essentials + planned(PlanArea.essentials, month, paychecks),
+          discretionary:
+              basis.otherSpending +
+              planned(PlanArea.discretionary, month, paychecks),
+        );
+
+    return Tracking(
+      started: first,
+      // Where the expected line begins: the end of the month before
+      startBalance: offset == 1 ? basis.startBalance : all[offset - 2].balance,
+      discretionaryTarget: basis.otherSpending,
+      expected: {for (final m in kept) m.month: m.balance},
+      targets: {
+        for (final m in kept) m.month: targetIn(m.month, m.paychecks),
+      },
+    );
+  }
+
+  final DateTime started; // The day it counts from
   final Map<DateTime, double> expected; // Month → expected Accessible at its end
-  final double? discretionaryTarget; // Discretionary a month, the plan's
+  final double? discretionaryTarget; // Discretionary a month, before the plan
+  final double? startBalance; // Accessible where the expected line begins
+  final Map<DateTime, MonthTarget> targets; // Month → what was committed to
+  final DateTime? ended; // Set when it's replaced or stopped
+
+  DateTime get startMonth => DateTime(started.year, started.month);
+
+  /// The discretionary target of [month], with that month's plan changes.
+  double? discretionaryIn(DateTime month) =>
+      targets[month]?.discretionary ?? discretionaryTarget;
+
+  Tracking endedOn(DateTime date) => Tracking(
+    started: started,
+    expected: expected,
+    discretionaryTarget: discretionaryTarget,
+    startBalance: startBalance,
+    targets: targets,
+    ended: date,
+  );
+
+  /// Whether [month] finished while this was tracked.
+  bool _covers(DateTime month) =>
+      ended == null || !DateTime(month.year, month.month + 1, 0).isAfter(ended!);
+
+  /// How far the real balance on the day the plan began was from the one
+  /// assumed when it was saved. The expected line moves by this, so what
+  /// happened before the start isn't judged. 0 until that day is known.
+  double startShift(Map<DateTime, double> actuals) {
+    final assumed = startBalance;
+    final real = actuals[DateTime(started.year, started.month - 1)];
+    return assumed == null || real == null ? 0 : real - assumed;
+  }
 
   /// The latest month with both an expected and an actual value, and the
   /// difference (actual − expected; positive = ahead). Null before the first.
@@ -1635,56 +1753,149 @@ class Tracking {
   ) {
     final months = [
       for (final m in expected.keys)
-        if (actuals.containsKey(m)) m,
+        if (actuals.containsKey(m) && _covers(m)) m,
     ]..sort();
     if (months.isEmpty) return null;
     final m = months.last;
-    return (month: m, difference: actuals[m]! - expected[m]!);
+    return (
+      month: m,
+      difference: actuals[m]! - expected[m]! - startShift(actuals),
+    );
+  }
+
+  /// Why the [difference] in [month]: what each part added (+) or took away
+  /// (−) since the start, largest first. "Other" is the rest: other income,
+  /// transfers. Empty when a month's numbers are missing.
+  List<(String, double)> reasons(
+    DateTime month,
+    double difference,
+    Map<DateTime, MonthDetail> actual,
+  ) {
+    var pay = 0.0, essentials = 0.0, discretionary = 0.0;
+    for (final m in expected.keys.where((k) => !k.isAfter(month))) {
+      final target = targets[m];
+      final detail = actual[m];
+      if (target == null || detail == null) return const [];
+      pay += detail.income - target.takeHome;
+      essentials += target.essentials - detail.essentialTotal;
+      discretionary += target.discretionary - detail.discretionarySpendTotal;
+    }
+    return [
+      ('Take-home', pay),
+      ('Essentials', essentials),
+      ('Discretionary', discretionary),
+      ('Other', difference - pay - essentials - discretionary),
+    ].where((r) => r.$2.abs() >= 1).toList()
+      ..sort((a, b) => b.$2.abs().compareTo(a.$2.abs()));
+  }
+
+  /// Finished months on or under the discretionary target, and how many
+  /// there were.
+  ({int onTarget, int months}) discretionaryScore(
+    Map<DateTime, double> discretionary,
+  ) {
+    final months = [
+      for (final m in discretionary.keys)
+        if (!m.isBefore(startMonth) && _covers(m) && discretionaryIn(m) != null)
+          m,
+    ];
+    return (
+      onTarget: months
+          .where((m) => discretionary[m]! <= discretionaryIn(m)!)
+          .length,
+      months: months.length,
+    );
   }
 }
 
-/// A tracking as CSV: a "Started" row, then Month,Expected rows.
+/// A tracking as CSV: "Name,Value" rows, then one row per month.
 String trackingToCsv(Tracking t) {
   String ym(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
-  final day = t.started.day.toString().padLeft(2, '0');
+  String ymd(DateTime d) => '${ym(d)}-${d.day.toString().padLeft(2, '0')}';
+  final months = {...t.targets.keys, ...t.expected.keys}.toList()..sort();
   return [
-    'Started,${ym(t.started)}-$day',
+    'Started,${ymd(t.started)}',
+    if (t.ended case final ended?) 'Ended,${ymd(ended)}',
     if (t.discretionaryTarget case final target?) 'Target,$target',
-    'Month,Expected',
-    for (final e in t.expected.entries) '${ym(e.key)},${e.value}',
+    if (t.startBalance case final balance?) 'Balance,$balance',
+    'Month,Expected,Take-home,Essentials,Discretionary',
+    for (final m in months)
+      [
+        ym(m),
+        t.expected[m] ?? '',
+        t.targets[m]?.takeHome ?? '',
+        t.targets[m]?.essentials ?? '',
+        t.targets[m]?.discretionary ?? '',
+      ].join(','),
   ].join('\n');
 }
 
 Tracking? trackingFromCsv(String text) {
   final lines = text.split(RegExp(r'\r?\n')).where((l) => l.trim().isNotEmpty);
-  DateTime? started;
-  double? target;
+  DateTime? started, ended;
+  double? target, balance;
   final expected = <DateTime, double>{};
+  final targets = <DateTime, MonthTarget>{};
   for (final line in lines) {
-    final c = line.split(',');
+    final c = [for (final cell in line.split(',')) cell.trim()];
     if (c.length < 2) continue;
-    if (c[0] == 'Started') {
-      started = DateTime.tryParse(c[1].trim());
-      continue;
+    double? number(int i) => i < c.length ? double.tryParse(c[i]) : null;
+    switch (c[0]) {
+      case 'Started':
+        started = DateTime.tryParse(c[1]);
+        continue;
+      case 'Ended':
+        ended = DateTime.tryParse(c[1]);
+        continue;
+      case 'Target':
+        target = number(1);
+        continue;
+      case 'Balance':
+        balance = number(1);
+        continue;
     }
-    if (c[0] == 'Target') {
-      target = double.tryParse(c[1].trim());
-      continue;
-    }
-    final ym = c[0].trim().split('-');
-    final value = double.tryParse(c[1].trim());
-    if (ym.length < 2 || value == null) continue;
+    final ym = c[0].split('-');
+    if (ym.length < 2) continue;
     final y = int.tryParse(ym[0]), m = int.tryParse(ym[1]);
     if (y == null || m == null) continue;
-    expected[DateTime(y, m)] = value;
+    final month = DateTime(y, m);
+    if (number(1) case final v?) expected[month] = v;
+    final takeHome = number(2), essentials = number(3);
+    final discretionary = number(4);
+    if (takeHome != null && essentials != null && discretionary != null) {
+      targets[month] = MonthTarget(
+        takeHome: takeHome,
+        essentials: essentials,
+        discretionary: discretionary,
+      );
+    }
   }
-  return started == null
+  return started == null || expected.isEmpty
       ? null
       : Tracking(
           started: started,
           expected: expected,
           discretionaryTarget: target,
+          startBalance: balance,
+          targets: targets,
+          ended: ended,
         );
+}
+
+/// Past trackings, newest first: one block each, starting at "Started".
+String trackingHistoryToCsv(List<Tracking> history) =>
+    history.map(trackingToCsv).join('\n\n');
+
+List<Tracking> trackingHistoryFromCsv(String text) {
+  final blocks = <List<String>>[];
+  for (final line in text.split(RegExp(r'\r?\n'))) {
+    if (line.startsWith('Started,')) blocks.add([]);
+    if (blocks.isNotEmpty) blocks.last.add(line);
+  }
+  return [
+    for (final b in blocks)
+      if (trackingFromCsv(b.join('\n')) case final t?) t,
+  ];
 }
 
 /// Where plans are kept between visits.
@@ -1695,6 +1906,10 @@ abstract class PlanStore {
   /// The saved forecast being tracked, or null; saving null stops it.
   Future<Tracking?> loadTracking();
   Future<void> saveTracking(Tracking? tracking);
+
+  /// The trackings that ended, newest first.
+  Future<List<Tracking>> loadHistory();
+  Future<void> saveHistory(List<Tracking> history);
 
   /// The goals in priority order; null when never saved (start with the
   /// safety nets).
@@ -1728,6 +1943,14 @@ class MemoryPlanStore implements PlanStore {
   List<Plan> _plans;
   Map<String, double> _numbers = {};
   Tracking? _tracking;
+  List<Tracking> _history = const [];
+
+  @override
+  Future<List<Tracking>> loadHistory() async => [..._history];
+
+  @override
+  Future<void> saveHistory(List<Tracking> history) async =>
+      _history = [...history];
   List<Goal>? _goals;
 
   @override
