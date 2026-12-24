@@ -1468,10 +1468,15 @@ List<Plan> plansFromCsv(String text) {
 /// A saved forecast: what was expected each month from the day tracking
 /// started, to compare with what actually happens.
 class Tracking {
-  const Tracking({required this.started, required this.expected});
+  const Tracking({
+    required this.started,
+    required this.expected,
+    this.discretionaryTarget,
+  });
 
   final DateTime started; // The day the forecast was saved
   final Map<DateTime, double> expected; // Month → expected Accessible at its end
+  final double? discretionaryTarget; // Discretionary a month, the plan's
 
   /// The latest month with both an expected and an actual value, and the
   /// difference (actual − expected; positive = ahead). Null before the first.
@@ -1494,6 +1499,7 @@ String trackingToCsv(Tracking t) {
   final day = t.started.day.toString().padLeft(2, '0');
   return [
     'Started,${ym(t.started)}-$day',
+    if (t.discretionaryTarget case final target?) 'Target,$target',
     'Month,Expected',
     for (final e in t.expected.entries) '${ym(e.key)},${e.value}',
   ].join('\n');
@@ -1502,12 +1508,17 @@ String trackingToCsv(Tracking t) {
 Tracking? trackingFromCsv(String text) {
   final lines = text.split(RegExp(r'\r?\n')).where((l) => l.trim().isNotEmpty);
   DateTime? started;
+  double? target;
   final expected = <DateTime, double>{};
   for (final line in lines) {
     final c = line.split(',');
     if (c.length < 2) continue;
     if (c[0] == 'Started') {
       started = DateTime.tryParse(c[1].trim());
+      continue;
+    }
+    if (c[0] == 'Target') {
+      target = double.tryParse(c[1].trim());
       continue;
     }
     final ym = c[0].trim().split('-');
@@ -1517,7 +1528,13 @@ Tracking? trackingFromCsv(String text) {
     if (y == null || m == null) continue;
     expected[DateTime(y, m)] = value;
   }
-  return started == null ? null : Tracking(started: started, expected: expected);
+  return started == null
+      ? null
+      : Tracking(
+          started: started,
+          expected: expected,
+          discretionaryTarget: target,
+        );
 }
 
 /// Where plans are kept between visits.
@@ -1754,4 +1771,11 @@ List<Goal> goalsFromCsv(String text) {
     goals.add(Goal(name: name, target: target, by: DateTime(y, m)));
   }
   return goals;
+}
+
+/// Where a month's spending is heading at its current rate: what's spent so
+/// far ÷ days gone × days in the month.
+double paceFor(double spent, DateTime asOf) {
+  final days = DateTime(asOf.year, asOf.month + 1, 0).day;
+  return asOf.day <= 0 ? spent : spent / asOf.day * days;
 }

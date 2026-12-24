@@ -336,6 +336,9 @@ void main() {
     await tester.tap(start);
     await tester.pumpAndSettle();
     expect(find.textContaining('Tracking since'), findsOneWidget);
+    // The target was saved with it: this month against it
+    expect(find.textContaining('Discretionary vs. target'), findsOneWidget);
+    expect(find.byType(TargetProgress), findsWidgets);
     expect(find.text('First check at the end of December'), findsOneWidget);
 
     // Your plan: empty, with the templates as chips
@@ -990,6 +993,18 @@ void main() {
     final back = trackingFromCsv(trackingToCsv(t))!;
     expect(back.started, DateTime(2026, 12, 23));
     expect(back.expected, t.expected);
+    expect(back.discretionaryTarget, isNull);
+
+    // With a discretionary target, saved and read back
+    final withTarget = Tracking(
+      started: t.started,
+      expected: t.expected,
+      discretionaryTarget: 2000,
+    );
+    expect(trackingFromCsv(trackingToCsv(withTarget))!.discretionaryTarget, 2000);
+
+    // Pace: $1,000 by Dec 10 → $3,100 by Dec 31
+    expect(paceFor(1000, DateTime(2026, 12, 10)), closeTo(3100, 0.001));
     expect(trackingFromCsv('nonsense'), isNull);
   });
 

@@ -941,6 +941,14 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
             data.updatedOn.month,
       ),
     );
+    // This month's discretionary so far, and each month's, for the target
+    final thisMonth = DateTime(data.updatedOn.year, data.updatedOn.month);
+    final soFar = data.months[thisMonth]?.discretionarySpendTotal ?? 0;
+    final discretionaryByMonth = {
+      for (final e in data.months.entries)
+        if (e.key.isBefore(thisMonth)) e.key: e.value.discretionarySpendTotal,
+    };
+
     final statuses = goalStatuses(
       goals,
       basis.startBalance,
@@ -974,6 +982,8 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                 'basedOn': basedOn.toDouble(),
               }),
               basedOn: basedOn,
+              soFar: soFar,
+              asOf: data.updatedOn,
               onBasedOnChanged: (months) => _updateNumbers({
                 ..._numbers,
                 'basedOn': months.toDouble(),
@@ -1010,6 +1020,9 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
           AppCard(
             child: TrackingCard(
               tracking: _tracking,
+              discretionary: discretionaryByMonth,
+              soFar: soFar,
+              asOf: data.updatedOn,
               actuals: {
                 // Accessible at each month's end, from the data
                 for (final p in data.trend)
@@ -1026,6 +1039,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                 _track(
                   Tracking(
                     started: data.updatedOn,
+                    discretionaryTarget: basis.otherSpending,
                     expected: {
                       for (final m in forecast(basis, plan: plan, months: 12))
                         m.month: m.balance,
@@ -1452,8 +1466,14 @@ class TrackingCard extends StatelessWidget {
     required this.actuals,
     required this.onStart,
     required this.onStop,
+    this.discretionary = const {},
+    this.soFar = 0,
+    this.asOf,
   });
 
+  final Map<DateTime, double> discretionary; // Each complete month's
+  final double soFar; // This month's so far
+  final DateTime? asOf; // How far into this month
   final Tracking? tracking;
   final Map<DateTime, double> actuals; // Month → Accessible at its end
   final VoidCallback onStart; // Saves today's forecast
@@ -1670,6 +1690,58 @@ class TrackingCard extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text("- - -  Expected (saved)     ——  Actual", style: muted),
+
+        // DISCRETIONARY VS. TARGET: each month since tracking started
+        if (t.discretionaryTarget case final target?) ...[
+          const SizedBox(height: 16),
+          const Divider(height: 1),
+          const SizedBox(height: 12),
+          Text(
+            'Discretionary vs. target · ${formatDollars(target)} /mo',
+            style: textTheme.titleSmall,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            key: const ValueKey('target-months'),
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final m in [
+                for (final k in discretionary.keys)
+                  if (k.isAfter(startMonth) || k == startMonth) k,
+              ]..sort())
+                () {
+                  final spent = discretionary[m]!;
+                  final under = spent <= target;
+                  final color = under ? palette.good : palette.bad;
+                  return DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: color.withValues(alpha: 0.12),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      child: Text(
+                        '${DateFormat('MMM').format(m)} ${formatDollars(spent)} '
+                        '${under ? '✓' : '+${formatDollars(spent - target)}'}',
+                        style: textTheme.labelMedium?.copyWith(
+                          color: color,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  );
+                }(),
+            ],
+          ),
+          if (asOf case final day?) ...[
+            const SizedBox(height: 8),
+            TargetProgress(target: target, spent: soFar, asOf: day),
+          ],
+        ],
       ],
     );
   }
@@ -2174,7 +2246,12 @@ class ForecastCard extends StatefulWidget {
     this.plan = const [],
     this.events = const [],
     this.goals = const [],
+    this.soFar = 0,
+    this.asOf,
   });
+
+  final double soFar; // Discretionary spent so far this month
+  final DateTime? asOf; // The newest record: how far into the month
 
   final List<(DateTime, String)> events; // Where each plan starts: "+8% pay"
   final List<GoalStatus> goals; // Flagged on the chart at their date
@@ -2420,6 +2497,8 @@ class _ForecastCardState extends State<ForecastCard> {
                 onChanged: widget.onNumbersChanged,
                 basedOn: widget.basedOn,
                 onBasedOnChanged: widget.onBasedOnChanged,
+                soFar: widget.soFar,
+                asOf: widget.asOf,
               ),
             ),
           ],
@@ -2456,8 +2535,12 @@ class DriversPanel extends StatelessWidget {
     required this.onChanged,
     required this.basedOn,
     required this.onBasedOnChanged,
+    this.soFar = 0,
+    this.asOf,
   });
 
+  final double soFar; // Discretionary spent so far this month
+  final DateTime? asOf; // How far into the month
   final ForecastBasis basis; // With your numbers
   final ForecastBasis fromData; // From your data only
   final Map<String, double> numbers;
@@ -2510,6 +2593,7 @@ class DriversPanel extends StatelessWidget {
       String? note,
       double scale = 1,
       String? tooltip, // Detail on hover: where the money goes
+      Widget? extra, // Under the source: the target's progress
     }) {
       final mine = key != null && numbers.containsKey(key);
       final body = Padding(
@@ -2543,6 +2627,7 @@ class DriversPanel extends StatelessWidget {
               style: mine ? muted?.copyWith(color: palette.cash) : muted,
             ),
             if (note != null) Text(note, style: muted),
+            if (extra != null) extra,
           ],
         ),
       );
@@ -2641,6 +2726,14 @@ class DriversPanel extends StatelessWidget {
           dataValue: fromData.otherSpending,
           source: 'Average of $window · hover to see where',
           tooltip: where,
+          // Your number is a target: this month against it, like a budget
+          extra: numbers.containsKey('otherSpending') && asOf != null
+              ? TargetProgress(
+                  target: basis.otherSpending,
+                  spent: soFar,
+                  asOf: asOf!,
+                )
+              : null,
         ),
         const Divider(height: 1),
         const SizedBox(height: 8),
@@ -2676,6 +2769,62 @@ class DriversPanel extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// This month against a spending target, like a budget category: a thin
+/// bar (green under, amber on pace to go over, red over) and "So far $1,840
+/// of $2,000 · on pace for $2,280".
+class TargetProgress extends StatelessWidget {
+  const TargetProgress({
+    super.key,
+    required this.target,
+    required this.spent,
+    required this.asOf,
+  });
+
+  final double target; // A month
+  final double spent; // So far this month
+  final DateTime asOf; // How far into the month
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final pace = paceFor(spent, asOf);
+    final color = spent > target
+        ? palette.bad
+        : pace > target
+        ? palette.watch
+        : palette.good;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: target <= 0 ? 1 : (spent / target).clamp(0.0, 1.0),
+              minHeight: 5,
+              backgroundColor: colors.surfaceContainerHigh,
+              color: color,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${DateFormat('MMM').format(asOf)} so far ${formatDollars(spent)} '
+            'of ${formatDollars(target)} · on pace for ${formatDollars(pace)}',
+            style: muted?.copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
