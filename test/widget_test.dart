@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart'
     show ColoredBox, SingleChildScrollView, ValueKey;
 import 'package:material_ui/material_ui.dart'
-    show ActionChip, ChoiceChip, DropdownButton, FilledButton, MaterialApp, Scaffold, SegmentedButton, Switch, TextButton;
+    show ActionChip, ChoiceChip, DropdownButton, FilledButton, MaterialApp, MenuItemButton, Scaffold, SegmentedButton, Switch, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -549,13 +549,39 @@ void main() {
     expect(find.textContaining('with your plan'), findsNothing);
 
     // Add a monthly saving of $700
-    final chip = find.widgetWithText(ActionChip, 'Monthly change');
+    // The menu says what each one is for, as the pointer moves
+    final addPlan = find.descendant(
+      of: find.byType(AddPlanMenu),
+      matching: find.text('Add'),
+    );
+    await tester.ensureVisible(addPlan);
+    await tester.pumpAndSettle();
+    await tester.tap(addPlan);
+    await tester.pumpAndSettle();
+    expect(find.text(PlanKind.education.description), findsOneWidget);
+    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await pointer.addPointer(location: const Offset(1, 1));
+    await pointer.moveTo(
+      tester.getCenter(find.widgetWithText(MenuItemButton, 'Income change')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(PlanKind.payChange.description), findsOneWidget);
+    await pointer.removePointer();
+    await tester.tap(addPlan); // Closes it
+    await tester.pumpAndSettle();
+    // Plans saved with the old names still read
+    expect(PlanKind.parse('Monthly change'), PlanKind.monthly);
+    expect(PlanKind.parse('One-time'), PlanKind.oneTime);
+
+    final chip = find.widgetWithText(ActionChip, 'Recurring expense');
     await tester.ensureVisible(chip);
     await tester.pumpAndSettle();
     await tester.tap(chip);
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('plan-name')), 'Cuts');
     await tester.enterText(find.byKey(const ValueKey('plan-amount')), '700');
+    await tester.tap(find.text('Saves')); // A cost by default
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 

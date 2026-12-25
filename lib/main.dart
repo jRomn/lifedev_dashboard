@@ -206,8 +206,9 @@ TextStyle tooltipTextStyle(BuildContext context) =>
       color: Theme.of(context).colorScheme.onInverseSurface,
     );
 
+/// See-through enough to follow the line behind it, and still easy to read.
 Color tooltipColor(BuildContext context) =>
-    Theme.of(context).colorScheme.inverseSurface;
+    Theme.of(context).colorScheme.inverseSurface.withValues(alpha: 0.82);
 
 // ============================================================
 // HELPER FUNCTIONS
@@ -2133,22 +2134,7 @@ class YourPlanCard extends StatelessWidget {
           children: [
             const CardTitle('Your plan'),
             const Spacer(),
-            MenuAnchor(
-              menuChildren: [
-                for (final kind in PlanKind.values)
-                  MenuItemButton(
-                    leadingIcon: Icon(iconOf(kind), size: 18),
-                    onPressed: () => _edit(context, kind),
-                    child: Text(kind.label),
-                  ),
-              ],
-              builder: (context, controller, _) => FilledButton.tonalIcon(
-                onPressed: () =>
-                    controller.isOpen ? controller.close() : controller.open(),
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('Add'),
-              ),
-            ),
+            AddPlanMenu(onPick: (kind) => _edit(context, kind)),
           ],
         ),
         const SizedBox(height: 8),
@@ -2167,6 +2153,7 @@ class YourPlanCard extends StatelessWidget {
             children: [
               for (final kind in PlanKind.values)
                 ActionChip(
+                  tooltip: kind.description,
                   avatar: Icon(iconOf(kind), size: 18),
                   label: Text(kind.label),
                   onPressed: () => _edit(context, kind),
@@ -2178,8 +2165,15 @@ class YourPlanCard extends StatelessWidget {
         // THE PLANS: one row each
         for (final (i, p) in plans.indexed) ...[
           if (i > 0) const Divider(height: 1),
+          // [LAYOUT] The same row as the goals: spacing, corners, text
           ListTile(
-            contentPadding: EdgeInsets.zero,
+            dense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+            horizontalTitleGap: 12,
+            minVerticalPadding: 12,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
             leading: Icon(iconOf(p.kind), size: 20),
             title: Text(p.name, style: textTheme.titleSmall),
             subtitle: Text(summaryOf(p), style: muted),
@@ -2224,6 +2218,62 @@ class YourPlanCard extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// "+ Add" for a plan: the templates, and at the bottom of the menu what the
+/// one under the pointer is for, so it never covers the next option.
+class AddPlanMenu extends StatefulWidget {
+  const AddPlanMenu({super.key, required this.onPick});
+
+  final ValueChanged<PlanKind> onPick;
+
+  @override
+  State<AddPlanMenu> createState() => _AddPlanMenuState();
+}
+
+class _AddPlanMenuState extends State<AddPlanMenu> {
+  PlanKind _hint = PlanKind.values.first; // [STATE] The one described
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+
+    return MenuAnchor(
+      menuChildren: [
+        for (final kind in PlanKind.values)
+          MenuItemButton(
+            leadingIcon: Icon(YourPlanCard.iconOf(kind), size: 18),
+            onHover: (over) {
+              if (over) setState(() => _hint = kind); // [STATE]
+            },
+            onPressed: () => widget.onPick(kind),
+            child: Text(kind.label),
+          ),
+        const Divider(height: 1),
+        Container(
+          key: const ValueKey('plan-hint'),
+          width: 260, // [LAYOUT] Room for two lines, so it doesn't jump
+          height: 52,
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: Text(
+            _hint.description,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+      builder: (context, controller, _) => FilledButton.tonalIcon(
+        onPressed: () =>
+            controller.isOpen ? controller.close() : controller.open(),
+        icon: const Icon(Icons.add, size: 18),
+        label: const Text('Add'),
+      ),
     );
   }
 }
@@ -2303,15 +2353,14 @@ class _PlanEditorState extends State<PlanEditor> {
         PlanKind.home => 'Buy a home',
         PlanKind.car => 'Car',
         PlanKind.payChange => 'Raise',
-        PlanKind.monthly => 'Monthly change',
-        PlanKind.oneTime => 'One-time cost',
+        PlanKind.monthly => 'Recurring expense',
+        PlanKind.oneTime => 'One-time expense',
       },
     );
     _start = plan?.start ?? widget.firstMonth;
     _saves = _isPay
         ? (plan?.value('amount') ?? 1) >= 0 // A raise is positive
-        : (plan?.value('amount') ?? 0) < 0 ||
-              (plan == null && widget.kind == PlanKind.monthly);
+        : (plan?.value('amount') ?? 0) < 0; // A cost, unless said otherwise
     _percent = (plan?.value('unit', 1) ?? 1) == 1;
     for (final f in _fields) {
       final v = plan?.values[f.key] ?? f.initial;
@@ -2379,7 +2428,11 @@ class _PlanEditorState extends State<PlanEditor> {
         children: [
           Icon(YourPlanCard.iconOf(widget.kind)),
           const SizedBox(width: 12),
-          Text(widget.plan == null ? 'Add: ${widget.kind.label}' : 'Edit plan'),
+          Flexible(
+            child: Text(
+              widget.plan == null ? 'Add: ${widget.kind.label}' : 'Edit plan',
+            ),
+          ),
         ],
       ),
       content: SizedBox(

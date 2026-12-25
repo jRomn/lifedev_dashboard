@@ -1454,15 +1454,22 @@ class ForecastSummary {
 
 /// The templates a plan starts from.
 enum PlanKind {
-  education('Education'),
-  home('Home'),
-  car('Car'),
-  payChange('Pay change'),
-  monthly('Monthly change'),
-  oneTime('One-time');
+  education('Education', 'A degree, a course or a certificate, paid by term'),
+  home('Home purchase', 'Down payment, then the new monthly cost instead of rent'),
+  car('Car purchase', 'Down payment, then the loan payment'),
+  payChange('Income change', 'A raise, a new job, a second income or a pay cut'),
+  monthly(
+    'Recurring expense',
+    'A monthly cost that starts, ends or changes: rent, gym, insurance',
+  ),
+  oneTime(
+    'One-time expense or income',
+    'Happens once: a trip, a repair, a bonus or a tax refund',
+  );
 
-  const PlanKind(this.label);
+  const PlanKind(this.label, this.description);
   final String label;
+  final String description; // What it's for, shown on hover
 
   static PlanKind? parse(String text) {
     for (final k in values) {
@@ -1470,7 +1477,15 @@ enum PlanKind {
         return k;
       }
     }
-    return null;
+    // The names used before December 25, 2026
+    return switch (text.toLowerCase()) {
+      'home' => home,
+      'car' => car,
+      'pay change' => payChange,
+      'monthly change' => monthly,
+      'one-time' => oneTime,
+      _ => null,
+    };
   }
 }
 
