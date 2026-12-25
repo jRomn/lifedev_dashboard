@@ -3,7 +3,7 @@ import 'dart:ui' show Color, Offset, PointerDeviceKind, Size;
 import 'package:fl_chart/fl_chart.dart' show LineChart, LineChartBarData;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart'
-    show ColoredBox, SingleChildScrollView, ValueKey;
+    show ColoredBox, SingleChildScrollView, TextStyle, ValueKey;
 import 'package:material_ui/material_ui.dart'
     show ChoiceChip, DropdownButton, FilledButton, MaterialApp, MenuItemButton, Scaffold, SegmentedButton, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
@@ -602,6 +602,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('with your plan'), findsNothing);
     expect(find.text('Lowest point'), findsNothing);
+  });
+
+  testWidgets('Milestones stand out in a sentence, and lead to their stop', (
+    tester,
+  ) async {
+    String? opened;
+    Future<void> show(String text) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MilestoneText(
+            text,
+            style: const TextStyle(fontSize: 15),
+            onTap: (name) => opened = name,
+          ),
+        ),
+      ),
+    );
+    await show('Drops below your 3-month emergency fund in Aug 2027');
+    await tester.tap(find.text('3-month emergency fund')); // Its own badge
+    expect(opened, '3-month emergency fund'); // The stop's name
+
+    await show('Runs out of money in Aug 2027');
+    expect(find.text('Runs out of money in Aug 2027'), findsOneWidget);
+    expect(find.byTooltip('See it on the roadmap'), findsNothing);
   });
 
   testWidgets('A plan that causes a drop: shaded and named on the chart', (

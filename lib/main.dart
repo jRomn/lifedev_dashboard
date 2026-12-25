@@ -896,6 +896,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
   Tracking? _tracking; // [STATE] The saved forecast being tracked
   List<Tracking> _history = const []; // [STATE] Past ones, newest first
   List<Goal>? _goals; // [STATE] Goals in priority order; null = never saved
+  final _jump = ValueNotifier<String?>(null); // A stop to show on the roadmap
 
   @override
   void initState() {
@@ -966,6 +967,12 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
   }
 
   /// Replaces the plans and saves them.
+  @override
+  void dispose() {
+    _jump.dispose();
+    super.dispose();
+  }
+
   void _update(List<Plan> plans) {
     setState(() => _plans = plans); // [STATE]
     widget.plans.save(plans);
@@ -1072,6 +1079,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                 actuals: actuals,
                 // What's next, and the whole path
                 roadmapSection: RoadmapSection(
+                  jump: _jump,
                   stops: roadmapOf(
                     basis,
                     ahead,
@@ -1102,7 +1110,9 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                   firstMonth: firstMonth,
                   onChanged: _update,
                   impact: impact,
+                  onMilestone: (name) => _jump.value = name,
                 ),
+                onMilestone: (name) => _jump.value = name,
                 // Does reality follow the plan?
                 trackingSection: TrackingCard(
                   tracking: _tracking,
@@ -2020,6 +2030,61 @@ class _TrackingCardState extends State<TrackingCard> {
   }
 }
 
+/// A sentence where the milestones stand out: "3-month emergency fund" is a
+/// small badge with the roadmap's shield, so it reads as something to reach.
+/// A click goes to its stop on the roadmap.
+class MilestoneText extends StatelessWidget {
+  const MilestoneText(this.text, {super.key, required this.style, this.onTap});
+
+  final String text;
+  final TextStyle? style; // Its color also tints the badge
+  final ValueChanged<String>? onTap; // Gets the milestone's name
+
+  static final _milestone = RegExp(r'\d+-month emergency fund');
+
+  @override
+  Widget build(BuildContext context) {
+    final color = style?.color ?? Theme.of(context).colorScheme.onSurface;
+    final parts = <InlineSpan>[];
+    var end = 0;
+    for (final match in _milestone.allMatches(text)) {
+      final name = match.group(0)!;
+      parts
+        ..add(TextSpan(text: text.substring(end, match.start)))
+        ..add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Tooltip(
+              message: 'See it on the roadmap',
+              child: Material(
+                color: color.withValues(alpha: 0.16), // [STYLING]
+                shape: const StadiumBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onTap == null ? null : () => onTap!(name),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(7, 2, 10, 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.shield_outlined, size: 15, color: color),
+                        const SizedBox(width: 4),
+                        Flexible(child: Text(name, style: style)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      end = match.end;
+    }
+    parts.add(TextSpan(text: text.substring(end)));
+    return Text.rich(TextSpan(style: style, children: parts));
+  }
+}
+
 /// Your plan: the plans entered, as pills to switch on and off, and what the
 /// ones switched on do to the forecast. "+ Add" starts one from a template.
 class YourPlanCard extends StatelessWidget {
@@ -2030,7 +2095,10 @@ class YourPlanCard extends StatelessWidget {
     required this.onChanged,
     this.location,
     this.impact,
+    this.onMilestone,
   });
+
+  final ValueChanged<String>? onMilestone; // A milestone in the impact
 
   final PlanImpact? impact; // Of the plans switched on; null = none is
 
@@ -2153,8 +2221,9 @@ class YourPlanCard extends StatelessWidget {
           const SizedBox(height: 12),
           const Divider(height: 1),
           const SizedBox(height: 12),
-          Text(
+          MilestoneText(
             impact.headline,
+            onTap: onMilestone,
             style: textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w700,
               color: switch (impact.tone) {
@@ -2638,11 +2707,13 @@ class ForecastCard extends StatefulWidget {
     this.goals = const [],
     this.tracking,
     this.actuals = const {},
+    this.onMilestone,
     this.planSection,
     this.trackingSection,
     this.roadmapSection,
   });
 
+  final ValueChanged<String>? onMilestone; // A milestone in the headline
   // Under the hero; it gets what the plans do over the range shown
   final Widget Function(PlanImpact? impact)? planSection;
 
@@ -2754,8 +2825,9 @@ class _ForecastCardState extends State<ForecastCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    MilestoneText(
                       forecastHeadline(shown, basis, within: within),
+                      onTap: widget.onMilestone,
                       style: textTheme.titleMedium?.copyWith(
                         color: colors.onPrimary,
                         fontWeight: FontWeight.w600,
@@ -2766,7 +2838,6 @@ class _ForecastCardState extends State<ForecastCard> {
                     Wrap(
                       spacing: 20,
                       runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         for (final (k, (value, label)) in [
                           (basis.startBalance, 'Accessible today'),
@@ -2776,9 +2847,13 @@ class _ForecastCardState extends State<ForecastCard> {
                           ),
                         ].indexed) ...[
                           if (k == 1)
-                            Icon(
-                              Icons.arrow_forward_rounded,
-                              color: colors.onPrimary.withValues(alpha: 0.7),
+                            Padding(
+                              // [LAYOUT] Level with the numbers
+                              padding: const EdgeInsets.only(top: 5),
+                              child: Icon(
+                                Icons.arrow_forward_rounded,
+                                color: colors.onPrimary.withValues(alpha: 0.7),
+                              ),
                             ),
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2802,18 +2877,21 @@ class _ForecastCardState extends State<ForecastCard> {
                                   ),
                                 ),
                               ),
+                              // Under the number it compares with
+                              if (k == 1 && withPlan != null)
+                                Text(
+                                  'Without your plan: ${formatDollars(asIs.last.balance)}',
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: colors.onPrimary.withValues(
+                                      alpha: 0.7,
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                         ],
                       ],
                     ),
-                    if (withPlan != null)
-                      Text(
-                        'Without your plan: ${formatDollars(asIs.last.balance)}',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: colors.onPrimary.withValues(alpha: 0.7),
-                        ),
-                      ),
                   ],
                 ),
               ),
@@ -3286,7 +3364,10 @@ class RoadmapSection extends StatefulWidget {
     this.contributing,
     this.matchPercent,
     this.interest = 0,
+    this.jump,
   });
+
+  final ValueNotifier<String?>? jump; // Set to a stop's name to go to it
 
   final List<RoadStop> stops;
   final double today; // Accessible today
@@ -3325,7 +3406,29 @@ class _RoadmapSectionState extends State<RoadmapSection> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    widget.jump?.addListener(_goTo);
+  }
+
+  /// Shows the stop asked for from elsewhere on the screen, and scrolls to it.
+  void _goTo() {
+    final name = widget.jump?.value;
+    if (name == null || !mounted) return;
+    widget.jump!.value = null; // Ready for the next click, even on the same
+    setState(() => _picked = name); // [STATE]
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    Scrollable.ensureVisible(
+      context,
+      alignment: 0.1, // [LAYOUT] Near the top, with some air
+      duration: Duration(milliseconds: reduce ? 0 : 450),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
   void dispose() {
+    widget.jump?.removeListener(_goTo);
     _match.dispose();
     _scroll.dispose();
     super.dispose();
