@@ -19,6 +19,9 @@ const financeTabs = [
   'Settings',
 ];
 
+/// Tabs the app uses when the Sheet has them, and does without when not.
+const optionalTabs = ['Credit'];
+
 /// Where the app looks for the CSV files:
 /// C:\Users\<you>\Documents\PersonalDev\LifeDashboard\data
 String defaultDataFolder() {
@@ -55,7 +58,7 @@ Future<FinanceSnapshot?> loadFinanceData(
   final tables = <String, List<Map<String, String>>>{};
   final missing = <String>[];
 
-  for (final tab in financeTabs) {
+  for (final tab in [...financeTabs, ...optionalTabs]) {
     // Google Sheets names downloads like "LifeDev Finance - Transactions.csv".
     // If there are several (repeated downloads), use the newest.
     final matches =
@@ -70,7 +73,7 @@ Future<FinanceSnapshot?> loadFinanceData(
         );
 
     if (matches.isEmpty) {
-      missing.add(tab);
+      if (financeTabs.contains(tab)) missing.add(tab);
       tables[tab] = [];
     } else {
       tables[tab] = tableFrom(await matches.first.readAsString());
@@ -421,6 +424,27 @@ FinanceSnapshot buildSnapshot(
         deductions: deductionsOn[date] ?? const [],
       ),
   ];
+
+  // CREDIT: the scores, oldest first
+  final creditScores = <CreditScore>[];
+  for (final r in rowsOf('Credit')) {
+    final date = parseDate(r['date'] ?? '');
+    final score = parseAmount(r['score'] ?? '');
+    if (date == null || score == null || score < 300 || score > 850) {
+      problems.add('Credit row ${r['_row']}: date or score not recognized');
+      continue;
+    }
+    creditScores.add(
+      CreditScore(
+        date: date,
+        score: score,
+        model: (r['model'] ?? '').trim(),
+        bureau: (r['bureau'] ?? '').trim(),
+        source: (r['source'] ?? '').trim(),
+      ),
+    );
+  }
+  creditScores.sort((a, b) => a.date.compareTo(b.date));
 
   // BALANCES
   final balances = <_BalanceRecord>[];
@@ -961,6 +985,7 @@ FinanceSnapshot buildSnapshot(
     netWorthHistoryDates: historyDates,
     trend: trend,
     dailyTrend: dailyTrend,
+    creditScores: creditScores,
     months: months,
     monthlyTotals: [
       for (final entry in months.entries.toList().reversed)

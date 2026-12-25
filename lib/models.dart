@@ -723,6 +723,7 @@ class FinanceSnapshot {
     this.netWorthHistoryDates = const [],
     this.trend = const [],
     this.dailyTrend = const [],
+    this.creditScores = const [],
     required this.months,
     required this.monthlyTotals,
     required this.days,
@@ -741,6 +742,7 @@ class FinanceSnapshot {
   final List<TrendPoint> trend;
   // Each of the last 92 days, ending today: for 1M and 3M
   final List<TrendPoint> dailyTrend;
+  final List<CreditScore> creditScores; // Oldest first
   final Map<DateTime, MonthDetail> months; // Actual months, newest first
   final List<PeriodTotals> monthlyTotals; // Actual months, oldest first
   final List<PeriodTotals> days; // Each day since the 1st of last month
@@ -803,7 +805,33 @@ enum Pillar {
 enum SignStatus { good, watch, act, unknown }
 
 /// What a vital sign's value is measured in.
-enum SignUnit { months, dollars, percent }
+enum SignUnit { months, dollars, percent, points }
+
+/// One credit score on a date. The model matters: lenders often use FICO,
+/// while bank apps often show VantageScore, and the two can differ.
+class CreditScore {
+  const CreditScore({
+    required this.date,
+    required this.score,
+    this.model = '',
+    this.bureau = '',
+    this.source = '',
+  });
+
+  final DateTime date;
+  final double score; // 300–850
+  final String model; // "VantageScore 3.0", "FICO 8"
+  final String bureau; // "Experian"
+  final String source; // Where it was seen: "Chase"
+
+  bool get _vantage => model.toLowerCase().contains('vantage');
+
+  /// Where the model's good range starts: VantageScore's prime or FICO's good.
+  int get goodFrom => _vantage ? 661 : 670;
+
+  /// Below this it's subprime (VantageScore) or poor (FICO).
+  int get fairFrom => _vantage ? 601 : 580;
+}
 
 /// One vital sign: its value, benchmark and status, or what it needs.
 class VitalSign {
@@ -848,6 +876,15 @@ List<VitalSign> vitalSigns(FinanceSnapshot data) {
       if (e.key.isBefore(thisMonth)) e,
   ]..sort((a, b) => b.key.compareTo(a.key));
   final last3 = complete.take(3).map((e) => e.value).toList();
+  final credit = data.creditScores.lastOrNull; // The latest one
+  final creditDetail = credit == null
+      ? ''
+      : [
+          credit.model,
+          credit.bureau,
+          '${_monthNames[credit.date.month - 1]} ${credit.date.day}, '
+              '${credit.date.year}',
+        ].where((t) => t.isNotEmpty).join(' · ');
 
   // SAVE: emergency fund = accessible money ÷ monthly essentials (the
   // median of the last 6 complete months that have essentials marked)
@@ -947,13 +984,24 @@ List<VitalSign> vitalSigns(FinanceSnapshot data) {
           'Lenders look for 36% or less; 43% is the usual limit for a mortgage.',
       needs: dti == null ? 'Needs paychecks in the last 3 months' : null,
     ),
-    const VitalSign(
+    VitalSign(
       pillar: Pillar.borrow,
       name: 'Credit score',
-      status: SignStatus.unknown,
-      benchmark: 'Prime: 670 or more',
-      explain: 'Your FICO score, from your card or bank app.',
-      needs: 'You enter it',
+      value: credit?.score,
+      unit: SignUnit.points,
+      status: credit == null
+          ? SignStatus.unknown
+          : grade(
+              credit.score,
+              good: credit.goodFrom.toDouble(),
+              watch: credit.fairFrom.toDouble(),
+            ),
+      benchmark: 'Goal ${credit?.goodFrom ?? 670} or more',
+      explain: credit == null
+          ? 'Your latest credit score, from your card or bank app.'
+          : '$creditDetail. A lender may use another model, with a '
+                'different number.',
+      needs: credit == null ? 'Add it to the Credit tab' : null,
     ),
     const VitalSign(
       pillar: Pillar.plan,

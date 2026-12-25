@@ -1,5 +1,5 @@
 // ============================================================
-// GOOGLE SHEETS SYNC: downloads the six tabs straight from the Sheet and
+// GOOGLE SHEETS SYNC: downloads the tabs straight from the Sheet and
 // saves them as CSV files in the data folder, where the data layer already
 // reads them. Refresh (↻) does it; no more manual downloads.
 // ============================================================
@@ -68,13 +68,20 @@ Future<SyncResult?> syncFromGoogleSheets(String folder) async {
     );
     client = await clientViaServiceAccount(credentials, [_readOnlyScope]);
 
-    // One request for all six tabs: each range is a whole tab.
-    final uri = Uri.https(
+    // One request for all the tabs: each range is a whole tab.
+    Uri uriFor(List<String> tabs) => Uri.https(
       'sheets.googleapis.com',
       '/v4/spreadsheets/$sheetId/values:batchGet',
-      {'ranges': financeTabs, 'valueRenderOption': 'FORMATTED_VALUE'},
+      {'ranges': tabs, 'valueRenderOption': 'FORMATTED_VALUE'},
     );
-    final response = await client.get(uri).timeout(const Duration(seconds: 20));
+    const wait = Duration(seconds: 20);
+    var tabs = [...financeTabs, ...optionalTabs];
+    var response = await client.get(uriFor(tabs)).timeout(wait);
+    if (response.statusCode == 400) {
+      // A Sheet without the optional tabs: ask for the main ones only
+      tabs = financeTabs;
+      response = await client.get(uriFor(tabs)).timeout(wait);
+    }
     if (response.statusCode != 200) {
       return SyncResult(
         'Google Sheets sync failed: ${_reasonFrom(response.body)} '
@@ -85,14 +92,14 @@ Future<SyncResult?> syncFromGoogleSheets(String folder) async {
 
     final body = jsonDecode(response.body) as Map<String, dynamic>;
     final ranges = body['valueRanges'] as List<dynamic>;
-    for (var i = 0; i < financeTabs.length; i++) {
+    for (var i = 0; i < tabs.length; i++) {
       final range = ranges[i] as Map<String, dynamic>;
       final rows = [
         for (final row in (range['values'] as List<dynamic>? ?? const []))
           [for (final cell in row as List<dynamic>) '$cell'],
       ];
       // The same name Google Sheets gives a download, so it replaces it.
-      final file = File('$folder${sep}LifeDevData - ${financeTabs[i]}.csv');
+      final file = File('$folder${sep}LifeDevData - ${tabs[i]}.csv');
       await file.writeAsString(csvFrom(rows));
     }
     return SyncResult(

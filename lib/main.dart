@@ -6639,6 +6639,7 @@ class VitalSignTile extends StatelessWidget {
       '${v.toStringAsFixed(1)} ${v.toStringAsFixed(1) == '1.0' ? 'month' : 'months'}',
     (final v?, SignUnit.dollars) => formatDollars(v),
     (final v?, SignUnit.percent) => formatPercent(v),
+    (final v?, SignUnit.points) => v.toStringAsFixed(0),
   };
 
   @override

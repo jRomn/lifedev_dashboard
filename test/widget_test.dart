@@ -1060,7 +1060,7 @@ void main() {
     // What can't be measured yet says what it needs
     expect(named('Retirement on track').status, SignStatus.unknown);
     expect(named('Retirement on track').needs, 'Needs your age');
-    expect(named('Credit score').needs, 'You enter it');
+    expect(named('Credit score').needs, 'Add it to the Credit tab');
 
     // How values read
     String read(double? v, SignUnit u) => VitalSignTile.format(
@@ -1078,6 +1078,7 @@ void main() {
     expect(read(119.58, SignUnit.dollars), '\$119.58');
     expect(read(12.44, SignUnit.percent), '12.4%');
     expect(read(null, SignUnit.percent), '—');
+    expect(read(746, SignUnit.points), '746');
   });
 
   test('Health status: level, verdict, and a score only from 6 signs', () {
@@ -1979,6 +1980,41 @@ void main() {
     expect(table.length, 2);
     expect(table[1]['description'], 'Whole Foods, "big" shop');
     expect(table[0]['amount'], '78.95');
+  });
+
+  test('Credit scores: the latest one, against its own model', () {
+    VitalSign scoreFrom(String rows) => vitalSigns(
+      buildSnapshot({
+        'Paychecks': tableFrom(
+          'Pay date,Item,Group,Amount\n2026-12-10,Gross pay,gross,5653.85\n',
+        ),
+        'Credit': tableFrom('Date,Score,Model,Bureau,Source\n$rows'),
+      }, today: DateTime(2026, 12, 25)),
+    ).firstWhere((s) => s.name == 'Credit score');
+
+    // Out of order in the tab: the newest date counts
+    final now = scoreFrom(
+      '2026-12-22,746,VantageScore 3.0,Experian,Chase\n'
+      '2026-06-22,650,VantageScore 3.0,Experian,Chase\n',
+    );
+    expect(now.value, 746);
+    expect(now.status, SignStatus.good);
+    expect(now.benchmark, 'Goal 661 or more');
+    expect(
+      now.explain,
+      startsWith('VantageScore 3.0 · Experian · December 22, 2026.'),
+    );
+    // 665 is prime for VantageScore, and only fair for FICO
+    expect(
+      scoreFrom('2026-12-22,665,VantageScore 3.0,Experian,Chase').status,
+      SignStatus.good,
+    );
+    expect(
+      scoreFrom('2026-12-22,665,FICO 8,Experian,Bank').status,
+      SignStatus.watch,
+    );
+    // Not a score: skipped
+    expect(scoreFrom('2026-12-22,7460,FICO 8,,').status, SignStatus.unknown);
   });
 
   test('A line listed twice on one paycheck is flagged', () {
