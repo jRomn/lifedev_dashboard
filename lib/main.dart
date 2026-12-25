@@ -1095,6 +1095,14 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                   firstMonth: firstMonth,
                   onGoalsChanged: _updateGoals,
                 ),
+                // What the user is considering, and what it would do
+                planSection: (impact) => YourPlanCard(
+                  location: widget.plans.location,
+                  plans: _plans,
+                  firstMonth: firstMonth,
+                  onChanged: _update,
+                  impact: impact,
+                ),
                 // Does reality follow the plan?
                 trackingSection: TrackingCard(
                   tracking: _tracking,
@@ -1120,17 +1128,6 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                   ),
                   onStop: () => _track(null),
                 ),
-              ),
-            ),
-            const SizedBox(height: 24),
-
-            // YOUR PLAN: what the user enters
-            AppCard(
-              child: YourPlanCard(
-                location: widget.plans.location,
-                plans: _plans,
-                firstMonth: firstMonth,
-                onChanged: _update,
               ),
             ),
           ],
@@ -2023,9 +2020,8 @@ class _TrackingCardState extends State<TrackingCard> {
   }
 }
 
-/// Your plan: the plans entered, each a row with a switch (counted in the
-/// forecast or not) and a menu to edit or delete it. "+ Add" starts one
-/// from a template.
+/// Your plan: the plans entered, as pills to switch on and off, and what the
+/// ones switched on do to the forecast. "+ Add" starts one from a template.
 class YourPlanCard extends StatelessWidget {
   const YourPlanCard({
     super.key,
@@ -2033,7 +2029,10 @@ class YourPlanCard extends StatelessWidget {
     required this.firstMonth,
     required this.onChanged,
     this.location,
+    this.impact,
   });
+
+  final PlanImpact? impact; // Of the plans switched on; null = none is
 
   final String? location; // Where plans are saved; null = not saved
   final List<Plan> plans;
@@ -2122,102 +2121,164 @@ class YourPlanCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // THE HEADER: title | + Add
+        // THE STRIP: title | the plans as pills | + Add
         Row(
           children: [
             const CardTitle('Your plan'),
-            const Spacer(),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (i, p) in plans.indexed) _pill(context, i, p),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
             AddPlanMenu(onPick: (kind) => _edit(context, kind)),
           ],
         ),
-        const SizedBox(height: 8),
 
-        // EMPTY: an invitation, with the templates as chips
-        if (plans.isEmpty) ...[
-          Text(
-            'Add a plan to see what it would do to your future: a degree, a '
-            'home, a car, a change in rent, or a one-time cost.',
-            style: muted,
-          ),
+        // THE IMPACT: the answer, then its numbers
+        if (impact case final impact?) ...[
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final kind in PlanKind.values)
-                ActionChip(
-                  tooltip: kind.description,
-                  avatar: Icon(iconOf(kind), size: 18),
-                  label: Text(kind.label),
-                  onPressed: () => _edit(context, kind),
-                ),
-            ],
-          ),
-        ],
-
-        // THE PLANS: one row each
-        for (final (i, p) in plans.indexed) ...[
-          if (i > 0) const Divider(height: 1),
-          // [LAYOUT] The same row as the goals: spacing, corners, text
-          ListTile(
-            dense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-            horizontalTitleGap: 12,
-            minVerticalPadding: 12,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+          const Divider(height: 1),
+          const SizedBox(height: 12),
+          Text(
+            impact.headline,
+            style: textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: switch (impact.tone) {
+                ImpactTone.good => palette.good,
+                ImpactTone.neutral => colors.onSurface,
+                ImpactTone.watch => palette.watch,
+                ImpactTone.bad => palette.bad,
+              },
             ),
-            leading: Icon(iconOf(p.kind), size: 20),
-            title: Text(p.name, style: textTheme.titleSmall),
-            subtitle: Text(summaryOf(p), style: muted),
-            onTap: () => _edit(context, p.kind, index: i),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
+          ),
+          if (impact.facts(formatDollars) case final facts
+              when facts.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 40,
+              runSpacing: 8,
               children: [
-                Tooltip(
-                  message: p.on ? 'Counted in the forecast' : 'Not counted',
-                  child: Switch(
-                    value: p.on,
-                    onChanged: (on) => onChanged([
-                      for (final (k, q) in plans.indexed)
-                        k == i ? q.copyWith(on: on) : q,
-                    ]),
+                for (final (label, value) in facts)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(label, style: muted),
+                      Text(
+                        value,
+                        style: textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                PopupMenuButton<String>(
-                  tooltip: 'More',
-                  onSelected: (action) => action == 'edit'
-                      ? _edit(context, p.kind, index: i)
-                      : onChanged([
-                          for (final (k, q) in plans.indexed)
-                            if (k != i) q,
-                        ]),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'edit', child: Text('Edit')),
-                    PopupMenuItem(value: 'delete', child: Text('Delete')),
-                  ],
-                ),
               ],
             ),
-          ),
+          ],
         ],
 
         // Sample data: nothing is saved
-        if (location == null) ...[
-          const SizedBox(height: 12),
+        if (location == null && plans.isNotEmpty) ...[
+          const SizedBox(height: 8),
           Text(
             'Sample data: plans are kept until the app closes.',
             style: muted,
           ),
         ],
       ],
+    );
+  }
+
+  /// One plan: a click counts it or not; its menu edits or deletes it.
+  Widget _pill(BuildContext context, int i, Plan p) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final color = p.on ? colors.primary : colors.onSurfaceVariant;
+
+    return Material(
+      color: p.on
+          ? colors.primary.withValues(alpha: 0.12) // [STYLING] On: brand tint
+          : colors.surfaceContainerLowest,
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: p.on ? Colors.transparent : colors.outlineVariant,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Tooltip(
+            message: summaryOf(p),
+            child: Semantics(
+              button: true,
+              toggled: p.on,
+              child: InkWell(
+                key: ValueKey('plan-pill-$i'),
+                onTap: () => onChanged([
+                  for (final (k, q) in plans.indexed)
+                    k == i ? q.copyWith(on: !q.on) : q,
+                ]),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 7, 6, 7),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(iconOf(p.kind), size: 18, color: color),
+                      const SizedBox(width: 6),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 260),
+                        child: Text(
+                          p.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.labelLarge?.copyWith(color: color),
+                        ),
+                      ),
+                      if (p.on) ...[
+                        const SizedBox(width: 6),
+                        Icon(Icons.check_rounded, size: 16, color: color),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            onSelected: (action) => action == 'edit'
+                ? _edit(context, p.kind, index: i)
+                : onChanged([
+                    for (final (k, q) in plans.indexed)
+                      if (k != i) q,
+                  ]),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'edit', child: Text('Edit')),
+              PopupMenuItem(value: 'delete', child: Text('Delete')),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(2, 7, 8, 7),
+              child: Icon(Icons.more_vert, size: 18, color: color),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -2560,7 +2621,8 @@ enum ForecastRange {
 }
 
 /// The Forecast card, answer first. From the top: the hero ("At this pace
-/// you'll …" with the outlook pill), the tracking section, the chart with
+/// you'll …" with the outlook pill), Your plan and its impact, the tracking
+/// section, the chart with
 /// the Drivers panel beside it, and the roadmap.
 class ForecastCard extends StatefulWidget {
   const ForecastCard({
@@ -2576,9 +2638,13 @@ class ForecastCard extends StatefulWidget {
     this.goals = const [],
     this.tracking,
     this.actuals = const {},
+    this.planSection,
     this.trackingSection,
     this.roadmapSection,
   });
+
+  // Under the hero; it gets what the plans do over the range shown
+  final Widget Function(PlanImpact? impact)? planSection;
 
   final Tracking? tracking; // The plan being tracked, on the chart
   final Map<DateTime, double> actuals; // Month → Accessible at its end
@@ -2634,6 +2700,9 @@ class _ForecastCardState extends State<ForecastCard> {
         : forecast(basis, plan: widget.plan, months: _range.months);
     final shown = withPlan ?? asIs;
     final summary = ForecastSummary.of(shown);
+    final impact = withPlan == null
+        ? null
+        : PlanImpact.of(basis, widget.plan, months: _range.months);
     final within = switch (_range) {
       ForecastRange.oneYear => 'the next year',
       ForecastRange.twoYears => 'the next 2 years',
@@ -2798,8 +2867,12 @@ class _ForecastCardState extends State<ForecastCard> {
             ],
           ),
         ),
-        // THE TRACKING: a soft strip of its own
-        if (widget.trackingSection case final section?) ...[
+        // YOUR PLAN, THEN THE TRACKING: try it, then commit to it. A soft
+        // strip each.
+        for (final section in [
+          ?widget.planSection?.call(impact),
+          ?widget.trackingSection,
+        ]) ...[
           const SizedBox(height: 12),
           Material(
             color: colors.surfaceContainerLow, // [STYLING]
@@ -2823,6 +2896,7 @@ class _ForecastCardState extends State<ForecastCard> {
                     basis: basis,
                     asIs: asIs,
                     withPlan: withPlan,
+                    impact: impact,
                     events: widget.events,
                     goals: widget.goals,
                     lowest: summary.lowest,
@@ -3948,6 +4022,7 @@ class ForecastChart extends StatefulWidget {
     required this.basis,
     required this.asIs,
     this.withPlan,
+    this.impact,
     required this.lowest,
     this.threeMonths,
     this.sixMonths,
@@ -3966,6 +4041,7 @@ class ForecastChart extends StatefulWidget {
   final ForecastBasis basis;
   final List<ForecastMonth> asIs;
   final List<ForecastMonth>? withPlan;
+  final PlanImpact? impact; // A drop is shaded and named
   final ForecastMonth lowest;
   final DateTime? threeMonths, sixMonths;
   final Map<DateTime, double> actuals; // Month → Accessible at its end
@@ -4073,6 +4149,7 @@ class _ForecastChartState extends State<ForecastChart> {
             indexOf(widget.lowest.month),
             indexOf(widget.threeMonths),
             indexOf(widget.sixMonths),
+            indexOf(widget.impact?.drop),
           }
           ..remove(-1)
           ..remove(0);
@@ -4119,12 +4196,43 @@ class _ForecastChartState extends State<ForecastChart> {
     }
 
     // An invisible line: the crosshair follows it, and the gap fills between
-    LineChartBarData unseen(Map<int, double> v) => LineChartBarData(
-      spots: spotsOf(v),
+    LineChartBarData unseenSpots(List<FlSpot> spots) => LineChartBarData(
+      spots: spots,
       color: Colors.transparent,
       barWidth: 0,
       dotData: const FlDotData(show: false),
     );
+    LineChartBarData unseen(Map<int, double> v) => unseenSpots(spotsOf(v));
+
+    // The drops the plan causes: the area between the level and the line,
+    // from where the line crosses it down to where it crosses back
+    final level = widget.impact?.level;
+    final floor = level == null ? 0.0 : basis.essentials * level;
+    final dropColor = level != null && level <= 1 ? palette.bad : palette.watch;
+    bool under(int i) =>
+        level != null &&
+        ahead[i]! < floor &&
+        (withoutPlan?[i] ?? ahead[i]!) >= floor;
+    // Where the line between months i and i + 1 meets the level
+    double crossing(int i) =>
+        i + (ahead[i]! - floor) / (ahead[i]! - ahead[i + 1]!);
+    final drops = <List<FlSpot>>[];
+    for (var i = 1; i <= last; i++) {
+      if (!under(i)) continue;
+      final area = [
+        if (ahead[i - 1]! >= floor) FlSpot(crossing(i - 1), floor),
+      ];
+      while (i <= last && under(i)) {
+        area.add(FlSpot(i.toDouble(), ahead[i]!));
+        i++;
+      }
+      if (i <= last && ahead[i]! >= floor) {
+        area.add(FlSpot(crossing(i - 1), floor));
+      }
+      if (area.length > 1) drops.add(area);
+    }
+    if (!on(ForecastLine.forecast)) drops.clear();
+    final firstDrop = 1 + (showGap ? 2 : 0); // Their place among the lines
 
     final track = <int, double>{};
     for (var i = first; i <= last; i++) {
@@ -4233,7 +4341,7 @@ class _ForecastChartState extends State<ForecastChart> {
       );
     }
 
-    /// Names for the marks: goals first, then the milestones. Each goes
+    /// Names for the marks: a drop, the goals, then the milestones. Each goes
     /// above or below its mark; one that would cover another is left to the
     /// value card. [size] is the whole chart's, scales included.
     List<Widget> markLabels(Size size) {
@@ -4243,6 +4351,17 @@ class _ForecastChartState extends State<ForecastChart> {
       double yOf(double v) => (maxY - v) / (maxY - minY) * plotHeight;
 
       final names = <(int, double, String, Color, bool)>[
+        if (on(ForecastLine.forecast) && level != null)
+          if (indexOf(widget.impact?.drop) case final i when i > 0)
+            (
+              i,
+              ahead[i]!,
+              level == 0
+                  ? 'Out of money'
+                  : 'Below $level ${level == 1 ? 'month' : 'months'}',
+              dropColor,
+              true,
+            ),
         for (final (i, g) in flags)
           (
             i,
@@ -4463,12 +4582,22 @@ class _ForecastChartState extends State<ForecastChart> {
                         toIndex: 2,
                         color: gapColor.withValues(alpha: 0.16),
                       ),
+                    for (var k = 0; k < drops.length; k++)
+                      BetweenBarsData(
+                        fromIndex: firstDrop + 2 * k,
+                        toIndex: firstDrop + 2 * k + 1,
+                        color: dropColor.withValues(alpha: 0.28),
+                      ),
                   ],
                   lineBarsData: [
                     trackBar, // First: the crosshair counts on it
                     if (showGap) ...[
                       unseen({for (final i in judged) i: actual[i]!}),
                       unseen({for (final i in judged) i: tracked[i]!}),
+                    ],
+                    for (final area in drops) ...[
+                      unseenSpots([for (final p in area) FlSpot(p.x, floor)]),
+                      unseenSpots(area),
                     ],
                     if (withoutPlan != null)
                       bar(ForecastLine.withoutPlan, withoutPlan, width: 1.8),

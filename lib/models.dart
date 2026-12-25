@@ -2194,6 +2194,219 @@ List<Goal> suggestedGoals(List<Goal> goals, double essentials, DateTime today) {
   ];
 }
 
+/// How a change reads: good news, worth a look, or trouble.
+enum ImpactTone { good, neutral, watch, bad }
+
+/// What the plans switched on do to the forecast, in words and numbers: the
+/// same months with and without them, side by side.
+class PlanImpact {
+  const PlanImpact._({
+    required this.months,
+    required this.lowest,
+    required this.end,
+    required this.change,
+    this.level,
+    this.drop,
+    this.back,
+    this.next,
+    this.toAvoid = 0,
+    this.fund,
+    this.fundBefore,
+    this.fundAfter,
+    this.starts,
+  });
+
+  /// Compares over [months] (the chart's range), and looks 5 years ahead for
+  /// what comes after it.
+  factory PlanImpact.of(
+    ForecastBasis basis,
+    List<PlanItem> plan, {
+    required int months,
+  }) {
+    final horizon = math.max(months, 60);
+    final without = forecast(basis, months: horizon);
+    final after = forecast(basis, plan: plan, months: horizon);
+    final essentials = basis.essentials;
+
+    // The first month it changes anything
+    var first = 0;
+    while (first < horizon &&
+        (after[first].balance - without[first].balance).abs() < 0.005) {
+      first++;
+    }
+    if (first >= months) {
+      return PlanImpact._(
+        months: months,
+        lowest: after[months - 1],
+        end: after[months - 1].month,
+        change: 0,
+        starts: first < horizon ? after[first].month : null,
+      );
+    }
+
+    final lowest = after
+        .sublist(first, months)
+        .reduce((a, b) => b.balance < a.balance ? b : a);
+    final end = after[months - 1].month;
+    final change = after[months - 1].balance - without[months - 1].balance;
+
+    // THE DROP: falling below money already reached, because of the plan.
+    // The most serious one first: zero, then 1, 3 and 6 months.
+    for (final level in [0, if (essentials > 0) ...[1, 3, 6]]) {
+      final floor = essentials * level;
+      bool under(int i) =>
+          after[i].balance < floor && without[i].balance >= floor;
+      bool falls(int i) =>
+          under(i) &&
+          (i == 0 ? basis.startBalance : after[i - 1].balance) >= floor;
+      int? firstFall(int from, int to) {
+        for (var i = from; i < to; i++) {
+          if (falls(i)) return i;
+        }
+        return null;
+      }
+
+      final drop = firstFall(first, months);
+      if (drop == null) continue;
+      var back = drop;
+      while (back < horizon && after[back].balance < floor) {
+        back++;
+      }
+      final next = back < horizon ? firstFall(back, horizon) : null;
+      // The same amount every month from now, enough for every low month
+      var toAvoid = 0.0;
+      for (var i = drop; i < months; i++) {
+        if (under(i)) {
+          toAvoid = math.max(toAvoid, (floor - after[i].balance) / (i + 1));
+        }
+      }
+      return PlanImpact._(
+        months: months,
+        lowest: lowest,
+        end: end,
+        change: change,
+        level: level,
+        drop: after[drop].month,
+        back: back < horizon ? after[back].month : null,
+        next: next == null ? null : after[next].month,
+        toAvoid: toAvoid,
+      );
+    }
+
+    // NO DROP: does the next step of the emergency fund move?
+    DateTime? reached(List<ForecastMonth> f, double amount) =>
+        f.where((m) => m.balance >= amount).firstOrNull?.month;
+    if (essentials > 0) {
+      for (final n in const [1, 3, 6]) {
+        final amount = essentials * n;
+        if (basis.startBalance >= amount) continue;
+        final before = reached(without, amount), later = reached(after, amount);
+        if (before == later) continue;
+        return PlanImpact._(
+          months: months,
+          lowest: lowest,
+          end: end,
+          change: change,
+          fund: n,
+          fundBefore: before,
+          fundAfter: later,
+        );
+      }
+    }
+    return PlanImpact._(
+      months: months,
+      lowest: lowest,
+      end: end,
+      change: change,
+    );
+  }
+
+  final int months; // The range compared
+  final ForecastMonth lowest; // The tightest month once it starts
+  final DateTime end; // The range's last month
+  final double change; // At the end: with − without
+  final int? level; // Drops below this many months of essentials; 0 = zero
+  final DateTime? drop, back; // The first drop, and the recovery
+  final DateTime? next; // The drop after that one
+  final double toAvoid; // More a month, from now, to never drop in the range
+  final int? fund; // Without a drop: the emergency fund step that moves
+  final DateTime? fundBefore, fundAfter; // Null = not within 5 years
+  final DateTime? starts; // It starts after the range
+
+  static String _month(DateTime m) =>
+      '${_monthNames[m.month - 1].substring(0, 3)} ${m.year}';
+
+  ImpactTone get tone {
+    if (level case final l?) return l <= 1 ? ImpactTone.bad : ImpactTone.watch;
+    if (fund != null) {
+      if (fundAfter == null) return ImpactTone.watch;
+      return fundBefore == null || fundAfter!.isBefore(fundBefore!)
+          ? ImpactTone.good
+          : ImpactTone.watch;
+    }
+    return change > 0 ? ImpactTone.good : ImpactTone.neutral;
+  }
+
+  /// The answer in one line.
+  String get headline {
+    if (drop case final month?) {
+      return level == 0
+          ? 'Runs out of money in ${_month(month)}'
+          : 'Drops below your $level-month emergency fund in ${_month(month)}';
+    }
+    if (fund case final n?) {
+      if (fundAfter == null) {
+        return 'Your $n-month emergency fund isn\'t reached within 5 years';
+      }
+      if (fundBefore == null) {
+        return 'Reaches your $n-month emergency fund in ${_month(fundAfter!)}';
+      }
+      final moved =
+          (fundAfter!.year - fundBefore!.year) * 12 +
+          fundAfter!.month -
+          fundBefore!.month;
+      return 'Your $n-month emergency fund comes ${moved.abs()} '
+          '${moved.abs() == 1 ? 'month' : 'months'} '
+          '${moved > 0 ? 'later' : 'sooner'}';
+    }
+    if (starts case final month?) return 'Starts in ${_month(month)}';
+    if (change == 0) return 'No change in this range';
+    return change > 0
+        ? 'Adds to your Accessible money'
+        : 'Your emergency fund stays on schedule';
+  }
+
+  /// The numbers behind it: (label, value), written with [money].
+  List<(String, String)> facts(String Function(double) money) {
+    if (change == 0 && drop == null && fund == null) return const [];
+    return [
+      (
+        'Lowest point',
+        '${lowest.balance < 0 ? '−' : ''}${money(lowest.balance.abs())}'
+            '${lowest.monthsCovered == null || lowest.balance < 0 ? '' : ' · ${lowest.monthsCovered!.toStringAsFixed(1)} months'}',
+      ),
+      if (drop != null)
+        (
+          level == 0
+              ? 'Back above zero'
+              : 'Back above $level ${level == 1 ? 'month' : 'months'}',
+          back == null ? 'Not within 5 years' : _month(back!),
+        ),
+      if (next != null) ('Next drop', _month(next!)),
+      if (fund != null && fundBefore != null && fundAfter != null)
+        (
+          '$fund-month fund',
+          '${_month(fundBefore!)} → ${_month(fundAfter!)}',
+        ),
+      (
+        'By ${_month(end)}',
+        '${change < 0 ? '−' : '+'}${money(change.abs())}',
+      ),
+      if (toAvoid > 0) ('To avoid the drop', '+${money(toAvoid)} /mo'),
+    ];
+  }
+}
+
 /// The stages of the roadmap, in order. The order is the usual one in
 /// financial planning; the names are ours.
 enum RoadStage {

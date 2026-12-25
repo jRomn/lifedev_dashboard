@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart'
     show ColoredBox, SingleChildScrollView, ValueKey;
 import 'package:material_ui/material_ui.dart'
-    show ActionChip, ChoiceChip, DropdownButton, FilledButton, MaterialApp, MenuItemButton, Scaffold, SegmentedButton, Switch, TextButton;
+    show ChoiceChip, DropdownButton, FilledButton, MaterialApp, MenuItemButton, Scaffold, SegmentedButton, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -326,7 +326,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('\$2,500.00'), findsOneWidget);
     expect(find.textContaining('Your number · data says'), findsOneWidget);
-    expect(find.textContaining('kept until the app closes'), findsOneWidget);
 
     // Goals: one place for them, empty to start
     expect(find.text('Goals'), findsOneWidget);
@@ -536,15 +535,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(lineOf(palette.plan, dashed: false)!.show, isFalse);
 
-    // Your plan: empty, with the templates as chips
+    // Your plan: a strip under the hero, above the tracking and the chart
     expect(find.text('Your plan'), findsOneWidget);
-    expect(find.text('Next month in detail'), findsNothing);
     expect(
-      find.descendant(
-        of: find.byType(YourPlanCard),
-        matching: find.byType(ActionChip),
-      ),
-      findsNWidgets(6), // The templates
+      tester.getTopLeft(find.byType(YourPlanCard)).dy,
+      lessThan(tester.getTopLeft(find.byType(TrackingCard)).dy),
     );
     expect(find.textContaining('with your plan'), findsNothing);
 
@@ -573,10 +568,9 @@ void main() {
     expect(PlanKind.parse('Monthly change'), PlanKind.monthly);
     expect(PlanKind.parse('One-time'), PlanKind.oneTime);
 
-    final chip = find.widgetWithText(ActionChip, 'Recurring expense');
-    await tester.ensureVisible(chip);
+    await tester.tap(addPlan);
     await tester.pumpAndSettle();
-    await tester.tap(chip);
+    await tester.tap(find.widgetWithText(MenuItemButton, 'Recurring expense'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('plan-name')), 'Cuts');
     await tester.enterText(find.byKey(const ValueKey('plan-amount')), '700');
@@ -585,20 +579,146 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
-    // A row with its switch, and the forecast's second line
-    expect(find.text('Cuts'), findsOneWidget);
-    expect(find.textContaining('Saves \$700.00 a month'), findsOneWidget);
-    final planSwitchOn = find.descendant(
-      of: find.byType(YourPlanCard),
-      matching: find.byType(Switch),
+    // A pill, its impact in words, and the forecast's second line
+    final pill = find.byKey(const ValueKey('plan-pill-0'));
+    expect(
+      find.descendant(of: pill, matching: find.text('Cuts')),
+      findsOneWidget,
     );
-    expect(planSwitchOn, findsOneWidget);
+    expect(
+      find.byTooltip(RegExp(r'Saves \$700\.00 a month')),
+      findsOneWidget,
+    );
+    expect(find.text('Adds to your Accessible money'), findsOneWidget);
+    expect(find.text('Lowest point'), findsOneWidget);
     expect(find.textContaining('with your plan'), findsOneWidget); // Headline
+    expect(find.textContaining('Without your plan: '), findsOneWidget);
+    expect(find.textContaining('kept until the app closes'), findsOneWidget);
 
-    // Switched off: not counted
-    await tester.tap(planSwitchOn);
+    // Switched off with a click: not counted, no impact
+    await tester.ensureVisible(pill);
+    await tester.pumpAndSettle();
+    await tester.tap(pill);
     await tester.pumpAndSettle();
     expect(find.textContaining('with your plan'), findsNothing);
+    expect(find.text('Lowest point'), findsNothing);
+  });
+
+  testWidgets('A plan that causes a drop: shaded and named on the chart', (
+    tester,
+  ) async {
+    final basis = ForecastBasis(
+      start: DateTime(2026, 12, 24),
+      startBalance: 13000,
+      netPay: 3000,
+      lastPayDate: DateTime(2026, 12, 24),
+      essentials: 4000,
+      otherSpending: 1000, // +1,000 in a 2-paycheck month
+    );
+    final plan = Plan(
+      name: 'Trip',
+      kind: PlanKind.oneTime,
+      start: DateTime(2027, 3),
+      values: {'amount': 5000},
+    ).items;
+    final withPlan = forecast(basis, plan: plan);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ForecastChart(
+            basis: basis,
+            asIs: forecast(basis),
+            withPlan: withPlan,
+            impact: PlanImpact.of(basis, plan, months: 12),
+            lowest: ForecastSummary.of(withPlan).lowest,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Below 3 months'), findsOneWidget);
+    final data = tester.widget<LineChart>(find.byType(LineChart)).data;
+    // February 15,000 → March 11,000: crosses 12,000 three quarters in.
+    // April (3 paychecks) 15,000: back above it a quarter in.
+    final area = data.lineBarsData[data.betweenBarsData.single.toIndex].spots;
+    expect(area.first.x, closeTo(2.75, 0.0001));
+    expect(area[1].y, 11000);
+    expect(area.last.x, closeTo(3.25, 0.0001));
+  });
+
+  test('Plan impact: a drop, a delay, good news, or nothing yet', () {
+    ForecastBasis from(double balance) => ForecastBasis(
+      start: DateTime(2026, 12, 24),
+      startBalance: balance,
+      netPay: 3000,
+      lastPayDate: DateTime(2026, 12, 24),
+      essentials: 4000,
+      otherSpending: 1000, // +1,000 a month; +4,000 in April and September
+    );
+    List<PlanItem> once(double amount, DateTime when) => Plan(
+      name: 'x',
+      kind: PlanKind.oneTime,
+      start: when,
+      values: {'amount': amount},
+    ).items;
+    String money(double v) => v.toStringAsFixed(0);
+
+    // A DROP: February 15,000 → March 11,000, below 12,000; April 15,000
+    final drop = PlanImpact.of(
+      from(13000),
+      once(5000, DateTime(2027, 3)),
+      months: 12,
+    );
+    expect(drop.headline, 'Drops below your 3-month emergency fund in Mar 2027');
+    expect(drop.tone, ImpactTone.watch);
+    expect(drop.back, DateTime(2027, 4));
+    expect(drop.toAvoid, closeTo(1000 / 3, 0.001)); // Over three months
+    expect(drop.facts(money), [
+      ('Lowest point', '11000 · 2.8 months'),
+      ('Back above 3 months', 'Apr 2027'),
+      ('By Dec 2027', '−5000'),
+      ('To avoid the drop', '+333 /mo'),
+    ]);
+
+    // Worse: below zero comes first
+    final broke = PlanImpact.of(
+      from(13000),
+      once(30000, DateTime(2027, 3)),
+      months: 12,
+    );
+    expect(broke.headline, 'Runs out of money in Mar 2027');
+    expect(broke.tone, ImpactTone.bad);
+
+    // A DELAY: 9,000 reaches 12,000 in March; 2,000 less, in April
+    final later = PlanImpact.of(
+      from(9000),
+      once(2000, DateTime(2027, 1)),
+      months: 12,
+    );
+    expect(
+      later.headline,
+      'Your 3-month emergency fund comes 1 month later',
+    );
+    // And money in brings it closer: January
+    final sooner = PlanImpact.of(
+      from(9000),
+      once(-2000, DateTime(2027, 1)),
+      months: 12,
+    );
+    expect(
+      sooner.headline,
+      'Your 3-month emergency fund comes 2 months sooner',
+    );
+    expect(sooner.tone, ImpactTone.good);
+
+    // It starts after the range on screen
+    final future = PlanImpact.of(
+      from(13000),
+      once(5000, DateTime(2028, 6)),
+      months: 12,
+    );
+    expect(future.headline, 'Starts in Jun 2028');
+    expect(future.facts(money), isEmpty);
   });
 
   test('Plans: items by template, and saved as CSV', () {
