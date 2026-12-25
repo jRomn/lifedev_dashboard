@@ -191,6 +191,18 @@ void main() {
     // Vital signs: four pillars, eight tiles
     expect(find.text('Vital signs'), findsOneWidget);
     expect(find.byType(VitalSignTile), findsNWidgets(8));
+    // Their lights: on when measured, off when not
+    for (final tile in tester.widgetList<VitalSignTile>(
+      find.byType(VitalSignTile),
+    )) {
+      final light = tester.widget<StatusLight>(
+        find.descendant(
+          of: find.byWidget(tile),
+          matching: find.byType(StatusLight),
+        ),
+      );
+      expect(light.on, tile.sign.status != SignStatus.unknown);
+    }
     for (final pillar in ['Spend', 'Save', 'Borrow', 'Plan']) {
       expect(find.text(pillar), findsOneWidget);
     }

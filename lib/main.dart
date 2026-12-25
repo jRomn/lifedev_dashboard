@@ -164,6 +164,10 @@ class AppColors {
     );
   }
 
+  /// A meaning's color as a light that's on: the same hue, bright and pure.
+  static Color lit(Color color) =>
+      HSLColor.fromColor(color).withSaturation(0.85).withLightness(0.48).toColor();
+
   final Color income, expense, spent, savings, available, deficit, balance;
   final Color good, bad, watch;
   final Color cash, hsa, retirement, otherAsset; // Asset groups
@@ -6509,7 +6513,66 @@ class HealthBadge extends StatelessWidget {
   }
 }
 
-/// A status dot that breathes slowly when the screen opens: three soft
+/// A status light, like an LED: a bright core with a small reflection and a
+/// glow around it. Off = a flat gray dot, for what isn't measured yet.
+class StatusLight extends StatelessWidget {
+  const StatusLight({
+    super.key,
+    required this.color,
+    this.on = true,
+    this.size = 9,
+    this.pulse = 1,
+  });
+
+  final Color color; // The status color; it's brightened when on
+  final bool on;
+  final double size;
+  final double pulse; // 0 → 1: a halo that grows and fades; 1 = still
+
+  @override
+  Widget build(BuildContext context) {
+    final core = on ? AppColors.lit(color) : color;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: on ? null : core,
+        gradient: on
+            ? RadialGradient(
+                // [STYLING] The reflection, up and to the left
+                center: const Alignment(-0.35, -0.4),
+                radius: 0.9,
+                colors: [
+                  Color.lerp(core, Colors.white, 0.7)!,
+                  core,
+                  Color.lerp(core, Colors.black, 0.12)!,
+                ],
+                stops: const [0, 0.5, 1],
+              )
+            : null,
+        boxShadow: [
+          if (on) ...[
+            // [STYLING] The glow: tight and strong, then wide and faint
+            BoxShadow(color: core.withValues(alpha: 0.55), blurRadius: 5),
+            BoxShadow(
+              color: core.withValues(alpha: 0.3),
+              blurRadius: 10,
+              spreadRadius: 1,
+            ),
+            if (pulse < 1)
+              BoxShadow(
+                color: core.withValues(alpha: 0.4 * (1 - pulse)),
+                spreadRadius: 7 * pulse,
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A status light that breathes slowly when the screen opens: three soft
 /// pulses (under 5 seconds, as accessibility guidelines ask), then still.
 /// No motion at all when the system asks for reduced motion.
 class BreathingDot extends StatefulWidget {
@@ -6551,21 +6614,7 @@ class _BreathingDotState extends State<BreathingDot>
         // Where we are in the current pulse: 0 → 1, three times
         final t = _controller.value;
         final phase = t >= 1 ? 1.0 : (t * 3) % 1;
-        return Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(
-            color: widget.color,
-            shape: BoxShape.circle,
-            boxShadow: [
-              // [STYLING] A halo that grows and fades
-              BoxShadow(
-                color: widget.color.withValues(alpha: 0.45 * (1 - phase)),
-                spreadRadius: 7 * phase,
-              ),
-            ],
-          ),
-        );
+        return StatusLight(color: widget.color, size: 10, pulse: phase);
       },
     );
   }
@@ -6671,12 +6720,8 @@ class VitalSignTile extends StatelessWidget {
           children: [
             Row(
               children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-                ),
-                const SizedBox(width: 6),
+                StatusLight(color: dot, on: !unknown),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     sign.name,
