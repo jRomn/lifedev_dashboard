@@ -299,7 +299,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Expenses · '), findsOneWidget);
     expect(find.textContaining('vs. Sep'), findsNothing);
-    await tester.tap(find.byTooltip('Back to the month'));
+    // Scrolling to the bar left the top of the card off the screen
+    final back = find.byTooltip('Back to the month');
+    await tester.ensureVisible(back);
+    await tester.pumpAndSettle();
+    await tester.tap(back);
     await tester.pumpAndSettle();
     expect(find.textContaining('vs. Sep'), findsOneWidget);
   });
