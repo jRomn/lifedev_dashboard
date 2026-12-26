@@ -2275,7 +2275,6 @@ class CashFlowSummary {
       if (throughDay == null) {
         add('Transfers out', month.transfersTotal, before.transfersTotal);
       }
-      changes.sort((a, b) => b.amount.abs().compareTo(a.amount.abs()));
     }
     return CashFlowSummary(
       moneyIn: moneyIn,
@@ -2286,7 +2285,7 @@ class CashFlowSummary {
 
   final double moneyIn; // Take-home, other income, and transfers in
   final double moneyOut; // Loans, expenses, and transfers out
-  final List<FlowChange> changes; // Largest first
+  final List<FlowChange> changes; // In the order money moves: in, then out
 
   double get net => moneyIn - moneyOut; // The statement's Net Change in Cash
 }

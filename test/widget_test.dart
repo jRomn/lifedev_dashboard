@@ -290,6 +290,7 @@ void main() {
     expect(find.text('October 2026'), findsOneWidget);
     expect(find.textContaining('vs. Sep'), findsOneWidget);
     expect(find.textContaining(r'$292.95 less'), findsOneWidget);
+    expect(find.textContaining('more than came in'), findsOneWidget);
 
     // A click on Expenses: what's inside it, then back to the month
     final expenses = find.byKey(const ValueKey('flow-Expenses'));
@@ -1991,6 +1992,22 @@ void main() {
     final whole = CashFlowSummary.of(december, before: november);
     expect(whole.changes.single.amount, closeTo(-250, 0.001));
     expect(whole.changes.single.helped, isTrue);
+
+    // Always in the order money moves: take-home first, whatever its size
+    MonthDetail paid(List<Paycheck> checks, double groceries) => MonthDetail(
+      paychecks: checks,
+      startingBalance: 0,
+      fixedExpenses: const [],
+      variableExpenses: [CategoryTotal('Food', groceries)],
+      categorySpends: [
+        CategorySpend(const ['Food', 'Groceries'], groceries, essential: true),
+      ],
+    );
+    final ordered = CashFlowSummary.of(
+      paid(testPaychecks, 9000),
+      before: paid([testPaychecks.first], 100),
+    );
+    expect(ordered.changes.map((c) => c.name), ['Take-home', 'Essentials']);
   });
 
   test('Left to spend uses the same pieces as the statement', () {

@@ -5069,8 +5069,7 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
         _answer(
           context,
           headline:
-              '${formatDollars(flow.net.abs())} more '
-              '${flow.net >= 0 ? 'came in than went out' : 'went out than came in'}'
+              '${flow.net >= 0 ? 'You kept ${formatDollars(flow.net)}' : 'You spent ${formatDollars(-flow.net)} more than came in'}'
               '${asOf == null ? '' : ' so far'}',
           color: flow.net >= 0 ? palette.good : palette.bad,
           facts: [
