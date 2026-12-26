@@ -253,7 +253,7 @@ void main() {
   });
 
 
-  testWidgets('Cash Flow shows actual months only', (tester) async {
+  testWidgets('Cash Flow opens on the month under way', (tester) async {
     await pumpApp(tester);
     await openScreen(tester, 'Cash Flow');
 
@@ -307,6 +307,70 @@ void main() {
     await tester.tap(back);
     await tester.pumpAndSettle();
     expect(find.textContaining('vs. Sep'), findsOneWidget);
+  });
+
+  testWidgets('Planned spending: next month, added and kept', (tester) async {
+    await pumpApp(tester);
+    await openScreen(tester, 'Cash Flow');
+    expect(find.text('Planned spending'), findsNothing); // Nothing planned
+
+    // › once more: December as a forecast, with the usual chart on top
+    await tester.tap(find.byTooltip('Next month'));
+    await tester.pumpAndSettle();
+    expect(find.text('December 2026'), findsOneWidget);
+    expect(find.text('Forecast'), findsOneWidget);
+    expect(find.text('Money flow'), findsOneWidget);
+    expect(find.textContaining("You'd "), findsOneWidget);
+    expect(find.text('Statement · projected'), findsOneWidget);
+    expect(find.text('Planned spending'), findsOneWidget);
+    expect(find.text('Set target'), findsOneWidget); // Nothing tracked
+
+    // Add one: part of the category's name is enough
+    final add = find.text('Add expense');
+    await tester.ensureVisible(add);
+    await tester.pumpAndSettle();
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('expense-name')),
+      'Oil change',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('expense-category')),
+      'maint',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('expense-amount')),
+      '150',
+    );
+    await tester.pumpAndSettle();
+    final confirm = find.widgetWithText(FilledButton, 'Add');
+    await tester.ensureVisible(confirm);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(find.text('Oil change'), findsOneWidget);
+    expect(find.text('Transportation > Maintenance'), findsOneWidget);
+    expect(find.text(r'$150.00 planned'), findsOneWidget);
+
+    // Its priority changes with a click
+    final wait = find.widgetWithText(TextButton, 'Can wait');
+    await tester.ensureVisible(wait);
+    await tester.pumpAndSettle();
+    await tester.tap(wait);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextButton, 'Must'), findsOneWidget);
+
+    // Another screen and back: it's still there
+    await tester.tap(find.byTooltip('Open sidebar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Projection'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cash Flow'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Next month'));
+    await tester.pumpAndSettle();
+    expect(find.text('Oil change'), findsOneWidget);
   });
 
   testWidgets('Projection: the forecast, then your plan', (tester) async {
@@ -2010,6 +2074,164 @@ void main() {
     expect(ordered.changes.map((c) => c.name), ['Take-home', 'Essentials']);
   });
 
+  group('Planned spending', () {
+    final january = DateTime(2027);
+    PlannedExpense plan(
+      String name,
+      double amount, {
+      String category = 'Clothing > Tops',
+      bool must = false,
+    }) => PlannedExpense(
+      name: name,
+      category: category,
+      amount: amount,
+      month: january,
+      must: must,
+    );
+
+    test('musts go first; what does not fit leaves room for the next', () {
+      final placed = placeExpenses(
+        [
+          plan('Boots', 250),
+          plan('Tools', 90),
+          plan('Oil change', 300, must: true),
+        ],
+        everyday: 100,
+        target: 500,
+      );
+      expect(placed.map((p) => p.expense?.name), [
+        null, // Everyday spending
+        'Oil change',
+        'Boots',
+        'Tools',
+      ]);
+      expect(placed.map((p) => p.start), [0, 100, 400, 400]);
+      expect(placed[2].over, closeTo(150, 0.001)); // Boots: 650 of 500
+      expect(placed[2].counted, isFalse);
+      expect(placed[3].fits, isTrue); // 490 of 500
+
+      // A must always counts, even past the target
+      final tight = placeExpenses(
+        [plan('Tires', 600, must: true)],
+        everyday: 100,
+        target: 500,
+      );
+      expect(tight.last.fits, isFalse);
+      expect(tight.last.counted, isTrue);
+    });
+
+    test('once the month starts, what is paid fills the plan', () {
+      const month = MonthDetail(
+        paychecks: [],
+        startingBalance: 0,
+        fixedExpenses: [],
+        variableExpenses: [],
+        categorySpends: [
+          CategorySpend(['Food', 'Groceries'], 400, essential: true),
+          CategorySpend(['Food', 'Lunch'], 80),
+          CategorySpend(['Clothing', 'Tops'], 150),
+        ],
+      );
+      final placed = placeExpenses(
+        [plan('Shirt', 100), plan('Sweater', 30)],
+        everyday: 200,
+        target: 2000,
+        actual: month,
+      );
+      expect(placed.map((p) => p.spent), [80, 100, 50]);
+      expect(placed.map((p) => p.amount), [200, 100, 50]); // The larger one
+    });
+
+    test('everyday spending: small purchases, not the planned ones', () {
+      MonthDetail month(int number, double lunch) => MonthDetail(
+        paychecks: const [],
+        startingBalance: 0,
+        fixedExpenses: const [],
+        variableExpenses: const [],
+        purchases: [
+          Purchase(DateTime(2026, number, 3), const ['Food', 'Lunch'], lunch),
+          Purchase(DateTime(2026, number, 4), const ['Housing', 'Soap'], 20),
+          Purchase(DateTime(2026, number, 5), const ['Clothing', 'Tops'], 300),
+          Purchase(
+            DateTime(2026, number, 6),
+            const ['Food', 'Groceries'],
+            30,
+            essential: true,
+          ),
+        ],
+      );
+      final data = FinanceSnapshot(
+        accounts: const [],
+        netWorthHistory: const [],
+        months: {
+          DateTime(2026, 12): month(12, 5), // Too early to count
+          DateTime(2026, 11): month(11, 40),
+          DateTime(2026, 10): month(10, 30),
+          DateTime(2026, 9): month(9, 10),
+        },
+        monthlyTotals: const [],
+        days: const [],
+        projectionMonth: DateTime(2026, 12),
+        projection: month(12, 5),
+        updatedOn: DateTime(2026, 12, 10),
+      );
+      expect(everydaySpending(data, month: january), 50); // 30, 50, 60
+      expect(
+        everydaySpending(data, month: january, except: {'Housing > Soap'}),
+        30,
+      );
+    });
+
+    test('next month as a forecast, from the pay dates and the plan', () {
+      final data = sampleSnapshot();
+      final december = DateTime(2026, 12);
+      final detail = forecastMonthDetail(
+        data,
+        december,
+        placeExpenses(
+          [
+            plan(
+              'Extra',
+              300,
+              category: 'Loans > Auto loan > Extra principal',
+              must: true,
+            ),
+            plan('Boots', 250),
+            plan('Tools', 90),
+          ],
+          everyday: 100,
+          target: 500,
+        ),
+      );
+      // Two paychecks, 14 days apart from Nov 25
+      expect(detail.paychecks.map((p) => p.payDate.day), [9, 23]);
+      expect(
+        detail.startingBalance,
+        closeTo(data.months[DateTime(2026, 11)]!.endingBalance, 0.001),
+      );
+      expect(detail.extraDebtPayment, 300);
+      // The fixed plan and one loan payment, then everyday, extra and tools
+      expect(
+        detail.endingBalance - detail.startingBalance,
+        closeTo(detail.income - 2550.85 - 464.90 - 100 - 300 - 90, 0.01),
+      );
+    });
+
+    test('saved and read back in the same order', () {
+      final list = [
+        plan('Boots, brown', 250.5),
+        plan('Oil', 80, category: 'Transportation > Maintenance', must: true),
+        plan('Everyday spending', 700, category: ''),
+      ];
+      final back = expensesFromCsv(expensesToCsv(list));
+      expect(back.map((e) => e.name), list.map((e) => e.name));
+      expect(back.map((e) => e.amount), [250.5, 80, 700]);
+      expect(back.map((e) => e.must), [false, true, false]);
+      expect(back.map((e) => e.month), everyElement(january));
+      expect(back.last.isEveryday, isTrue);
+    });
+  });
+
   test('Left to spend uses the same pieces as the statement', () {
     final month = MonthDetail(
       paychecks: testPaychecks,
@@ -2250,6 +2472,9 @@ void main() {
     // The tightest day: before the paycheck, after the farm stand
     expect(october.lowestDay?.date, DateTime(2026, 10, 7));
     expect(october.lowestDay?.amount, closeTo(730, 0.001));
+
+    // Expenses can be planned in: no transfers, no income
+    expect(data.categories, ['Food > Groceries']);
 
     // Today's balances follow the transactions since the last record.
     final cash = data.accounts.firstWhere((a) => a.name == 'Cash');

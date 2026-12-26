@@ -729,6 +729,7 @@ class FinanceSnapshot {
     this.trend = const [],
     this.dailyTrend = const [],
     this.creditScores = const [],
+    this.categories = const [],
     required this.months,
     required this.monthlyTotals,
     required this.days,
@@ -748,6 +749,7 @@ class FinanceSnapshot {
   // Each of the last 92 days, ending today: for 1M and 3M
   final List<TrendPoint> dailyTrend;
   final List<CreditScore> creditScores; // Oldest first
+  final List<String> categories; // Discretionary ones, as in the Sheet
   final Map<DateTime, MonthDetail> months; // Actual months, newest first
   final List<PeriodTotals> monthlyTotals; // Actual months, oldest first
   final List<PeriodTotals> days; // Each day since the 1st of last month
@@ -1623,20 +1625,51 @@ class Plan {
 /// The saved file's columns, in order.
 const planColumns = ['Name', 'Kind', 'On', 'Start', 'Values'];
 
+/// A CSV cell, quoted when it holds a comma, a quote or a line break.
+String _csvCell(String s) =>
+    s.contains(RegExp('[",\n]')) ? '"${s.replaceAll('"', '""')}"' : s;
+
+/// One CSV line's cells; quotes keep commas inside a cell.
+List<String> _csvCells(String line) {
+  final cells = <String>[];
+  final b = StringBuffer();
+  var quoted = false;
+  for (var i = 0; i < line.length; i++) {
+    final c = line[i];
+    if (quoted) {
+      if (c == '"' && i + 1 < line.length && line[i + 1] == '"') {
+        b.write('"');
+        i++;
+      } else if (c == '"') {
+        quoted = false;
+      } else {
+        b.write(c);
+      }
+    } else if (c == '"') {
+      quoted = true;
+    } else if (c == ',') {
+      cells.add(b.toString());
+      b.clear();
+    } else {
+      b.write(c);
+    }
+  }
+  cells.add(b.toString());
+  return cells;
+}
+
 /// Plans as CSV text: a header, then one row per plan. Values are
 /// "key=number" pairs separated by semicolons: cost=5620;perTerm=1.
 String plansToCsv(List<Plan> plans) {
-  String cell(String s) =>
-      s.contains(RegExp('[",\n]')) ? '"${s.replaceAll('"', '""')}"' : s;
   final rows = [
     planColumns.join(','),
     for (final p in plans)
       [
-        cell(p.name),
+        _csvCell(p.name),
         p.kind.name,
         p.on ? 'yes' : 'no',
         '${p.start.year}-${p.start.month.toString().padLeft(2, '0')}',
-        cell([for (final e in p.values.entries) '${e.key}=${e.value}'].join(';')),
+        _csvCell([for (final e in p.values.entries) '${e.key}=${e.value}'].join(';')),
       ].join(','),
   ];
   return '${rows.join('\n')}\n';
@@ -1644,38 +1677,10 @@ String plansToCsv(List<Plan> plans) {
 
 /// Plans from CSV text; rows that can't be read are skipped.
 List<Plan> plansFromCsv(String text) {
-  List<String> split(String line) {
-    final cells = <String>[];
-    final b = StringBuffer();
-    var quoted = false;
-    for (var i = 0; i < line.length; i++) {
-      final c = line[i];
-      if (quoted) {
-        if (c == '"' && i + 1 < line.length && line[i + 1] == '"') {
-          b.write('"');
-          i++;
-        } else if (c == '"') {
-          quoted = false;
-        } else {
-          b.write(c);
-        }
-      } else if (c == '"') {
-        quoted = true;
-      } else if (c == ',') {
-        cells.add(b.toString());
-        b.clear();
-      } else {
-        b.write(c);
-      }
-    }
-    cells.add(b.toString());
-    return cells;
-  }
-
   final plans = <Plan>[];
   final lines = text.split(RegExp(r'\r?\n')).where((l) => l.trim().isNotEmpty);
   for (final line in lines.skip(1)) {
-    final c = split(line);
+    final c = _csvCells(line);
     if (c.length < 5) continue;
     final kind = PlanKind.parse(c[1].trim());
     final ym = c[3].trim().split('-');
@@ -1966,6 +1971,296 @@ List<Tracking> trackingHistoryFromCsv(String text) {
   ];
 }
 
+// ============================================================
+// PLANNED SPENDING: the expenses the user has in mind for a month, in
+// priority order, and which ones fit in the discretionary target.
+// ============================================================
+
+/// One expense in mind for a month. With no [category] it's the user's own
+/// amount for everyday spending, replacing the usual one.
+class PlannedExpense {
+  const PlannedExpense({
+    required this.name,
+    required this.category,
+    required this.amount,
+    required this.month,
+    this.must = false,
+  });
+
+  final String name; // "Oil change"
+  final String category; // As in the Sheet: "Transportation > Maintenance"
+  final double amount;
+  final DateTime month; // Its 1st day
+  final bool must; // false = it can wait
+
+  bool get isEveryday => category.isEmpty;
+
+  PlannedExpense copyWith({bool? must, DateTime? month}) => PlannedExpense(
+    name: name,
+    category: category,
+    amount: amount,
+    month: month ?? this.month,
+    must: must ?? this.must,
+  );
+}
+
+/// Discretionary purchases below this are everyday spending: coffee, lunch,
+/// parking. Bigger ones are worth planning one by one.
+const everydayLimit = 50.0;
+
+/// Everyday spending in a usual month, to the nearest $10: the median of the
+/// last three months before [month], leaving out the categories [except] that
+/// are planned on their own. The month under way counts from the 15th, scaled
+/// to a whole month.
+double everydaySpending(
+  FinanceSnapshot data, {
+  required DateTime month,
+  Set<String> except = const {},
+}) {
+  double small(MonthDetail m) => m.purchases
+      .where(
+        (p) =>
+            !p.essential &&
+            p.amount > 0 &&
+            p.amount < everydayLimit &&
+            p.path.first != 'Loans' &&
+            !except.contains(p.path.join(' > ')),
+      )
+      .fold(0.0, (sum, p) => sum + p.amount);
+
+  final today = data.updatedOn;
+  final thisMonth = DateTime(today.year, today.month);
+  final now = data.months[thisMonth];
+  final values = [
+    if (now != null &&
+        now.purchases.isNotEmpty &&
+        month.isAfter(thisMonth) &&
+        today.day >= 15)
+      small(now) / today.day * DateTime(today.year, today.month + 1, 0).day,
+    for (final m in completeMonths(data))
+      if (m.purchases.isNotEmpty) small(m),
+  ].take(3).toList()..sort();
+  if (values.isEmpty) return 0;
+  final middle = values.length ~/ 2;
+  final median = values.length.isOdd
+      ? values[middle]
+      : (values[middle - 1] + values[middle]) / 2;
+  return (median / 10).roundToDouble() * 10;
+}
+
+/// An expense in its place: it starts where the ones before it end.
+class PlacedExpense {
+  const PlacedExpense({
+    required this.expense,
+    required this.start,
+    required this.amount,
+    required this.spent,
+    required this.over,
+  });
+
+  final PlannedExpense? expense; // Null = everyday spending
+  final double start; // The total before it
+  final double amount; // Planned, or what was spent when that's more
+  final double spent; // Already paid
+  final double over; // How far past the target it ends; 0 = it fits
+
+  bool get fits => over <= 0;
+
+  /// Whether it counts in the total. One that can wait and doesn't fit is
+  /// left out, so a smaller one after it still can.
+  bool get counted => fits || expense == null || expense!.must;
+}
+
+/// Everyday spending first, then the musts, then what can wait, each in the
+/// list's order. With [actual] (the month under way), what was paid in an
+/// expense's category counts toward it, and the rest toward everyday.
+List<PlacedExpense> placeExpenses(
+  List<PlannedExpense> expenses, {
+  required double everyday,
+  double? target,
+  MonthDetail? actual,
+}) {
+  final ordered = [
+    for (final e in expenses)
+      if (!e.isEveryday && e.must) e,
+    for (final e in expenses)
+      if (!e.isEveryday && !e.must) e,
+  ];
+
+  // What was paid, by category
+  final paid = <String, double>{};
+  if (actual != null) {
+    for (final c in actual.categorySpends) {
+      if (c.essential) continue;
+      final path = c.path.join(' > ');
+      paid[path] = (paid[path] ?? 0) + c.amount;
+    }
+    for (final l in actual.loans) {
+      paid['Loans > ${l.name} > Extra principal'] = l.extraPrincipal;
+      if (!l.paymentEssential) paid['Loans > ${l.name} > Payment'] = l.payment;
+    }
+  }
+  final spent = <double>[];
+  for (final (i, e) in ordered.indexed) {
+    final left = math.max(0.0, paid[e.category] ?? 0);
+    // Two in one category: the first takes its amount, the last the rest
+    final last = !ordered.skip(i + 1).any((o) => o.category == e.category);
+    final mine = last ? left : math.min(left, e.amount);
+    paid[e.category] = left - mine;
+    spent.add(mine);
+  }
+  final other = math.max(
+    0.0,
+    (actual?.discretionarySpendTotal ?? 0) -
+        spent.fold(0.0, (sum, s) => sum + s),
+  );
+
+  final placed = <PlacedExpense>[];
+  var total = 0.0;
+  void add(PlannedExpense? expense, double planned, double spent) {
+    final amount = math.max(planned, spent);
+    final item = PlacedExpense(
+      expense: expense,
+      start: total,
+      amount: amount,
+      spent: spent,
+      over: target == null ? 0 : math.max(0.0, total + amount - target),
+    );
+    placed.add(item);
+    if (item.counted) total += amount;
+  }
+
+  add(null, everyday, other);
+  for (final (i, e) in ordered.indexed) {
+    add(e, e.amount, spent[i]);
+  }
+  return placed;
+}
+
+/// A month that hasn't started, as a month: the latest paycheck on its pay
+/// dates, the usual essentials, and the planned spending that's [placed].
+/// The Sheet isn't touched.
+MonthDetail forecastMonthDetail(
+  FinanceSnapshot data,
+  DateTime month,
+  List<PlacedExpense> placed,
+) {
+  final checks = [for (final m in data.months.values) ...m.paychecks]
+    ..sort((a, b) => a.payDate.compareTo(b.payDate));
+  final monthEnd = DateTime(month.year, month.month + 1, 0);
+  final thisMonth = DateTime(data.updatedOn.year, data.updatedOn.month);
+
+  // The balance today, plus the pay still to come before the month begins
+  var start =
+      data.months[thisMonth]?.endingBalance ?? data.projection.startingBalance;
+  final pay = <Paycheck>[];
+  if (checks.isNotEmpty) {
+    final last = checks.last;
+    for (var k = 1; ; k++) {
+      final d = last.payDate;
+      final date = DateTime(d.year, d.month, d.day + 14 * k);
+      if (date.isAfter(monthEnd)) break;
+      if (!date.isBefore(month)) {
+        pay.add(repeatPaycheck(last, date));
+      } else if (date.isAfter(data.updatedOn)) {
+        start += last.netPay;
+      }
+    }
+  }
+
+  // The essentials: a 3-month average, and each loan's regular payment
+  final recent = completeMonths(data).take(3).toList();
+  final marked = recent.any((m) => m.hasEssentials);
+  final spends = averageSpends([
+    for (final m in recent)
+      [
+        for (final s in m.categorySpends)
+          if (marked ? s.essential : s.planned) s,
+      ],
+  ]);
+  final payments = <String, double>{};
+  final extras = <String, double>{};
+  final essentialLoans = <String>{};
+  for (final m in recent) {
+    for (final l in m.loans) {
+      if (l.payment <= 0 || (marked && !l.paymentEssential)) continue;
+      if (l.paymentEssential) essentialLoans.add(l.name);
+      // The smallest one: a month can hold two payments
+      payments[l.name] = math.min(payments[l.name] ?? l.payment, l.payment);
+    }
+  }
+
+  // The plan
+  for (final p in placed) {
+    if (!p.counted || p.amount <= 0) continue;
+    final path = p.expense?.category.split(' > ') ?? const ['Everyday'];
+    if (path.length == 3 && path.first == 'Loans') {
+      final to = path.last == 'Payment' ? payments : extras;
+      to[path[1]] = (to[path[1]] ?? 0) + p.amount;
+    } else {
+      spends.add(CategorySpend(path, p.amount));
+    }
+  }
+
+  return MonthDetail(
+    paychecks: pay,
+    startingBalance: start,
+    fixedExpenses: [
+      for (final e in payments.entries) CategoryTotal(e.key, e.value),
+    ],
+    variableExpenses: [for (final s in spends) CategoryTotal(s.group, s.amount)],
+    extraDebtPayment: extras.values.fold(0.0, (sum, v) => sum + v),
+    categorySpends: spends,
+    loans: [
+      for (final name in {...payments.keys, ...extras.keys})
+        LoanPayment(
+          name,
+          payment: payments[name] ?? 0,
+          extraPrincipal: extras[name] ?? 0,
+          paymentEssential: essentialLoans.contains(name),
+        ),
+    ],
+  );
+}
+
+/// Planned expenses as CSV, in priority order within each month.
+String expensesToCsv(List<PlannedExpense> expenses) {
+  final rows = [
+    'Month,Name,Category,Amount,Must',
+    for (final e in expenses)
+      [
+        '${e.month.year}-${e.month.month.toString().padLeft(2, '0')}',
+        _csvCell(e.name),
+        _csvCell(e.category),
+        '${e.amount}',
+        e.must ? 'yes' : 'no',
+      ].join(','),
+  ];
+  return '${rows.join('\n')}\n';
+}
+
+/// Rows that can't be read are skipped.
+List<PlannedExpense> expensesFromCsv(String text) {
+  final result = <PlannedExpense>[];
+  for (final line in text.split(RegExp(r'\r?\n')).skip(1)) {
+    final cells = _csvCells(line);
+    if (cells.length < 5) continue;
+    final month = DateTime.tryParse('${cells[0]}-01');
+    final amount = double.tryParse(cells[3]);
+    if (month == null || amount == null) continue;
+    result.add(
+      PlannedExpense(
+        month: month,
+        name: cells[1],
+        category: cells[2],
+        amount: amount,
+        must: cells[4] == 'yes',
+      ),
+    );
+  }
+  return result;
+}
+
 /// Where plans are kept between visits.
 abstract class PlanStore {
   Future<List<Plan>> load();
@@ -1987,6 +2282,10 @@ abstract class PlanStore {
   /// The user's own forecast numbers, replacing the ones from the data.
   Future<Map<String, double>> loadNumbers();
   Future<void> saveNumbers(Map<String, double> numbers);
+
+  /// The planned expenses of every month, in priority order.
+  Future<List<PlannedExpense>> loadExpenses();
+  Future<void> saveExpenses(List<PlannedExpense> expenses);
 
   /// Where the plans are saved, to show the user; null when only in memory.
   String? get location;
@@ -2020,6 +2319,14 @@ class MemoryPlanStore implements PlanStore {
   Future<void> saveHistory(List<Tracking> history) async =>
       _history = [...history];
   List<Goal>? _goals;
+  List<PlannedExpense> _expenses = const [];
+
+  @override
+  Future<List<PlannedExpense>> loadExpenses() async => [..._expenses];
+
+  @override
+  Future<void> saveExpenses(List<PlannedExpense> expenses) async =>
+      _expenses = [...expenses];
 
   @override
   Future<List<Goal>?> loadGoals() async => _goals == null ? null : [..._goals!];

@@ -215,6 +215,13 @@ FinanceSnapshot sampleSnapshot({String? notice}) => FinanceSnapshot(
       netWorthHistory: sampleNetWorthHistory,
       trend: sampleTrend,
       dailyTrend: sampleDailyTrend,
+      categories: const [
+        'Housing > Household Supplies',
+        'Transportation > Maintenance',
+        'Clothing > Footwear',
+        'Clothing > Tops',
+        'Loans > Auto loan > Extra principal',
+      ],
       months: sampleMonthDetails,
       monthlyTotals: sampleMonthlyTotals,
       days: sampleDays,

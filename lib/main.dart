@@ -386,7 +386,13 @@ class _HomeShellState extends State<HomeShell> {
 
     final screens = [
       DashboardScreen(data: data, onReload: _reload),
-      CashFlowScreen(data: data, onReload: _reload),
+      CashFlowScreen(
+        data: data,
+        onReload: _reload,
+        plans: _plans,
+        // [STATE] The target is set in Projection's tracking
+        onOpenTarget: () => setState(() => _selectedIndex = 2),
+      ),
       ProjectionScreen(data: data, onReload: _reload, plans: _plans),
     ];
 
@@ -787,7 +793,16 @@ class DashboardScreen extends StatelessWidget {
 /// Where the money came from, where it went, and what's left:
 /// a waterfall chart and the statement table for one month.
 class CashFlowScreen extends StatefulWidget {
-  const CashFlowScreen({super.key, required this.data, required this.onReload});
+  const CashFlowScreen({
+    super.key,
+    required this.data,
+    required this.onReload,
+    required this.plans,
+    required this.onOpenTarget,
+  });
+
+  final PlanStore plans; // Where planned expenses and the target are kept
+  final VoidCallback onOpenTarget; // Goes to where the target is set
 
   final FinanceSnapshot data; // Everything to display
   final VoidCallback onReload; // Reads the CSV files again
@@ -798,23 +813,102 @@ class CashFlowScreen extends StatefulWidget {
 
 class _CashFlowScreenState extends State<CashFlowScreen> {
   DateTime? _month; // [STATE] Selected month (null until there's data)
+  List<PlannedExpense> _expenses = const []; // [STATE] Every month's
+  Tracking? _tracking; // [STATE] The tracked plan, for its target
+
+  @override
+  void initState() {
+    super.initState();
+    widget.plans.loadExpenses().then((loaded) {
+      if (mounted) setState(() => _expenses = loaded); // [STATE]
+    });
+    widget.plans.loadTracking().then((loaded) {
+      if (mounted) setState(() => _tracking = loaded); // [STATE]
+    });
+  }
+
+  /// Replaces the planned expenses and saves them.
+  void _update(List<PlannedExpense> expenses) {
+    setState(() => _expenses = expenses); // [STATE]
+    widget.plans.saveExpenses(expenses);
+  }
+
+  /// Moves an expense to the month after, with a way back.
+  void _postpone(PlannedExpense e) {
+    final before = _expenses;
+    final next = DateTime(e.month.year, e.month.month + 1);
+    _update([
+      for (final x in _expenses)
+        if (!identical(x, e)) x,
+      e.copyWith(month: next),
+    ]);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('${e.name} moved to ${DateFormat('MMMM').format(next)}'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            if (mounted) _update(before);
+          },
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final data = widget.data;
+    final thisMonth = DateTime(data.updatedOn.year, data.updatedOn.month);
+    final nextMonth = DateTime(thisMonth.year, thisMonth.month + 1);
+    // Every month with records, and the next one as a forecast
+    final keys = [
+      if (data.months.isNotEmpty && !data.months.containsKey(nextMonth))
+        nextMonth,
+      ...data.months.keys,
+    ];
 
     // Start on the newest month, or reset if a reload removed the selection.
-    if (_month == null || !data.months.containsKey(_month)) {
+    if (_month == null || !keys.contains(_month)) {
       _month = data.months.isEmpty ? null : data.months.keys.first;
     }
     final month = _month;
-    final detail = month == null ? null : data.months[month];
     // The newest month may still be under way: show it "so far".
-    final current =
-        month == DateTime(data.updatedOn.year, data.updatedOn.month);
+    final current = month == thisMonth;
+    final ahead = month != null && !data.months.containsKey(month);
 
-    // The months on each side, newest first in the data
-    final keys = data.months.keys.toList();
+    // PLANNED SPENDING: this month's list, against the tracked target
+    final planned = [
+      for (final e in _expenses)
+        if (e.month == month) e,
+    ];
+    final tracking = _tracking;
+    final target =
+        tracking == null || month == null || month.isBefore(tracking.startMonth)
+        ? null
+        : tracking.discretionaryIn(month);
+    final usual = month == null
+        ? 0.0
+        : everydaySpending(
+            data,
+            month: month,
+            except: {for (final e in planned) e.category},
+          );
+    final detail = month == null
+        ? null
+        : data.months[month] ??
+              forecastMonthDetail(
+                data,
+                month,
+                placeExpenses(
+                  planned,
+                  everyday:
+                      planned.where((e) => e.isEveryday).firstOrNull?.amount ??
+                      usual,
+                  target: target,
+                ),
+              );
+
+    // The months on each side, newest first
     final at = month == null ? -1 : keys.indexOf(month);
     final older = at >= 0 && at + 1 < keys.length ? keys[at + 1] : null;
     final newer = at > 0 ? keys[at - 1] : null;
@@ -833,7 +927,8 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
               if (month == null || detail == null)
                 const AppCard(child: Text('No transactions or paychecks yet.'))
               else ...[
-                // MONTH SELECTOR (left): actual months only, with ‹ › to step
+                // MONTH SELECTOR (left), with ‹ › to step: the months with
+                // records, then the next one as a forecast
                 Row(
                   children: [
                     IconButton(
@@ -845,7 +940,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                     ),
                     MonthPicker(
                       value: month,
-                      available: data.months.keys.toSet(),
+                      available: keys.toSet(),
                       onChanged: (m) => setState(() => _month = m), // [STATE]
                     ),
                     IconButton(
@@ -855,9 +950,17 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                           ? null
                           : () => setState(() => _month = newer), // [STATE]
                     ),
+                    if (ahead) ...[
+                      const SizedBox(width: 12),
+                      Text(
+                        'Forecast',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                     // The month still under way: say its numbers are so far
-                    if (month ==
-                        DateTime(data.updatedOn.year, data.updatedOn.month)) ...[
+                    if (current) ...[
                       const SizedBox(width: 12),
                       Text(
                         'Month to date · as of '
@@ -874,16 +977,41 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   child: MoneyFlowCard(
                     detail: detail,
                     month: month,
-                    previous: data.months[DateTime(month.year, month.month - 1)],
+                    previous: ahead
+                        ? null
+                        : data.months[DateTime(month.year, month.month - 1)],
                     asOf: current ? data.updatedOn : null,
+                    projected: ahead,
                   ),
                 ),
+                if (ahead || current && (planned.isNotEmpty || target != null)) ...[
+                  const SizedBox(height: 24),
+                  AppCard(
+                    child: PlannedSpendingCard(
+                      key: ValueKey(month),
+                      month: month,
+                      expenses: planned,
+                      usual: usual,
+                      categories: data.categories,
+                      target: target,
+                      actual: current ? detail : null,
+                      onChanged: (list) => _update([
+                        for (final e in _expenses)
+                          if (e.month != month) e,
+                        ...list,
+                      ]),
+                      onMove: _postpone,
+                      onOpenTarget: widget.onOpenTarget,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 24),
                 AppCard(
                   child: CashFlowStatement(
                     detail: detail,
                     monthStart: month,
-                    asOf: current ? data.updatedOn : null,
+                    projected: ahead,
+                    asOf: current || ahead ? data.updatedOn : null,
                   ),
                 ),
               ],
@@ -4937,6 +5065,643 @@ List<FlowStep> cashFlowSteps(
   ];
 }
 
+/// The expenses in mind for a month against the discretionary target, one
+/// bar per expense, each starting where the one before it ends. The answer
+/// comes first: how many fit, and what's left. Add and edit happen in place.
+class PlannedSpendingCard extends StatefulWidget {
+  const PlannedSpendingCard({
+    super.key,
+    required this.month,
+    required this.expenses,
+    required this.usual,
+    required this.categories,
+    required this.onChanged,
+    required this.onMove,
+    required this.onOpenTarget,
+    this.target,
+    this.actual,
+  });
+
+  final DateTime month; // Its 1st day
+  final List<PlannedExpense> expenses; // This month's, in priority order
+  final double usual; // Everyday spending, from the data
+  final List<String> categories; // The Sheet's discretionary categories
+  final double? target; // The tracked discretionary target
+  final MonthDetail? actual; // Given = the month is under way
+  final ValueChanged<List<PlannedExpense>> onChanged; // The month's new list
+  final ValueChanged<PlannedExpense> onMove; // To the next month
+  final VoidCallback onOpenTarget; // Where the target is set
+
+  @override
+  State<PlannedSpendingCard> createState() => _PlannedSpendingCardState();
+}
+
+class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
+  bool _adding = false; // [STATE] The empty form is open
+  PlannedExpense? _editing; // [STATE] The expense being edited
+  bool _everyday = false; // [STATE] Everyday spending is being edited
+
+  void _close() => setState(() {
+    _adding = false;
+    _editing = null;
+    _everyday = false;
+  }); // [STATE]
+
+  /// Replaces [old] with [now], in the same place. No [old] = a new one;
+  /// no [now] = removed.
+  void _replace(PlannedExpense? old, PlannedExpense? now) {
+    _close();
+    widget.onChanged([
+      for (final e in widget.expenses)
+        if (!identical(e, old)) e else ?now,
+      if (old == null) ?now,
+    ]);
+  }
+
+  /// Swaps [e] with the one above it.
+  void _up(PlannedExpense e, PlannedExpense above) => widget.onChanged([
+    for (final x in widget.expenses)
+      if (identical(x, e)) above else if (identical(x, above)) e else x,
+  ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final target = widget.target;
+    final own = widget.expenses.where((e) => e.isEveryday).firstOrNull;
+    final placed = placeExpenses(
+      widget.expenses,
+      everyday: own?.amount ?? widget.usual,
+      target: target,
+      actual: widget.actual,
+    );
+    final total = placed
+        .where((p) => p.counted)
+        .fold(0.0, (sum, p) => sum + p.amount);
+    final listed = placed.length - 1; // Without everyday spending
+    final fitting = placed.skip(1).where((p) => p.fits).length;
+    final left = (target ?? 0) - total;
+
+    // The scale: past the target, so what doesn't fit shows how far it goes
+    final end = placed.fold(
+      math.max((target ?? 0) * 1.1, 1.0),
+      (end, p) => math.max(end, p.start + p.amount),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: CardTitle('Planned spending')),
+            FilledButton.tonal(
+              onPressed: widget.onOpenTarget,
+              child: Text(
+                target == null
+                    ? 'Set target'
+                    : 'Target ${formatDollars(target)}',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        // THE ANSWER
+        Text(
+          target == null
+              ? '${formatDollars(total)} planned'
+              : left < 0
+              ? '${formatDollars(-left)} over your target'
+              : [
+                  if (listed > 0) '$fitting of $listed fit',
+                  '${formatDollars(left)} left',
+                ].join(' · '),
+          style: textTheme.titleLarge?.copyWith(
+            color: target == null
+                ? null
+                : left >= 0
+                ? palette.good
+                : palette.bad,
+            fontWeight: FontWeight.w700,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(height: 8),
+
+        // EVERY EXPENSE, or its form while it's edited
+        for (final (i, p) in placed.indexed) ...[
+          const Divider(height: 1),
+          if (p.expense == null && _everyday)
+            _EverydayForm(
+              amount: own?.amount ?? widget.usual,
+              onCancel: _close,
+              onReset: own == null ? null : () => _replace(own, null),
+              onSave: (amount) => _replace(
+                own,
+                PlannedExpense(
+                  name: 'Everyday spending',
+                  category: '',
+                  amount: amount,
+                  month: widget.month,
+                ),
+              ),
+            )
+          else if (p.expense != null && identical(p.expense, _editing))
+            _ExpenseForm(
+              key: ValueKey(_editing),
+              expense: _editing,
+              month: widget.month,
+              categories: widget.categories,
+              onCancel: _close,
+              onSave: (e) => _replace(p.expense, e),
+              onRemove: () => _replace(p.expense, null),
+            )
+          else
+            _row(
+              context,
+              p,
+              end: end,
+              // The one above, when they share a priority
+              above: i > 1 && placed[i - 1].expense!.must == p.expense!.must
+                  ? placed[i - 1].expense
+                  : null,
+            ),
+        ],
+        const Divider(height: 1),
+        const SizedBox(height: 12),
+        if (_adding)
+          _ExpenseForm(
+            month: widget.month,
+            categories: widget.categories,
+            onCancel: _close,
+            onSave: (e) => _replace(null, e),
+          )
+        else
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.tonalIcon(
+              onPressed: () => setState(() {
+                _adding = true;
+                _editing = null;
+                _everyday = false;
+              }), // [STATE]
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('Add expense'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// One expense: its name and category, its bar, its priority, its amount.
+  Widget _row(
+    BuildContext context,
+    PlacedExpense p, {
+    required double end,
+    PlannedExpense? above,
+  }) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final e = p.expense;
+    final underWay = widget.actual != null;
+    final next = DateFormat('MMMM').format(
+      DateTime(widget.month.year, widget.month.month + 1),
+    );
+    final planned = e?.amount ??
+        widget.expenses.where((x) => x.isEveryday).firstOrNull?.amount ??
+        widget.usual;
+
+    // The line under the name: the problem, the progress, or the category
+    final (note, noteColor) = !p.fits
+        ? ('${formatDollars(p.over)} short', palette.bad)
+        : underWay && p.spent > planned
+        ? ('${formatDollars(p.spent - planned)} over plan', palette.bad)
+        : underWay && p.spent > 0
+        ? ('${formatDollars(p.spent)} spent', colors.onSurfaceVariant)
+        : (
+            e?.category ?? 'Purchases under ${formatShortDollars(everydayLimit)}',
+            colors.onSurfaceVariant,
+          );
+    final color = e == null
+        ? palette.flowDeduction
+        : e.must
+        ? colors.primary
+        : colors.primary.withValues(alpha: 0.6);
+
+    return SizedBox(
+      height: 56,
+      child: Row(
+        children: [
+          // NAME: a click edits it
+          SizedBox(
+            width: 250,
+            child: InkWell(
+              onTap: () => setState(() {
+                _adding = false;
+                _everyday = e == null;
+                _editing = e;
+              }), // [STATE]
+              borderRadius: BorderRadius.circular(8),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    e?.name ?? 'Everyday spending',
+                    style: textTheme.titleSmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    note,
+                    style: muted?.copyWith(color: noteColor),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+
+          // ITS BAR
+          Expanded(
+            child: Tooltip(
+              decoration: BoxDecoration(
+                color: tooltipColor(context),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              textStyle: tooltipTextStyle(context),
+              message: [
+                formatDollars(p.amount),
+                'Total ${formatDollars(p.start + p.amount)}',
+              ].join('\n'),
+              child: CustomPaint(
+                size: const Size(double.infinity, 56),
+                painter: _PlannedBarPainter(
+                  from: p.start / end,
+                  to: (p.start + p.amount) / end,
+                  // Solid = paid; the month under way fades what isn't yet
+                  paid: underWay
+                      ? (p.amount > 0 ? p.spent / p.amount : 0)
+                      : 1,
+                  target: widget.target == null ? null : widget.target! / end,
+                  color: color,
+                  fits: p.fits,
+                  bad: palette.bad,
+                  lineColor: colors.primary,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+
+          // WAYS OUT AND PRIORITY
+          if (e != null && !p.fits)
+            TextButton(
+              onPressed: () => widget.onMove(e),
+              child: Text('Move to $next'),
+            ),
+          if (e != null)
+            TextButton(
+              onPressed: () => _replace(e, e.copyWith(must: !e.must)),
+              child: Text(e.must ? 'Must' : 'Can wait'),
+            ),
+          SizedBox(
+            width: 96, // [LAYOUT] Amounts line up on the right
+            child: Text(
+              formatDollars(p.amount),
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.titleSmall?.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 40,
+            child: e == null || above == null
+                ? null
+                : IconButton(
+                    tooltip: 'Move up',
+                    iconSize: 18,
+                    icon: const Icon(Icons.arrow_upward_rounded),
+                    onPressed: () => _up(e, above),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One expense's bar on the month's scale, with the target line behind it.
+/// What doesn't fit is a dashed outline.
+class _PlannedBarPainter extends CustomPainter {
+  const _PlannedBarPainter({
+    required this.from,
+    required this.to,
+    required this.paid,
+    required this.target,
+    required this.color,
+    required this.fits,
+    required this.bad,
+    required this.lineColor,
+  });
+
+  final double from, to; // Shares of the width
+  final double paid; // Share of the bar already paid
+  final double? target; // Share of the width
+  final Color color, bad, lineColor;
+  final bool fits;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (target case final t?) {
+      canvas.drawLine(
+        Offset(t * size.width, 0),
+        Offset(t * size.width, size.height),
+        Paint()
+          ..color = lineColor
+          ..strokeWidth = 2,
+      );
+    }
+    if (to <= from) return;
+    final bar = Rect.fromLTRB(
+      from * size.width,
+      size.height / 2 - 11,
+      to * size.width,
+      size.height / 2 + 11,
+    );
+    final shape = RRect.fromRectAndRadius(bar, const Radius.circular(4));
+    final base = fits ? color : bad;
+    canvas.drawRRect(
+      shape,
+      Paint()
+        ..color = base.withValues(alpha: base.a * (fits && paid >= 1 ? 1 : 0.25)),
+    );
+    if (fits && paid > 0 && paid < 1) {
+      canvas.save();
+      canvas.clipRRect(shape);
+      canvas.drawRect(
+        Rect.fromLTWH(bar.left, bar.top, bar.width * paid, bar.height),
+        Paint()..color = base,
+      );
+      canvas.restore();
+    }
+    if (!fits) {
+      final outline = Paint()
+        ..color = bad
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+      for (final metric in (Path()..addRRect(shape)).computeMetrics()) {
+        for (var at = 0.0; at < metric.length; at += 7) {
+          canvas.drawPath(
+            metric.extractPath(at, math.min(at + 4, metric.length)),
+            outline,
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PlannedBarPainter old) => true;
+}
+
+/// Adds or edits an expense, in its place on the card. The category comes
+/// from the Sheet's list; typing filters it.
+class _ExpenseForm extends StatefulWidget {
+  const _ExpenseForm({
+    super.key,
+    this.expense,
+    required this.month,
+    required this.categories,
+    required this.onCancel,
+    required this.onSave,
+    this.onRemove,
+  });
+
+  final PlannedExpense? expense; // Null = a new one
+  final DateTime month;
+  final List<String> categories;
+  final VoidCallback onCancel;
+  final ValueChanged<PlannedExpense> onSave;
+  final VoidCallback? onRemove;
+
+  @override
+  State<_ExpenseForm> createState() => _ExpenseFormState();
+}
+
+class _ExpenseFormState extends State<_ExpenseForm> {
+  late final _name = TextEditingController(text: widget.expense?.name);
+  late final _amount = TextEditingController(
+    text: widget.expense?.amount.toStringAsFixed(2),
+  );
+  late String _category = widget.expense?.category ?? '';
+  late bool _must = widget.expense?.must ?? false; // [STATE]
+  String? _nameError, _categoryError, _amountError; // [STATE]
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _amount.dispose();
+    super.dispose();
+  }
+
+  Iterable<String> _matching(String text) {
+    final typed = text.trim().toLowerCase();
+    return widget.categories.where((c) => c.toLowerCase().contains(typed));
+  }
+
+  void _save() {
+    final amount = parseAmount(_amount.text);
+    final name = _name.text.trim();
+    // The exact category, or the only one that matches what was typed
+    final matches = _matching(_category).toList();
+    final category =
+        widget.categories
+            .where((c) => c.toLowerCase() == _category.trim().toLowerCase())
+            .firstOrNull ??
+        (_category.trim().isNotEmpty && matches.length == 1
+            ? matches.first
+            : null);
+    setState(() {
+      _nameError = name.isEmpty ? 'Enter a name' : null;
+      _categoryError = category == null ? 'Pick one from the list' : null;
+      _amountError = amount == null || amount <= 0 ? 'Enter an amount' : null;
+    }); // [STATE]
+    if (name.isEmpty || category == null || amount == null || amount <= 0) {
+      return;
+    }
+    widget.onSave(
+      PlannedExpense(
+        name: name,
+        category: category,
+        amount: amount,
+        month: widget.month,
+        must: _must,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SizedBox(
+            width: 200,
+            child: TextField(
+              key: const ValueKey('expense-name'),
+              controller: _name,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: 'Name',
+                errorText: _nameError,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 300,
+            child: Autocomplete<String>(
+              initialValue: TextEditingValue(text: _category),
+              optionsBuilder: (value) => _matching(value.text),
+              onSelected: (value) => _category = value,
+              fieldViewBuilder: (context, controller, focus, onSubmitted) =>
+                  TextField(
+                    key: const ValueKey('expense-category'),
+                    controller: controller,
+                    focusNode: focus,
+                    onChanged: (value) => _category = value,
+                    onSubmitted: (_) => onSubmitted(),
+                    decoration: InputDecoration(
+                      labelText: 'Category',
+                      errorText: _categoryError,
+                    ),
+                  ),
+            ),
+          ),
+          SizedBox(
+            width: 140,
+            child: TextField(
+              key: const ValueKey('expense-amount'),
+              controller: _amount,
+              onSubmitted: (_) => _save(),
+              decoration: InputDecoration(
+                labelText: 'Amount',
+                prefixText: '\$ ',
+                errorText: _amountError,
+              ),
+            ),
+          ),
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: true, label: Text('Must')),
+              ButtonSegment(value: false, label: Text('Can wait')),
+            ],
+            selected: {_must},
+            onSelectionChanged: (s) => setState(() => _must = s.first), // [STATE]
+          ),
+          FilledButton(
+            onPressed: _save,
+            child: Text(widget.expense == null ? 'Add' : 'Save'),
+          ),
+          TextButton(onPressed: widget.onCancel, child: const Text('Cancel')),
+          if (widget.onRemove case final remove?)
+            IconButton(
+              tooltip: 'Remove expense',
+              iconSize: 18,
+              icon: const Icon(Icons.delete_outline_rounded),
+              onPressed: remove,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Everyday spending's amount: the user's own, or back to the usual one.
+class _EverydayForm extends StatefulWidget {
+  const _EverydayForm({
+    required this.amount,
+    required this.onCancel,
+    required this.onSave,
+    this.onReset,
+  });
+
+  final double amount;
+  final VoidCallback onCancel;
+  final ValueChanged<double> onSave;
+  final VoidCallback? onReset; // Null = it already is the usual one
+
+  @override
+  State<_EverydayForm> createState() => _EverydayFormState();
+}
+
+class _EverydayFormState extends State<_EverydayForm> {
+  late final _amount = TextEditingController(
+    text: widget.amount.toStringAsFixed(2),
+  );
+  String? _error; // [STATE]
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final amount = parseAmount(_amount.text);
+    if (amount == null || amount < 0) {
+      setState(() => _error = 'Enter an amount'); // [STATE]
+      return;
+    }
+    widget.onSave(amount);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SizedBox(
+            width: 200,
+            child: TextField(
+              key: const ValueKey('everyday-amount'),
+              controller: _amount,
+              autofocus: true,
+              onSubmitted: (_) => _save(),
+              decoration: InputDecoration(
+                labelText: 'Everyday spending',
+                prefixText: '\$ ',
+                errorText: _error,
+              ),
+            ),
+          ),
+          FilledButton(onPressed: _save, child: const Text('Save')),
+          TextButton(onPressed: widget.onCancel, child: const Text('Cancel')),
+          if (widget.onReset case final reset?)
+            TextButton(onPressed: reset, child: const Text('Use my average')),
+        ],
+      ),
+    );
+  }
+}
+
 /// The Money flow card, answer first: whether more came in than went out,
 /// the numbers behind it, and what changed since the month before. Below,
 /// the waterfall; a click on one of its bars shows what's inside it on top.
@@ -4947,7 +5712,10 @@ class MoneyFlowCard extends StatefulWidget {
     required this.month,
     this.previous,
     this.asOf,
+    this.projected = false,
   });
+
+  final bool projected; // true = the month hasn't started
 
   final MonthDetail detail; // The month shown
   final DateTime month; // Its 1st day
@@ -4963,7 +5731,11 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
 
   @override
   Widget build(BuildContext context) {
-    final steps = cashFlowSteps(widget.detail);
+    final steps = cashFlowSteps(
+      widget.detail,
+      projected: widget.projected,
+      inProgress: widget.projected, // Its first bar is the start
+    );
     final selected = steps.indexWhere(
       (s) => s.label == _picked && s.parts.isNotEmpty,
     );
@@ -4982,6 +5754,7 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
         const SizedBox(height: 16),
         WaterfallChart(
           steps: steps,
+          projected: widget.projected,
           selected: selected >= 0 ? selected : null,
           // The same bar again: back to the month
           onSelect: (i) => setState(
@@ -5068,9 +5841,17 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
       children: [
         _answer(
           context,
-          headline:
-              '${flow.net >= 0 ? 'You kept ${formatDollars(flow.net)}' : 'You spent ${formatDollars(-flow.net)} more than came in'}'
-              '${asOf == null ? '' : ' so far'}',
+          headline: switch ((widget.projected, flow.net >= 0)) {
+            (true, true) => "You'd keep ${formatDollars(flow.net)}",
+            (true, false) =>
+              "You'd spend ${formatDollars(-flow.net)} more than comes in",
+            (false, true) =>
+              'You kept ${formatDollars(flow.net)}'
+                  '${asOf == null ? '' : ' so far'}',
+            (false, false) =>
+              'You spent ${formatDollars(-flow.net)} more than came in'
+                  '${asOf == null ? '' : ' so far'}',
+          },
           color: flow.net >= 0 ? palette.good : palette.bad,
           facts: [
             ('Money in', formatDollars(flow.moneyIn)),
@@ -5152,7 +5933,10 @@ class WaterfallChart extends StatelessWidget {
     required this.steps,
     this.selected,
     this.onSelect,
+    this.projected = false,
   });
+
+  final bool projected; // true = a forecast: see-through, dashed bars
 
   final List<FlowStep> steps;
   final int? selected; // The bar whose parts are showing; the others dim
@@ -5219,9 +6003,11 @@ class WaterfallChart extends StatelessWidget {
     }
     // [STYLING] With a bar selected, the others step back
     Color shade(int i, Color color) =>
-        selected == null || selected == i
-        ? color
-        : color.withValues(alpha: 0.3);
+        color.withValues(
+          alpha:
+              (projected ? 0.4 : 1.0) *
+              (selected == null || selected == i ? 1.0 : 0.3),
+        );
 
     // What a bar's share is measured against: gross pay for the deductions,
     // take-home and other income for the spending
@@ -5476,6 +6262,10 @@ class WaterfallChart extends StatelessWidget {
                                     ? tos[i]
                                     : (froms[i] > tos[i] ? froms[i] : tos[i]),
                                 color: shade(i, barColors[i]),
+                                borderDashArray: projected ? const [4, 3] : null,
+                                borderSide: projected
+                                    ? BorderSide(color: barColors[i])
+                                    : null,
                                 width: (slot * 0.5).clamp(8.0, 40.0).toDouble(),
                                 borderRadius: BorderRadius.circular(4),
                                 // Expenses: essential part on top (gray,
@@ -5544,7 +6334,7 @@ class WaterfallChart extends StatelessWidget {
                           child: Center(
                           child: FlowCallout(
                             text:
-                                'This month ${step.amount >= 0 ? '+' : '−'}'
+                                '${projected ? 'Forecast' : 'This month'} ${step.amount >= 0 ? '+' : '−'}'
                                 '${formatShortDollars(step.amount.abs())}',
                             color: step.amount >= 0 ? palette.good : palette.bad,
                             onColor: step.amount >= 0

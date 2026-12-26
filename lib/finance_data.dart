@@ -1004,6 +1004,16 @@ FinanceSnapshot buildSnapshot(
     trend: trend,
     dailyTrend: dailyTrend,
     creditScores: creditScores,
+    categories: [
+      for (final e in typeOf.entries)
+        if (!essential.contains(e.key) &&
+            const {
+              CategoryType.fixed,
+              CategoryType.variable,
+              CategoryType.loan,
+            }.contains(e.value))
+          e.key,
+    ],
     months: months,
     monthlyTotals: [
       for (final entry in months.entries.toList().reversed)
@@ -1126,6 +1136,26 @@ class FilePlanStore implements PlanStore {
     final file = File(_goalsPath);
     await file.parent.create(recursive: true);
     await file.writeAsString(goalsToCsv(goals));
+  }
+
+  /// The planned expenses: planned_expenses.csv, next to plans.csv.
+  String get _expensesPath => [
+    File(path).parent.path,
+    'planned_expenses.csv',
+  ].join(Platform.pathSeparator);
+
+  @override
+  Future<List<PlannedExpense>> loadExpenses() async {
+    final file = File(_expensesPath);
+    if (!await file.exists()) return [];
+    return expensesFromCsv(await file.readAsString());
+  }
+
+  @override
+  Future<void> saveExpenses(List<PlannedExpense> expenses) async {
+    final file = File(_expensesPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsString(expensesToCsv(expenses));
   }
 
   @override
