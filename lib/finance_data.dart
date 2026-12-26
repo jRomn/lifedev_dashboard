@@ -811,6 +811,23 @@ FinanceSnapshot buildSnapshot(
     }
 
     final lastDay = DateTime(month.year, month.month + 1, 0);
+
+    // The tightest day, from real balances only. Each day is a new sum over
+    // the records, so months built on estimates are left out.
+    ({DateTime date, double amount})? lowestDay;
+    if (estimatedUntil == null || dayBefore.isAfter(estimatedUntil)) {
+      for (
+        var day = month;
+        !day.isAfter(lastDay) && !day.isAfter(updatedOn);
+        day = DateTime(day.year, day.month, day.day + 1)
+      ) {
+        final balance = availableOn(day);
+        if (balance != null &&
+            (lowestDay == null || balance < lowestDay.amount)) {
+          lowestDay = (date: day, amount: balance);
+        }
+      }
+    }
     final loans = [
       for (final name in {...loanPaid.keys, ...loanExtra.keys})
         loanFor(
@@ -839,6 +856,7 @@ FinanceSnapshot buildSnapshot(
       transfers: totalsOf(transfers),
       oneTimePurchases: oneTime,
       purchases: purchases,
+      lowestDay: start == null ? null : lowestDay,
     );
   }
 

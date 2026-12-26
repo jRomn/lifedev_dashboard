@@ -399,7 +399,12 @@ class MonthDetail {
     this.transfers = const [],
     this.oneTimePurchases = const [],
     this.purchases = const [],
+    this.lowestDay,
   });
+
+  /// The day the available balance was at its lowest. Null when the month's
+  /// balances are estimates, or there are none.
+  final ({DateTime date, double amount})? lowestDay;
 
   /// Every purchase and loan payment, for "where it goes". Empty when only
   /// category totals are known.
@@ -2192,6 +2197,98 @@ List<Goal> suggestedGoals(List<Goal> goals, double essentials, DateTime today) {
     for (final g in standardGoals(essentials, today))
       if (!names.contains(g.name.toLowerCase())) g,
   ];
+}
+
+/// What changed in one part of a month's cash flow since the month before.
+class FlowChange {
+  const FlowChange(this.name, this.amount, {required this.helped});
+
+  final String name; // "Take-home"
+  final double amount; // Now − before
+  final bool helped; // More in, or less out
+}
+
+/// A month's cash flow in short: money in, money out, what's left, and what
+/// changed since the month before.
+class CashFlowSummary {
+  const CashFlowSummary({
+    required this.moneyIn,
+    required this.moneyOut,
+    this.changes = const [],
+  });
+
+  /// With [throughDay] (a month under way), the month [before] counts only up
+  /// to that day, and only what has a date: no comparison when it has none.
+  factory CashFlowSummary.of(
+    MonthDetail month, {
+    MonthDetail? before,
+    int? throughDay,
+  }) {
+    final net = month.endingBalance - month.startingBalance;
+    final moneyIn = month.totalIncome + math.max(0, -month.transfersTotal);
+
+    final changes = <FlowChange>[];
+    void add(String name, double now, double then, {bool isIncome = false}) {
+      final change = now - then;
+      if (change.abs() < 1) return; // Cents aren't news
+      changes.add(FlowChange(name, change, helped: isIncome == change > 0));
+    }
+
+    final dated = before != null && before.purchases.isNotEmpty;
+    if (before != null && (throughDay == null || dated)) {
+      bool counts(DateTime d) => throughDay == null || d.day <= throughDay;
+      add(
+        'Take-home',
+        month.income,
+        before.paychecks
+            .where((p) => counts(p.payDate))
+            .fold(0.0, (sum, p) => sum + p.netPay),
+        isIncome: true,
+      );
+      if (throughDay == null) {
+        add(
+          'Other income',
+          month.otherIncomeTotal,
+          before.otherIncomeTotal,
+          isIncome: true,
+        );
+      }
+      double spent({required bool essential}) => throughDay == null
+          ? (essential ? before.essentialTotal : before.discretionarySpendTotal)
+          : before.purchases
+                .where((p) => counts(p.date) && p.essential == essential)
+                .fold(0.0, (sum, p) => sum + p.amount);
+      if (month.hasEssentials || before.hasEssentials) {
+        add('Essentials', month.essentialTotal, spent(essential: true));
+        add(
+          'Discretionary',
+          month.discretionarySpendTotal,
+          spent(essential: false),
+        );
+      } else {
+        add(
+          'Spending',
+          month.discretionarySpendTotal,
+          spent(essential: false),
+        );
+      }
+      if (throughDay == null) {
+        add('Transfers out', month.transfersTotal, before.transfersTotal);
+      }
+      changes.sort((a, b) => b.amount.abs().compareTo(a.amount.abs()));
+    }
+    return CashFlowSummary(
+      moneyIn: moneyIn,
+      moneyOut: moneyIn - net,
+      changes: changes,
+    );
+  }
+
+  final double moneyIn; // Take-home, other income, and transfers in
+  final double moneyOut; // Loans, expenses, and transfers out
+  final List<FlowChange> changes; // Largest first
+
+  double get net => moneyIn - moneyOut; // The statement's Net Change in Cash
 }
 
 /// How a change reads: good news, worth a look, or trouble.

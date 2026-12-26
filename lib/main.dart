@@ -801,8 +801,6 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-    final colors = Theme.of(context).colorScheme; // [STYLING]
     final data = widget.data;
 
     // Start on the newest month, or reset if a reload removed the selection.
@@ -815,57 +813,83 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     final current =
         month == DateTime(data.updatedOn.year, data.updatedOn.month);
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          PageHeader(title: 'Cash Flow', data: data, onReload: widget.onReload),
-          const SizedBox(height: 4),
-          Text(
-            "Where the money came from, where it went, and what's left.",
-            style: textTheme.bodyMedium?.copyWith(
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 24),
-          if (month == null || detail == null)
-            const AppCard(child: Text('No transactions or paychecks yet.'))
-          else ...[
-            // MONTH SELECTOR (left): actual months only
-            Row(
-              children: [
-                MonthPicker(
-                  value: month,
-                  available: data.months.keys.toSet(),
-                  onChanged: (m) => setState(() => _month = m), // [STATE]
-                ),
-                // The month still under way: say its numbers are so far
-                if (month ==
-                    DateTime(data.updatedOn.year, data.updatedOn.month)) ...[
-                  const SizedBox(width: 12),
-                  Text(
-                    'Month to date · as of '
-                    '${DateFormat('MMM d').format(data.updatedOn)}',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    // The months on each side, newest first in the data
+    final keys = data.months.keys.toList();
+    final at = month == null ? -1 : keys.indexOf(month);
+    final older = at >= 0 && at + 1 < keys.length ? keys[at + 1] : null;
+    final newer = at > 0 ? keys[at - 1] : null;
+
+    final theme = Theme.of(context); // [STYLING]
+    return Theme(
+      data: theme.copyWith(textTheme: compactText(theme.textTheme)),
+      child: Builder(
+        builder: (context) => SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PageHeader(title: 'Cash Flow', data: data, onReload: widget.onReload),
+              const SizedBox(height: 16),
+              if (month == null || detail == null)
+                const AppCard(child: Text('No transactions or paychecks yet.'))
+              else ...[
+                // MONTH SELECTOR (left): actual months only, with ‹ › to step
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Previous month',
+                      icon: const Icon(Icons.chevron_left_rounded),
+                      onPressed: older == null
+                          ? null
+                          : () => setState(() => _month = older), // [STATE]
                     ),
+                    MonthPicker(
+                      value: month,
+                      available: data.months.keys.toSet(),
+                      onChanged: (m) => setState(() => _month = m), // [STATE]
+                    ),
+                    IconButton(
+                      tooltip: 'Next month',
+                      icon: const Icon(Icons.chevron_right_rounded),
+                      onPressed: newer == null
+                          ? null
+                          : () => setState(() => _month = newer), // [STATE]
+                    ),
+                    // The month still under way: say its numbers are so far
+                    if (month ==
+                        DateTime(data.updatedOn.year, data.updatedOn.month)) ...[
+                      const SizedBox(width: 12),
+                      Text(
+                        'Month to date · as of '
+                        '${DateFormat('MMM d').format(data.updatedOn)}',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 12),
+                AppCard(
+                  child: MoneyFlowCard(
+                    detail: detail,
+                    month: month,
+                    previous: data.months[DateTime(month.year, month.month - 1)],
+                    asOf: current ? data.updatedOn : null,
                   ),
-                ],
+                ),
+                const SizedBox(height: 24),
+                AppCard(
+                  child: CashFlowStatement(
+                    detail: detail,
+                    monthStart: month,
+                    asOf: current ? data.updatedOn : null,
+                  ),
+                ),
               ],
-            ),
-            const SizedBox(height: 12),
-            AppCard(child: WaterfallChart(steps: cashFlowSteps(detail))),
-            const SizedBox(height: 24),
-            AppCard(
-              child: CashFlowStatement(
-                detail: detail,
-                monthStart: month,
-                asOf: current ? data.updatedOn : null,
-              ),
-            ),
-          ],
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -4766,7 +4790,10 @@ class FlowStep {
     this.kind, {
     this.stage = 0,
     this.essentialPart = 0,
+    this.parts = const [],
   });
+
+  final List<CategoryTotal> parts; // What's inside; empty = a balance
 
   final String label;
   final double amount; // Positive, except a change, which keeps its sign
@@ -4793,6 +4820,7 @@ List<FlowStep> cashFlowSteps(
       month.deductionsFor(PayGroup.retirement) +
       month.deductionsFor(PayGroup.hsa);
   final change = month.endingBalance - month.startingBalance;
+  String payday(Paycheck p) => 'Paid ${DateFormat('MMM d').format(p.payDate)}';
   return [
     FlowStep(
       projected && !inProgress ? 'Available' : 'Start',
@@ -4801,13 +4829,22 @@ List<FlowStep> cashFlowSteps(
     ),
     // 1. PAY
     if (month.grossIncome > 0)
-      FlowStep('Gross', month.grossIncome, FlowKind.inflow, stage: 1),
+      FlowStep(
+        'Gross',
+        month.grossIncome,
+        FlowKind.inflow,
+        stage: 1,
+        parts: [
+          for (final p in month.paychecks) CategoryTotal(payday(p), p.gross),
+        ],
+      ),
     if (month.deductionsFor(PayGroup.taxes) > 0)
       FlowStep(
         'Taxes',
         month.deductionsFor(PayGroup.taxes),
         FlowKind.outflow,
         stage: 1,
+        parts: month.deductionItems(PayGroup.taxes),
       ),
     if (month.deductionsFor(PayGroup.insurance) > 0)
       FlowStep(
@@ -4815,16 +4852,52 @@ List<FlowStep> cashFlowSteps(
         month.deductionsFor(PayGroup.insurance),
         FlowKind.outflow,
         stage: 1,
+        parts: month.deductionItems(PayGroup.insurance),
       ),
     if (contributions > 0)
-      FlowStep('Savings', contributions, FlowKind.saving, stage: 1),
+      FlowStep(
+        'Savings',
+        contributions,
+        FlowKind.saving,
+        stage: 1,
+        parts: [
+          ...month.deductionItems(PayGroup.retirement),
+          ...month.deductionItems(PayGroup.hsa),
+        ],
+      ),
     // 2. SPENDING
     if (month.income > 0)
-      FlowStep('Take-home', month.income, FlowKind.subtotal, stage: 2),
+      FlowStep(
+        'Take-home',
+        month.income,
+        FlowKind.subtotal,
+        stage: 2,
+        parts: [
+          for (final p in month.paychecks) CategoryTotal(payday(p), p.netPay),
+        ],
+      ),
     if (month.otherIncomeTotal > 0)
-      FlowStep('Other', month.otherIncomeTotal, FlowKind.inflow, stage: 2),
+      FlowStep(
+        'Other',
+        month.otherIncomeTotal,
+        FlowKind.inflow,
+        stage: 2,
+        parts: month.otherIncome,
+      ),
     if (month.loansTotal > 0)
-      FlowStep('Loans', month.loansTotal, FlowKind.outflow, stage: 2),
+      FlowStep(
+        'Loans',
+        month.loansTotal,
+        FlowKind.outflow,
+        stage: 2,
+        parts: [
+          for (final l in month.loans) ...[
+            if (l.payment > 0) CategoryTotal('${l.name} payment', l.payment),
+            if (l.extraPrincipal > 0)
+              CategoryTotal('${l.name} extra principal', l.extraPrincipal),
+          ],
+        ],
+      ),
     // Expenses: with essentials marked, the bar is split into its essential
     // part (top) and its discretionary part.
     if (month.categorySpendsTotal > 0)
@@ -4834,6 +4907,10 @@ List<FlowStep> cashFlowSteps(
         FlowKind.outflow,
         stage: 2,
         essentialPart: month.essentialSpendsTotal,
+        parts: [
+          for (final g in groupExpenses(month.categorySpends))
+            CategoryTotal(g.name, g.total),
+        ],
       ),
     if (month.transfersTotal != 0)
       FlowStep(
@@ -4841,6 +4918,13 @@ List<FlowStep> cashFlowSteps(
         month.transfersTotal.abs(),
         month.transfersTotal > 0 ? FlowKind.outflow : FlowKind.inflow,
         stage: 2,
+        parts: [
+          for (final t in month.transfers)
+            CategoryTotal(
+              t.name,
+              month.transfersTotal > 0 ? t.amount : -t.amount,
+            ),
+        ],
       ),
     // 3. RESULT
     FlowStep('Net change', change, FlowKind.change, stage: 3),
@@ -4853,14 +4937,227 @@ List<FlowStep> cashFlowSteps(
   ];
 }
 
+/// The Money flow card, answer first: whether more came in than went out,
+/// the numbers behind it, and what changed since the month before. Below,
+/// the waterfall; a click on one of its bars shows what's inside it on top.
+class MoneyFlowCard extends StatefulWidget {
+  const MoneyFlowCard({
+    super.key,
+    required this.detail,
+    required this.month,
+    this.previous,
+    this.asOf,
+  });
+
+  final MonthDetail detail; // The month shown
+  final DateTime month; // Its 1st day
+  final MonthDetail? previous; // The month before, to compare
+  final DateTime? asOf; // Given = the month is still under way
+
+  @override
+  State<MoneyFlowCard> createState() => _MoneyFlowCardState();
+}
+
+class _MoneyFlowCardState extends State<MoneyFlowCard> {
+  String? _picked; // [STATE] The bar clicked, by name; null = the month
+
+  @override
+  Widget build(BuildContext context) {
+    final steps = cashFlowSteps(widget.detail);
+    final selected = steps.indexWhere(
+      (s) => s.label == _picked && s.parts.isNotEmpty,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const CardTitle('Money flow'),
+        const SizedBox(height: 8),
+        // [LAYOUT] A steady height, so the chart stays put on a click
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 96),
+          child: selected >= 0
+              ? _step(context, steps[selected])
+              : _month(context),
+        ),
+        const SizedBox(height: 16),
+        WaterfallChart(
+          steps: steps,
+          selected: selected >= 0 ? selected : null,
+          // The same bar again: back to the month
+          onSelect: (i) => setState(
+            () => _picked = i == selected ? null : steps[i].label,
+          ), // [STATE]
+        ),
+      ],
+    );
+  }
+
+  /// A headline, then its numbers in a row.
+  Widget _answer(
+    BuildContext context, {
+    required String headline,
+    required Color color,
+    required List<(String, String)> facts,
+    Widget? trailing,
+  }) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                headline,
+                style: textTheme.titleLarge?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            ?trailing,
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 40,
+          runSpacing: 8,
+          children: [
+            for (final (label, value) in facts)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(label, style: muted),
+                  Text(
+                    value,
+                    style: textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// THE MONTH: more in or more out, its tightest day, and what changed
+  Widget _month(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final asOf = widget.asOf;
+    final flow = CashFlowSummary.of(
+      widget.detail,
+      before: widget.previous,
+      throughDay: asOf?.day,
+    );
+    final lowest = widget.detail.lowestDay;
+    final before = DateTime(widget.month.year, widget.month.month - 1);
+    final name = DateFormat('MMM').format(before);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _answer(
+          context,
+          headline:
+              '${formatDollars(flow.net.abs())} more '
+              '${flow.net >= 0 ? 'came in than went out' : 'went out than came in'}'
+              '${asOf == null ? '' : ' so far'}',
+          color: flow.net >= 0 ? palette.good : palette.bad,
+          facts: [
+            ('Money in', formatDollars(flow.moneyIn)),
+            ('Money out', formatDollars(flow.moneyOut)),
+            // The month's ends can't hide its tightest day
+            if (lowest != null)
+              (
+                'Lowest balance',
+                '${lowest.amount < 0 ? '−' : ''}'
+                    '${formatDollars(lowest.amount.abs())}'
+                    ' · ${DateFormat('MMM d').format(lowest.date)}',
+              ),
+          ],
+        ),
+        if (flow.changes.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text.rich(
+            TextSpan(
+              style: muted,
+              children: [
+                TextSpan(
+                  text:
+                      'vs. $name${asOf == null ? '' : ' 1–${asOf.day}'}',
+                ),
+                for (final c in flow.changes) ...[
+                  TextSpan(text: '  ·  ${c.name} '),
+                  TextSpan(
+                    text:
+                        '${formatDollars(c.amount.abs())} '
+                        '${c.amount > 0 ? 'more' : 'less'}',
+                    style: TextStyle(
+                      color: c.helped ? palette.good : palette.bad,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// ONE BAR: what's inside it, largest first
+  Widget _step(BuildContext context, FlowStep step) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    const shown = 5;
+    final parts = [
+      for (final p in step.parts)
+        if (p.amount != 0) p,
+    ]..sort((a, b) => b.amount.compareTo(a.amount));
+    final rest = parts.skip(shown).toList();
+    return _answer(
+      context,
+      headline: '${step.label} · ${formatDollars(step.amount)}',
+      color: colors.onSurface,
+      facts: [
+        for (final p in parts.take(shown)) (p.name, formatDollars(p.amount)),
+        if (rest.isNotEmpty) ('${rest.length} more', formatDollars(sumOf(rest))),
+      ],
+      trailing: IconButton(
+        tooltip: 'Back to the month',
+        iconSize: 18,
+        icon: const Icon(Icons.close_rounded),
+        onPressed: () => setState(() => _picked = null), // [STATE]
+      ),
+    );
+  }
+}
+
 /// Waterfall chart: each bar starts where the previous step ended.
 /// Balances are full bars; money in rises; money out falls. Take-home and
 /// Net change are drawn from the start level (the dashed line), so you can
 /// see how far each one moves you. Shaded bands match the statement's blocks.
 class WaterfallChart extends StatelessWidget {
-  const WaterfallChart({super.key, required this.steps});
+  const WaterfallChart({
+    super.key,
+    required this.steps,
+    this.selected,
+    this.onSelect,
+  });
 
   final List<FlowStep> steps;
+  final int? selected; // The bar whose parts are showing; the others dim
+  final ValueChanged<int>? onSelect; // A click on a bar or its name
 
   /// "$11.3k", "$925": short enough to sit under a bar.
   static String _short(double value) => formatShortDollars(value);
@@ -4918,6 +5215,30 @@ class WaterfallChart extends StatelessWidget {
       }
     }
 
+    void select(int i) {
+      if (steps[i].parts.isNotEmpty) onSelect?.call(i);
+    }
+    // [STYLING] With a bar selected, the others step back
+    Color shade(int i, Color color) =>
+        selected == null || selected == i
+        ? color
+        : color.withValues(alpha: 0.3);
+
+    // What a bar's share is measured against: gross pay for the deductions,
+    // take-home and other income for the spending
+    double sumFor(Set<String> labels) => steps
+        .where((s) => labels.contains(s.label) && s.kind != FlowKind.outflow)
+        .fold(0.0, (sum, s) => sum + s.amount);
+    final gross = sumFor(const {'Gross'});
+    final available = sumFor(const {'Take-home', 'Other'});
+    String? shareOf(FlowStep s) {
+      if (s.kind != FlowKind.outflow && s.kind != FlowKind.saving) return null;
+      final whole = s.stage == 1 ? gross : available;
+      if (whole <= 0) return null;
+      return '${formatPercent(s.amount / whole * 100)} of '
+          '${s.stage == 1 ? 'gross pay' : 'the money in'}';
+    }
+
     // Zoom the vertical axis to where the action is, in round thousands.
     // Balances are drawn from the bottom of the chart.
     final values = [...froms, ...tos];
@@ -4940,8 +5261,6 @@ class WaterfallChart extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const CardTitle('Money flow'),
-        const SizedBox(height: 8),
         // LEGEND: what each color means
         Wrap(
           spacing: 16,
@@ -5055,7 +5374,13 @@ class WaterfallChart extends StatelessWidget {
                               final strong =
                                   step.kind == FlowKind.total ||
                                   step.kind == FlowKind.change;
-                              return Padding(
+                              return InkWell(
+                                key: ValueKey('flow-${step.label}'),
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: onSelect == null || step.parts.isEmpty
+                                    ? null
+                                    : () => select(i),
+                                child: Padding(
                                 padding: const EdgeInsets.only(top: 6),
                                 child: Column(
                                   children: [
@@ -5074,28 +5399,66 @@ class WaterfallChart extends StatelessWidget {
                                     ),
                                   ],
                                 ),
+                                ),
                               );
                             },
                           ),
                         ),
                       ),
                       barTouchData: BarTouchData(
+                        // A click shows what's inside the bar, on top
+                        touchCallback: (event, response) {
+                          final i = response?.spot?.touchedBarGroupIndex;
+                          if (event is FlTapUpEvent && i != null) select(i);
+                        },
+                        mouseCursorResolver: (event, response) {
+                          final i = response?.spot?.touchedBarGroupIndex;
+                          return i != null &&
+                                  onSelect != null &&
+                                  steps[i].parts.isNotEmpty
+                              ? SystemMouseCursors.click
+                              : MouseCursor.defer;
+                        },
                         touchTooltipData: BarTouchTooltipData(
                           getTooltipColor: (_) => tooltipColor(context),
+                          maxContentWidth: 260,
+                          fitInsideHorizontally: true, // [LAYOUT] Never cut
+                          fitInsideVertically: true,
                           getTooltipItem: (group, groupIndex, rod, rodIndex) {
                             final step = steps[group.x];
                             final essential = step.essentialPart;
+                            final base = tooltipTextStyle(context).copyWith(
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            );
+                            final bold = base.copyWith(
+                              fontWeight: FontWeight.w700,
+                            );
+                            final quiet = base.copyWith(
+                              color: colors.onInverseSurface.withValues(
+                                alpha: 0.75,
+                              ),
+                            );
+                            TextSpan row(String label, double v) => TextSpan(
+                              children: [
+                                TextSpan(text: '\n$label  ', style: quiet),
+                                TextSpan(text: formatDollars(v), style: bold),
+                              ],
+                            );
                             return BarTooltipItem(
-                              [
-                                step.label,
-                                '${signs[group.x]}${formatDollars(step.amount.abs())}',
+                              '${step.label}  '
+                              '${signs[group.x]}${formatDollars(step.amount.abs())}',
+                              bold,
+                              textAlign: TextAlign.left,
+                              children: [
+                                if (shareOf(step) case final share?)
+                                  TextSpan(text: '\n$share', style: quiet),
                                 if (essential > 0) ...[
-                                  'Essential ${formatDollars(essential)}',
-                                  'Discretionary '
-                                      '${formatDollars(step.amount - essential)}',
+                                  row('Essential', essential),
+                                  row('Discretionary', step.amount - essential),
                                 ],
-                              ].join('\n'),
-                              tooltipTextStyle(context),
+                              ],
                             );
                           },
                         ),
@@ -5113,7 +5476,7 @@ class WaterfallChart extends StatelessWidget {
                                 toY: steps[i].kind == FlowKind.total
                                     ? tos[i]
                                     : (froms[i] > tos[i] ? froms[i] : tos[i]),
-                                color: barColors[i],
+                                color: shade(i, barColors[i]),
                                 width: (slot * 0.5).clamp(8.0, 40.0).toDouble(),
                                 borderRadius: BorderRadius.circular(4),
                                 // Expenses: essential part on top (gray,
@@ -5123,12 +5486,12 @@ class WaterfallChart extends StatelessWidget {
                                         BarChartRodStackItem(
                                           tos[i],
                                           froms[i] - steps[i].essentialPart,
-                                          palette.flowSpending,
+                                          shade(i, palette.flowSpending),
                                         ),
                                         BarChartRodStackItem(
                                           froms[i] - steps[i].essentialPart,
                                           froms[i],
-                                          palette.flowDeduction,
+                                          shade(i, palette.flowDeduction),
                                         ),
                                       ]
                                     : const [],
@@ -5178,7 +5541,8 @@ class WaterfallChart extends StatelessWidget {
                                   (constraints.maxHeight - 68) -
                               30,
                         ),
-                        child: Center(
+                        child: IgnorePointer(
+                          child: Center(
                           child: FlowCallout(
                             text:
                                 'This month ${step.amount >= 0 ? '+' : '−'}'
@@ -5189,6 +5553,7 @@ class WaterfallChart extends StatelessWidget {
                                           ?.onSuccess ??
                                       colors.onPrimary)
                                 : colors.onError,
+                          ),
                           ),
                         ),
                       ),
@@ -5201,8 +5566,6 @@ class WaterfallChart extends StatelessWidget {
     );
   }
 }
-
-/// The statement table: every line of the month's cash flow, with groups
 
 /// A small callout tag with a pointer underneath, marking the chart's
 /// takeaway. Same rounded-tag template as the block names, in the bar's
@@ -5388,6 +5751,7 @@ class _FlowOverlayPainter extends CustomPainter {
   bool shouldRepaint(_FlowOverlayPainter old) => true;
 }
 
+/// The statement table: every line of the month's cash flow, with groups
 /// that expand to show their items.
 class CashFlowStatement extends StatelessWidget {
   // Constructor

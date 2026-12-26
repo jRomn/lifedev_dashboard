@@ -276,6 +276,34 @@ void main() {
     expect(find.textContaining('As of'), findsNothing);
   });
 
+  testWidgets('Money flow: the answer first, a click shows a bar', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await openScreen(tester, 'Cash Flow');
+    expect(find.textContaining('Where the money came from'), findsNothing);
+    expect(find.textContaining('so far'), findsWidgets);
+
+    // One month back, with ‹: a finished month, compared with September
+    await tester.tap(find.byTooltip('Previous month'));
+    await tester.pumpAndSettle();
+    expect(find.text('October 2026'), findsOneWidget);
+    expect(find.textContaining('vs. Sep'), findsOneWidget);
+    expect(find.textContaining(r'$292.95 less'), findsOneWidget);
+
+    // A click on Expenses: what's inside it, then back to the month
+    final expenses = find.byKey(const ValueKey('flow-Expenses'));
+    await tester.ensureVisible(expenses);
+    await tester.pumpAndSettle();
+    await tester.tap(expenses);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Expenses · '), findsOneWidget);
+    expect(find.textContaining('vs. Sep'), findsNothing);
+    await tester.tap(find.byTooltip('Back to the month'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('vs. Sep'), findsOneWidget);
+  });
+
   testWidgets('Projection: the forecast, then your plan', (tester) async {
     await pumpApp(tester);
     await openScreen(tester, 'Projection');
@@ -1910,6 +1938,57 @@ void main() {
     expect(plain.every((s) => s.essentialPart == 0), isTrue);
   });
 
+  test('Money flow: every bar opens to parts that add up to it', () {
+    for (final step in cashFlowSteps(essentialsMonth())) {
+      if (step.parts.isEmpty) continue; // A balance
+      expect(sumOf(step.parts), closeTo(step.amount, 0.001));
+    }
+  });
+
+  test('Cash flow summary: a month under way compares the same days', () {
+    MonthDetail month(List<Purchase> purchases) {
+      final essential = purchases.where((p) => p.essential);
+      final other = purchases.where((p) => !p.essential);
+      return MonthDetail(
+        paychecks: const [],
+        startingBalance: 1000,
+        fixedExpenses: const [],
+        variableExpenses: [
+          for (final p in purchases) CategoryTotal(p.path.first, p.amount),
+        ],
+        categorySpends: [
+          for (final p in essential)
+            CategorySpend(p.path, p.amount, essential: true),
+          for (final p in other) CategorySpend(p.path, p.amount),
+        ],
+        purchases: purchases,
+      );
+    }
+
+    final november = month([
+      Purchase(DateTime(2026, 11, 5), const ['Rent'], 900, essential: true),
+      Purchase(DateTime(2026, 11, 8), const ['Clothing'], 100),
+      Purchase(DateTime(2026, 11, 28), const ['Clothing'], 400),
+    ]);
+    final december = month([
+      Purchase(DateTime(2026, 12, 5), const ['Rent'], 900, essential: true),
+      Purchase(DateTime(2026, 12, 9), const ['Clothing'], 250),
+    ]);
+
+    // Through the 10th: the 28th doesn't count yet, and rent didn't change
+    final soFar = CashFlowSummary.of(december, before: november, throughDay: 10);
+    expect(soFar.net, closeTo(-1150, 0.001));
+    expect(soFar.moneyOut, closeTo(1150, 0.001));
+    expect(soFar.changes.single.name, 'Discretionary');
+    expect(soFar.changes.single.amount, closeTo(150, 0.001));
+    expect(soFar.changes.single.helped, isFalse);
+
+    // The whole month: less than November
+    final whole = CashFlowSummary.of(december, before: november);
+    expect(whole.changes.single.amount, closeTo(-250, 0.001));
+    expect(whole.changes.single.helped, isTrue);
+  });
+
   test('Left to spend uses the same pieces as the statement', () {
     final month = MonthDetail(
       paychecks: testPaychecks,
@@ -2146,6 +2225,10 @@ void main() {
     // exactly there: 2040 checking + 90 cash − 0 owed.
     expect(october.endingBalance, closeTo(2130, 0.001));
     expect(november.startingBalance, closeTo(2130, 0.001));
+
+    // The tightest day: before the paycheck, after the farm stand
+    expect(october.lowestDay?.date, DateTime(2026, 10, 7));
+    expect(october.lowestDay?.amount, closeTo(730, 0.001));
 
     // Today's balances follow the transactions since the last record.
     final cash = data.accounts.firstWhere((a) => a.name == 'Cash');
