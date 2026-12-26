@@ -290,7 +290,7 @@ void main() {
     expect(find.text('October 2026'), findsOneWidget);
     expect(find.textContaining('vs. Sep'), findsOneWidget);
     expect(find.textContaining(r'$292.95 less'), findsOneWidget);
-    expect(find.textContaining('more than came in'), findsOneWidget);
+    expect(find.text(r'You kept $2,107.92'), findsOneWidget);
 
     // A click on Expenses: what's inside it, then back to the month
     final expenses = find.byKey(const ValueKey('flow-Expenses'));
@@ -361,9 +361,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextButton, 'Must'), findsOneWidget);
 
-    // Another screen and back: it's still there
-    await tester.tap(find.byTooltip('Open sidebar'));
-    await tester.pumpAndSettle();
+    // Another screen and back (the sidebar is still open): it's kept
     await tester.tap(find.text('Projection'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cash Flow'));
