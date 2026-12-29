@@ -2016,12 +2016,17 @@ class EverydayEstimate {
   const EverydayEstimate({
     this.amount = 0,
     this.planned = 0,
-    this.groups = const [],
+    this.spends = const [],
   });
 
   final double amount;
   final double planned; // Left out: its categories are planned one by one
-  final List<CategoryTotal> groups; // What [amount] is made of, largest first
+  final List<CategorySpend> spends; // What [amount] is made of, by category
+
+  /// The same, by group ("Food"), largest first.
+  List<CategoryTotal> get groups => [
+    for (final g in groupExpenses(spends)) CategoryTotal(g.name, g.total),
+  ]..sort((a, b) => b.amount.compareTo(a.amount));
 }
 
 /// Everyday spending, from the purchases under [everydayLimit]: the average
@@ -2036,7 +2041,7 @@ EverydayEstimate everydaySpending(
     for (final m in completeMonths(data).take(months))
       if (m.purchases.isNotEmpty) m,
   ];
-  final groups = <String, double>{};
+  final totals = <String, double>{}; // "Food > Lunch" → a month's average
   var planned = 0.0;
   for (final m in recent) {
     for (final p in m.purchases) {
@@ -2047,19 +2052,20 @@ EverydayEstimate everydaySpending(
         continue;
       }
       final share = p.amount / recent.length;
-      if (except.contains(p.path.join(' > '))) {
+      final path = p.path.join(' > ');
+      if (except.contains(path)) {
         planned += share;
       } else {
-        groups[p.path.first] = (groups[p.path.first] ?? 0) + share;
+        totals[path] = (totals[path] ?? 0) + share;
       }
     }
   }
   return EverydayEstimate(
-    amount: groups.values.fold(0.0, (sum, v) => sum + v),
+    amount: totals.values.fold(0.0, (sum, v) => sum + v),
     planned: planned,
-    groups: [
-      for (final e in groups.entries) CategoryTotal(e.key, e.value),
-    ]..sort((a, b) => b.amount.compareTo(a.amount)),
+    spends: [
+      for (final e in totals.entries) CategorySpend(e.key.split(' > '), e.value),
+    ],
   );
 }
 
@@ -2159,12 +2165,14 @@ List<PlacedExpense> placeExpenses(
 
 /// A month that hasn't started, as a month: the latest paycheck on its pay
 /// dates, the usual essentials, and the planned spending that's [placed].
-/// The Sheet isn't touched.
+/// [everyday] is what everyday spending is made of, so it's shown by
+/// category. The Sheet isn't touched.
 MonthDetail forecastMonthDetail(
   FinanceSnapshot data,
   DateTime month,
-  List<PlacedExpense> placed,
-) {
+  List<PlacedExpense> placed, {
+  List<CategorySpend> everyday = const [],
+}) {
   final checks = [for (final m in data.months.values) ...m.paychecks]
     ..sort((a, b) => a.payDate.compareTo(b.payDate));
   final monthEnd = DateTime(month.year, month.month + 1, 0);
@@ -2188,7 +2196,8 @@ MonthDetail forecastMonthDetail(
     }
   }
 
-  // The essentials: a 3-month average, and each loan's regular payment
+  // The essentials: a 3-month average, and each loan's regular payment.
+  // Only what repeats: an occasional bill or a refund isn't next month's.
   final recent = completeMonths(data).take(3).toList();
   final marked = recent.any((m) => m.hasEssentials);
   final spends = averageSpends([
@@ -2197,7 +2206,15 @@ MonthDetail forecastMonthDetail(
         for (final s in m.categorySpends)
           if (marked ? s.essential : s.planned) s,
       ],
-  ]);
+  ])..removeWhere((s) {
+    final path = s.path.join(' > ');
+    final paid = recent.where(
+      (m) => m.categorySpends.any(
+        (c) => c.amount > 0 && c.path.join(' > ') == path,
+      ),
+    );
+    return s.amount <= 0 || paid.length < math.min(2, recent.length);
+  });
   final payments = <String, double>{};
   final extras = <String, double>{};
   final essentialLoans = <String>{};
@@ -2210,17 +2227,38 @@ MonthDetail forecastMonthDetail(
     }
   }
 
-  // The plan
+  // The plan, in the Categories tab's order. The items are "planned":
+  // known in advance; everyday spending is shared among its categories.
+  final chosen = <CategorySpend>[];
+  final usual = everyday.fold(0.0, (sum, c) => sum + c.amount);
   for (final p in placed) {
     if (!p.counted || p.amount <= 0) continue;
-    final path = p.expense?.category.split(' > ') ?? const ['Everyday'];
+    final e = p.expense;
+    if (e == null) {
+      if (usual <= 0) {
+        chosen.add(CategorySpend(const ['Everyday'], p.amount));
+      } else {
+        for (final c in everyday) {
+          chosen.add(CategorySpend(c.path, c.amount * p.amount / usual));
+        }
+      }
+      continue;
+    }
+    final path = e.category.split(' > ');
     if (path.length == 3 && path.first == 'Loans') {
       final to = path.last == 'Payment' ? payments : extras;
       to[path[1]] = (to[path[1]] ?? 0) + p.amount;
     } else {
-      spends.add(CategorySpend(path, p.amount));
+      chosen.add(CategorySpend(path, p.amount, planned: true));
     }
   }
+  int order(CategorySpend c) {
+    final at = data.categories.indexOf(c.path.join(' > '));
+    return at < 0 ? data.categories.length : at;
+  }
+
+  chosen.sort((a, b) => order(a).compareTo(order(b)));
+  spends.addAll(chosen);
 
   return MonthDetail(
     paychecks: pay,

@@ -1051,6 +1051,28 @@ void main() {
     expect(find.byType(RuleBadge), findsNWidgets(3));
     expect(find.text('Expenses'), findsNothing);
 
+    // A refund in a month without its bill: money back, one sign
+    await show(
+      const MonthDetail(
+        paychecks: [],
+        startingBalance: 0,
+        fixedExpenses: [],
+        variableExpenses: [],
+        categorySpends: [
+          CategorySpend(
+            ['Transportation', 'Insurance'],
+            -299.47,
+            planned: true,
+            essential: true,
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(r'+$299.47'), findsWidgets);
+    expect(find.textContaining('−-'), findsNothing);
+    expect(find.textContaining('Refund'), findsWidgets);
+
     // Nothing marked: the plain layout, as before.
     await show(essentialsMonth(marked: false));
     expect(find.text('Loans'), findsOneWidget);
@@ -2266,6 +2288,65 @@ void main() {
       );
     });
 
+    test('the forecast lists categories, and only bills that repeat', () {
+      MonthDetail month(int number, List<CategorySpend> spends) => MonthDetail(
+        paychecks: const [],
+        startingBalance: 0,
+        fixedExpenses: const [],
+        variableExpenses: const [],
+        categorySpends: spends,
+        purchases: [
+          Purchase(DateTime(2026, number, 3), const ['Food', 'Lunch'], 40),
+          Purchase(DateTime(2026, number, 4), const ['Food', 'Coffee'], 20),
+        ],
+      );
+      const rent = CategorySpend(['Housing', 'Rent'], 2400, essential: true);
+      final september = month(9, const [
+        rent,
+        CategorySpend(['Transport', 'Insurance'], -299.47, essential: true),
+        CategorySpend(['Transport', 'Registration'], 115, essential: true),
+      ]);
+      final data = FinanceSnapshot(
+        accounts: const [],
+        netWorthHistory: const [],
+        categories: const ['Food > Coffee', 'Food > Lunch', 'Clothing > Tops'],
+        months: {
+          DateTime(2026, 12): month(12, const [rent]),
+          DateTime(2026, 11): month(11, const [rent]),
+          DateTime(2026, 10): month(10, const [rent]),
+          DateTime(2026, 9): september,
+        },
+        monthlyTotals: const [],
+        days: const [],
+        projectionMonth: DateTime(2026, 12),
+        projection: september,
+        updatedOn: DateTime(2026, 12, 29),
+      );
+      final estimate = everydaySpending(data);
+      MonthDetail with_(double everyday) => forecastMonthDetail(
+        data,
+        january,
+        placeExpenses([plan('Shirt', 88)], everyday: everyday),
+        everyday: estimate.spends,
+      );
+
+      final detail = with_(estimate.amount);
+      expect(detail.essentialTotal, closeTo(2400, 0.001)); // Rent alone
+      expect(detail.categorySpends.map((c) => c.path.join(' > ')), [
+        'Housing > Rent',
+        'Food > Coffee',
+        'Food > Lunch',
+        'Clothing > Tops',
+      ]);
+      expect(detail.categorySpends.last.planned, isTrue);
+      expect(detail.discretionarySpendTotal, closeTo(148, 0.001));
+
+      // The user's own amount: the same categories, in proportion
+      final own = with_(30);
+      expect(own.categorySpends[1].amount, closeTo(10, 0.001));
+      expect(own.categorySpends[2].amount, closeTo(20, 0.001));
+    });
+
     test('saved and read back in the same order', () {
       final list = [
         plan('Boots, brown', 250.5).copyWith(on: false),
@@ -2328,6 +2409,8 @@ void main() {
     await show([item('Boots', 204.95), item('Shirt', 88)]);
     expect(find.text('Left to target'), findsOneWidget);
     expect(find.text(r'+$1,287.17'), findsOneWidget);
+    expect(find.text(r'$2,290.12'), findsOneWidget); // After essentials
+    expect(find.text(r'$1,002.95'), findsOneWidget); // − Discretionary
     expect(find.text(r'$1,290.00'), findsOneWidget); // After everyday
     expect(find.text(r'$1,085.05'), findsOneWidget); // After the boots
     expect(find.text(r'$997.05'), findsNWidgets(2)); // The last = the answer

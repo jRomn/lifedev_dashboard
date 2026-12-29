@@ -928,6 +928,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                 data,
                 month,
                 placeExpenses(planned, everyday: everyday, target: target),
+                everyday: estimate.spends,
               );
 
     // The months on each side, newest first
@@ -5205,6 +5206,13 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
 
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    Widget step(String sign) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Text(
+        sign,
+        style: textTheme.titleLarge?.copyWith(color: colors.onSurfaceVariant),
+      ),
+    );
     Widget answer(String label, String value, Color? color) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -5238,23 +5246,38 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
         ),
         const SizedBox(height: 8),
 
-        // THE TWO ANSWERS: room to spend, and how much the balance grows
+        // THE ANSWERS: room to spend under the target, then how the balance
+        // changes: what's left after essentials − discretionary = net change
         Wrap(
           spacing: 40,
           runSpacing: 8,
           children: [
-            if (target == null)
-              answer('Planned', formatDollars(total), null)
-            else
+            if (target != null)
               answer(
                 left >= 0 ? 'Left to target' : 'Over target',
                 formatDollars(left.abs()),
                 left >= 0 ? palette.good : palette.bad,
               ),
-            answer(
-              widget.actual == null ? 'Net change' : 'Net change so far',
-              formatSignedDollars(widget.netChange),
-              widget.netChange >= 0 ? palette.good : palette.bad,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (widget.actual == null) ...[
+                  answer(
+                    'After essentials',
+                    formatDollars(widget.netChange + total),
+                    null,
+                  ),
+                  step('−'),
+                  answer('Discretionary', formatDollars(total), null),
+                  step('='),
+                ],
+                answer(
+                  widget.actual == null ? 'Net change' : 'Net change so far',
+                  formatSignedDollars(widget.netChange),
+                  widget.netChange >= 0 ? palette.good : palette.bad,
+                ),
+              ],
             ),
           ],
         ),
@@ -7304,6 +7327,9 @@ class StatementRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Money out that's negative is money back: "+$299.47", never "−-$299.47"
+    final refund = sign == '−' && amount < 0;
+    final note = refund ? 'Refund' : this.note;
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final style = large
@@ -7342,7 +7368,9 @@ class StatementRow extends StatelessWidget {
           SizedBox(
             width: 120, // [LAYOUT] Fixed width keeps the amounts aligned
             child: Text(
-              '$sign${formatDollars(amount)}',
+              refund
+                  ? '+${formatDollars(-amount)}'
+                  : '$sign${formatDollars(amount)}',
               textAlign: TextAlign.right,
               style: style?.copyWith(color: color),
             ),
