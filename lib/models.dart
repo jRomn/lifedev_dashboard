@@ -1985,6 +1985,7 @@ class PlannedExpense {
     required this.amount,
     required this.month,
     this.must = false,
+    this.on = true,
   });
 
   final String name; // "Oil change"
@@ -1992,15 +1993,17 @@ class PlannedExpense {
   final double amount;
   final DateTime month; // Its 1st day
   final bool must; // false = it can wait
+  final bool on; // false = kept on the list, but not counted
 
   bool get isEveryday => category.isEmpty;
 
-  PlannedExpense copyWith({bool? must, DateTime? month}) => PlannedExpense(
+  PlannedExpense copyWith({bool? must, bool? on, DateTime? month}) => PlannedExpense(
     name: name,
     category: category,
     amount: amount,
     month: month ?? this.month,
     must: must ?? this.must,
+    on: on ?? this.on,
   );
 }
 
@@ -2008,44 +2011,56 @@ class PlannedExpense {
 /// parking. Bigger ones are worth planning one by one.
 const everydayLimit = 50.0;
 
-/// Everyday spending in a usual month, to the nearest $10: the median of the
-/// last three months before [month], leaving out the categories [except] that
-/// are planned on their own. The month under way counts from the 15th, scaled
-/// to a whole month.
-double everydaySpending(
+/// What everyday spending usually comes to in a month.
+class EverydayEstimate {
+  const EverydayEstimate({
+    this.amount = 0,
+    this.planned = 0,
+    this.groups = const [],
+  });
+
+  final double amount;
+  final double planned; // Left out: its categories are planned one by one
+  final List<CategoryTotal> groups; // What [amount] is made of, largest first
+}
+
+/// Everyday spending, from the purchases under [everydayLimit]: the average
+/// of the last [months] complete months. The categories [except] are planned
+/// one by one, so they're left out and nothing counts twice.
+EverydayEstimate everydaySpending(
   FinanceSnapshot data, {
-  required DateTime month,
+  int months = 3,
   Set<String> except = const {},
 }) {
-  double small(MonthDetail m) => m.purchases
-      .where(
-        (p) =>
-            !p.essential &&
-            p.amount > 0 &&
-            p.amount < everydayLimit &&
-            p.path.first != 'Loans' &&
-            !except.contains(p.path.join(' > ')),
-      )
-      .fold(0.0, (sum, p) => sum + p.amount);
-
-  final today = data.updatedOn;
-  final thisMonth = DateTime(today.year, today.month);
-  final now = data.months[thisMonth];
-  final values = [
-    if (now != null &&
-        now.purchases.isNotEmpty &&
-        month.isAfter(thisMonth) &&
-        today.day >= 15)
-      small(now) / today.day * DateTime(today.year, today.month + 1, 0).day,
-    for (final m in completeMonths(data))
-      if (m.purchases.isNotEmpty) small(m),
-  ].take(3).toList()..sort();
-  if (values.isEmpty) return 0;
-  final middle = values.length ~/ 2;
-  final median = values.length.isOdd
-      ? values[middle]
-      : (values[middle - 1] + values[middle]) / 2;
-  return (median / 10).roundToDouble() * 10;
+  final recent = [
+    for (final m in completeMonths(data).take(months))
+      if (m.purchases.isNotEmpty) m,
+  ];
+  final groups = <String, double>{};
+  var planned = 0.0;
+  for (final m in recent) {
+    for (final p in m.purchases) {
+      if (p.essential ||
+          p.amount <= 0 ||
+          p.amount >= everydayLimit ||
+          p.path.first == 'Loans') {
+        continue;
+      }
+      final share = p.amount / recent.length;
+      if (except.contains(p.path.join(' > '))) {
+        planned += share;
+      } else {
+        groups[p.path.first] = (groups[p.path.first] ?? 0) + share;
+      }
+    }
+  }
+  return EverydayEstimate(
+    amount: groups.values.fold(0.0, (sum, v) => sum + v),
+    planned: planned,
+    groups: [
+      for (final e in groups.entries) CategoryTotal(e.key, e.value),
+    ]..sort((a, b) => b.amount.compareTo(a.amount)),
+  );
 }
 
 /// An expense in its place: it starts where the ones before it end.
@@ -2066,9 +2081,8 @@ class PlacedExpense {
 
   bool get fits => over <= 0;
 
-  /// Whether it counts in the total. One that can wait and doesn't fit is
-  /// left out, so a smaller one after it still can.
-  bool get counted => fits || expense == null || expense!.must;
+  /// Whether it counts in the total: switched on, or already paid.
+  bool get counted => expense?.on != false || spent > 0;
 }
 
 /// Everyday spending first, then the musts, then what can wait, each in the
@@ -2118,16 +2132,22 @@ List<PlacedExpense> placeExpenses(
   final placed = <PlacedExpense>[];
   var total = 0.0;
   void add(PlannedExpense? expense, double planned, double spent) {
-    final amount = math.max(planned, spent);
-    final item = PlacedExpense(
-      expense: expense,
-      start: total,
-      amount: amount,
-      spent: spent,
-      over: target == null ? 0 : math.max(0.0, total + amount - target),
+    // Switched off, only what was already paid counts
+    final off = expense?.on == false;
+    final amount = off && spent > 0 ? spent : math.max(planned, spent);
+    final counted = !off || spent > 0;
+    placed.add(
+      PlacedExpense(
+        expense: expense,
+        start: total,
+        amount: amount,
+        spent: spent,
+        over: target == null || !counted
+            ? 0
+            : math.max(0.0, total + amount - target),
+      ),
     );
-    placed.add(item);
-    if (item.counted) total += amount;
+    if (counted) total += amount;
   }
 
   add(null, everyday, other);
@@ -2226,7 +2246,7 @@ MonthDetail forecastMonthDetail(
 /// Planned expenses as CSV, in priority order within each month.
 String expensesToCsv(List<PlannedExpense> expenses) {
   final rows = [
-    'Month,Name,Category,Amount,Must',
+    'Month,Name,Category,Amount,Must,On',
     for (final e in expenses)
       [
         '${e.month.year}-${e.month.month.toString().padLeft(2, '0')}',
@@ -2234,6 +2254,7 @@ String expensesToCsv(List<PlannedExpense> expenses) {
         _csvCell(e.category),
         '${e.amount}',
         e.must ? 'yes' : 'no',
+        e.on ? 'yes' : 'no',
       ].join(','),
   ];
   return '${rows.join('\n')}\n';
@@ -2255,6 +2276,7 @@ List<PlannedExpense> expensesFromCsv(String text) {
         category: cells[2],
         amount: amount,
         must: cells[4] == 'yes',
+        on: cells.length < 6 || cells[5] != 'no', // Older files: all on
       ),
     );
   }

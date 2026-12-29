@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart'
     show ColoredBox, SingleChildScrollView, TextStyle, ValueKey;
 import 'package:material_ui/material_ui.dart'
-    show ChoiceChip, DropdownButton, FilledButton, MaterialApp, MenuItemButton, Scaffold, SegmentedButton, TextButton;
+    show ChoiceChip, DropdownButton, FilledButton, MaterialApp, MenuItemButton, Scaffold, SegmentedButton, Switch, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -351,7 +351,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Oil change'), findsOneWidget);
     expect(find.text('Transportation > Maintenance'), findsOneWidget);
-    expect(find.text(r'$150.00 planned'), findsOneWidget);
+    expect(find.text('Net change'), findsNWidgets(2)); // The bar, the answer
+    expect(find.text(r'Your items $150.00'), findsOneWidget);
+
+    // Switched off, it stays on the list but doesn't count
+    final count = find.byType(Switch);
+    await tester.ensureVisible(count);
+    await tester.pumpAndSettle();
+    await tester.tap(count);
+    await tester.pumpAndSettle();
+    expect(find.text('Oil change'), findsOneWidget);
+    expect(find.text(r'Your items $0.00'), findsOneWidget);
+    await tester.tap(count);
+    await tester.pumpAndSettle();
+    expect(find.text(r'Your items $150.00'), findsOneWidget);
+
+    // The everyday estimate says its months, and they can change
+    final month = find.descendant(
+      of: find.byKey(const ValueKey('everyday-based-on')),
+      matching: find.text('Last month'),
+    );
+    await tester.ensureVisible(month);
+    await tester.pumpAndSettle();
+    await tester.tap(month);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ChoiceChip>(
+            find.ancestor(of: month, matching: find.byType(ChoiceChip)),
+          )
+          .selected,
+      isTrue,
+    );
 
     // Its priority changes with a click
     final wait = find.widgetWithText(TextButton, 'Can wait');
@@ -1996,6 +2027,7 @@ void main() {
     final loans = steps.singleWhere((s) => s.label == 'Loans');
     expect(loans.amount, closeTo(465 + 200, 0.001));
     expect(loans.essentialPart, 0); // Not split
+    expect(loans.allRequired, isFalse); // Some of it is extra principal
     final expenses = steps.singleWhere((s) => s.label == 'Expenses');
     expect(expenses.amount, closeTo(2000 + 400 + 50, 0.001));
     expect(expenses.essentialPart, closeTo(2000 + 400, 0.001)); // Rent, groceries
@@ -2087,12 +2119,13 @@ void main() {
       must: must,
     );
 
-    test('musts go first; what does not fit leaves room for the next', () {
+    test('musts go first; what is off keeps its place, uncounted', () {
       final placed = placeExpenses(
         [
           plan('Boots', 250),
           plan('Tools', 90),
           plan('Oil change', 300, must: true),
+          plan('Lamp', 60).copyWith(on: false),
         ],
         everyday: 100,
         target: 500,
@@ -2102,20 +2135,31 @@ void main() {
         'Oil change',
         'Boots',
         'Tools',
+        'Lamp',
       ]);
-      expect(placed.map((p) => p.start), [0, 100, 400, 400]);
+      expect(placed.map((p) => p.start), [0, 100, 400, 650, 740]);
       expect(placed[2].over, closeTo(150, 0.001)); // Boots: 650 of 500
-      expect(placed[2].counted, isFalse);
-      expect(placed[3].fits, isTrue); // 490 of 500
+      expect(placed[1].fits, isTrue);
+      expect(placed[2].counted, isTrue); // On: it counts, even past it
+      expect(placed[4].counted, isFalse);
+      expect(placed[4].fits, isTrue);
 
-      // A must always counts, even past the target
-      final tight = placeExpenses(
-        [plan('Tires', 600, must: true)],
-        everyday: 100,
-        target: 500,
+      // Off, but bought anyway: what was paid counts
+      final paid = placeExpenses(
+        [plan('Shirt', 100).copyWith(on: false)],
+        everyday: 0,
+        actual: const MonthDetail(
+          paychecks: [],
+          startingBalance: 0,
+          fixedExpenses: [],
+          variableExpenses: [],
+          categorySpends: [
+            CategorySpend(['Clothing', 'Tops'], 40),
+          ],
+        ),
       );
-      expect(tight.last.fits, isFalse);
-      expect(tight.last.counted, isTrue);
+      expect(paid.last.counted, isTrue);
+      expect(paid.last.amount, 40);
     });
 
     test('once the month starts, what is paid fills the plan', () {
@@ -2173,11 +2217,18 @@ void main() {
         projection: month(12, 5),
         updatedOn: DateTime(2026, 12, 10),
       );
-      expect(everydaySpending(data, month: january), 50); // 30, 50, 60
-      expect(
-        everydaySpending(data, month: january, except: {'Housing > Soap'}),
-        30,
-      );
+      final usual = everydaySpending(data); // 60, 50, 30
+      expect(usual.amount, closeTo(140 / 3, 0.001));
+      expect(usual.planned, 0);
+      expect(usual.groups.map((g) => g.name), ['Food', 'Housing']);
+      expect(sumOf(usual.groups), closeTo(usual.amount, 0.001));
+
+      expect(everydaySpending(data, months: 1).amount, 60); // November
+
+      // Planned one by one: out of the estimate, and said so
+      final less = everydaySpending(data, except: {'Housing > Soap'});
+      expect(less.amount, closeTo(80 / 3, 0.001));
+      expect(less.planned, closeTo(20, 0.001));
     });
 
     test('next month as a forecast, from the pay dates and the plan', () {
@@ -2194,7 +2245,7 @@ void main() {
               category: 'Loans > Auto loan > Extra principal',
               must: true,
             ),
-            plan('Boots', 250),
+            plan('Boots', 250).copyWith(on: false), // Off: not counted
             plan('Tools', 90),
           ],
           everyday: 100,
@@ -2217,7 +2268,7 @@ void main() {
 
     test('saved and read back in the same order', () {
       final list = [
-        plan('Boots, brown', 250.5),
+        plan('Boots, brown', 250.5).copyWith(on: false),
         plan('Oil', 80, category: 'Transportation > Maintenance', must: true),
         plan('Everyday spending', 700, category: ''),
       ];
@@ -2227,7 +2278,67 @@ void main() {
       expect(back.map((e) => e.must), [false, true, false]);
       expect(back.map((e) => e.month), everyElement(january));
       expect(back.last.isEveryday, isTrue);
+      expect(back.map((e) => e.on), [false, true, true]);
+
+      // A list saved before the switch existed: everything is on
+      final older = expensesFromCsv(
+        'Month,Name,Category,Amount,Must\n'
+        '2027-01,Velez | Bota,Clothing > Footwear,204.95,no\n',
+      );
+      expect(older.single.on, isTrue);
+      expect(older.single.amount, 204.95);
     });
+  });
+
+  testWidgets('Planned spending: both answers, and what is left after each', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final january = DateTime(2027);
+    PlannedExpense item(String name, double amount) => PlannedExpense(
+      name: name,
+      category: 'Clothing > Tops',
+      amount: amount,
+      month: january,
+    );
+    Future<void> show(List<PlannedExpense> items) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: PlannedSpendingCard(
+              month: january,
+              expenses: items,
+              estimate: const EverydayEstimate(amount: 710, planned: 30),
+              basedOn: 3,
+              onBasedOn: (_) {},
+              netChange: 1287.17,
+              categories: const ['Clothing > Tops'],
+              target: 2000,
+              onChanged: (_) {},
+              onMove: (_) {},
+              onOpenTarget: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await show([item('Boots', 204.95), item('Shirt', 88)]);
+    expect(find.text('Left to target'), findsOneWidget);
+    expect(find.text(r'+$1,287.17'), findsOneWidget);
+    expect(find.text(r'$1,290.00'), findsOneWidget); // After everyday
+    expect(find.text(r'$1,085.05'), findsOneWidget); // After the boots
+    expect(find.text(r'$997.05'), findsNWidgets(2)); // The last = the answer
+    expect(find.text(r'Without $30.00 in your items'), findsOneWidget);
+
+    // One too many: the row says which one, and by how much
+    await show([item('Boots', 204.95), item('Jacket', 1200)]);
+    await tester.pumpAndSettle();
+    expect(find.text('Over target'), findsOneWidget);
+    expect(find.text(r'−$114.95'), findsOneWidget);
+    expect(find.text('Move to February'), findsOneWidget);
   });
 
   test('Left to spend uses the same pieces as the statement', () {
