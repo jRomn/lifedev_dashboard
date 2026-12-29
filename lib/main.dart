@@ -251,6 +251,12 @@ String formatDollars(double amount) {
   ).format(amount);
 }
 
+/// Whole dollars, for labels: 1085.99 → "$1,086".
+String formatWholeDollars(double amount) => NumberFormat.simpleCurrency(
+  locale: 'en_US',
+  decimalDigits: 0,
+).format(amount);
+
 /// A short dollar amount: 11300 → "$11.3k", 925 → "$925".
 String formatShortDollars(double amount) {
   final v = amount.abs();
@@ -419,6 +425,8 @@ class _HomeShellState extends State<HomeShell> {
     ];
 
     return Scaffold(
+      // [STYLING] A slightly tinted page, so the white cards stand out
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
       // [STRUCTURE] The page skeleton
       body: Row(
         // [LAYOUT] Splits the window: sidebar (with its own edge) | main area
@@ -974,7 +982,9 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
               else ...[
                 // MONTH SELECTOR (left), with ‹ › to step: the months with
                 // records, then the next one as a forecast
-                Row(
+                Transform.translate(
+                  offset: const Offset(-12, 0), // [LAYOUT] ‹ on the cards' edge
+                  child: Row(
                   children: [
                     IconButton(
                       tooltip: 'Previous month',
@@ -1016,6 +1026,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       ),
                     ],
                   ],
+                ),
                 ),
                 const SizedBox(height: 12),
                 AppCard(
@@ -5251,7 +5262,11 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                 onPressed: widget.onOpenTarget,
                 iconAlignment: IconAlignment.end,
                 icon: const Icon(Icons.chevron_right_rounded, size: 18),
-                label: Text('Target ${formatDollars(target)}'),
+                label: Text('Target ${formatWholeDollars(target)}'),
+                // [LAYOUT] Its arrow ends where the bar and the amounts do
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.only(left: 12),
+                ),
               ),
           ],
         ),
@@ -5279,7 +5294,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                   ),
                   if (target != null)
                     Text(
-                      'of your ${formatDollars(target)} for '
+                      'of your ${formatWholeDollars(target)} for '
                       '${DateFormat('MMMM').format(widget.month)}',
                       style: muted,
                     ),
@@ -5294,7 +5309,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                   ? null
                   : () => setState(() => _how = !_how), // [STATE]
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                padding: const EdgeInsets.fromLTRB(8, 2, 0, 2),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -5373,7 +5388,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                   Positioned(
                     left: 0,
                     child: Text(
-                      'Everyday ${formatShortDollars(everyday)}',
+                      'Everyday ${formatWholeDollars(everyday)}',
                       style: muted,
                     ),
                   ),
@@ -5384,7 +5399,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                           .clamp(math.min(120.0, width * 0.3), width * 0.65)
                           .toDouble(),
                       child: Text(
-                        'Your items ${formatShortDollars(total - everyday)}',
+                        'Your items ${formatWholeDollars(total - everyday)}',
                         style: strong?.copyWith(color: colors.primary),
                       ),
                     ),
@@ -5393,7 +5408,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                       right: 0,
                       child: Text(
                         '${left >= 0 ? 'Left' : 'Over'} '
-                        '${formatShortDollars(left.abs())}',
+                        '${formatWholeDollars(left.abs())}',
                         style: strong?.copyWith(
                           color: left >= 0 ? palette.good : palette.bad,
                         ),
@@ -5408,9 +5423,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
 
         // THE LIST, like a bank's transactions
         if (target != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Row(
+          Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 for (final heading in const ['Left after', 'Amount'])
@@ -5426,7 +5439,6 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                   ),
                 const SizedBox(width: 84), // [LAYOUT] Over switch and handle
               ],
-            ),
           ),
         for (final p in placed)
           if (p.expense == null && _everyday)
@@ -5483,7 +5495,14 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                 _editing = null;
                 _everyday = false;
               }), // [STATE]
-              icon: const Icon(Icons.add_rounded, size: 18),
+              // [LAYOUT] Under the icons and the names above it
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.only(right: 12),
+              ),
+              icon: const SizedBox(
+                width: 32,
+                child: Icon(Icons.add_rounded, size: 18),
+              ),
               label: const Text('Add expense'),
             ),
           ),
@@ -5607,16 +5626,37 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
       onExit: (_) {
         if (identical(_hot, e)) setState(() => _hot = null); // [STATE]
       },
-      child: Material(
-        color: lit
-            ? colors.primaryContainer
-            : e != null && identical(_hot, e)
-            ? colors.surfaceContainerHighest.withValues(alpha: 0.5)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: SizedBox(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // [LAYOUT] The row sits on the card's edges; its highlight goes 8
+          // past them, so nothing touches it
+          Positioned(
+            left: -8,
+            right: -8,
+            top: 0,
+            bottom: 0,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: lit
+                    ? colors.secondaryContainer
+                    : e != null && identical(_hot, e)
+                    ? colors.surfaceContainerHighest.withValues(alpha: 0.5)
+                    : null,
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+          ),
+          if (e != null)
+            const Positioned(
+              left: 44, // Under the names, like a bank's list
+              right: 0,
+              top: 0,
+              child: Divider(height: 1),
+            ),
+          Material(
+            type: MaterialType.transparency,
+            child: SizedBox(
             height: 52,
             child: Row(
               children: [
@@ -5624,10 +5664,10 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                   radius: 16,
                   backgroundColor: e == null || !p.counted
                       ? colors.surfaceContainerHighest
-                      : colors.primaryContainer,
+                      : colors.secondaryContainer,
                   foregroundColor: e == null || !p.counted
                       ? colors.onSurfaceVariant
-                      : colors.onPrimaryContainer,
+                      : colors.onSecondaryContainer,
                   child: Icon(
                     e == null
                         ? Icons.local_cafe_outlined
@@ -5771,6 +5811,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
             ),
           ),
         ),
+        ],
       ),
     );
   }
@@ -6129,9 +6170,12 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
       children: [
         const CardTitle('Money flow'),
         const SizedBox(height: 8),
-        // [LAYOUT] A steady height, so the chart stays put on a click
+        // [LAYOUT] A steady height, so the chart stays put on a click: with a
+        // month to compare, room for its line
         ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 96),
+          constraints: BoxConstraints(
+            minHeight: widget.previous == null ? 0 : 92,
+          ),
           child: selected >= 0
               ? _step(context, steps[selected])
               : _month(context),
@@ -6301,6 +6345,11 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
       trailing: IconButton(
         tooltip: 'Back to the month',
         iconSize: 18,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 28, height: 24),
+        style: IconButton.styleFrom(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
         icon: const Icon(Icons.close_rounded),
         onPressed: () => setState(() => _picked = null), // [STATE]
       ),
@@ -6898,9 +6947,15 @@ class _FlowOverlayPainter extends CustomPainter {
     )..layout();
     // The label on a chip in the card's color (a "halo"), so it stays
     // readable when a bar passes behind it
+    // Between the block's two bars when it fits, so it covers neither
+    final gap = slot - barWidth;
+    final chipWidth = label.width + 12;
+    final chipLeft = result.length > 1 && gap >= chipWidth + 8
+        ? result.last * slot - chipWidth / 2
+        : right - chipWidth;
     final chip = RRect.fromRectAndRadius(
       Rect.fromLTWH(
-        right - label.width - 12,
+        chipLeft,
         startY - label.height / 2 - 3,
         label.width + 12,
         label.height + 6,
@@ -6917,7 +6972,7 @@ class _FlowOverlayPainter extends CustomPainter {
     );
     label.paint(
       canvas,
-      Offset(right - label.width - 6, startY - label.height / 2),
+      Offset(chipLeft + 6, startY - label.height / 2),
     );
   }
 
@@ -7181,16 +7236,10 @@ class CashFlowStatement extends StatelessWidget {
 
               // DISCRETIONARY SPENDING: tinted, so it stands apart as the
               // money that's yours to decide about
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.primaryContainer.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(8),
-                ),
+              TintedRow(
                 child: Padding(
-                  // [LAYOUT] Left only, so the amounts stay in line
-                  padding: const EdgeInsets.only(left: 8),
+                  // [LAYOUT] In line with the essentials above
+                  padding: const EdgeInsets.only(left: 16, right: 8),
                   child: FoldingSection(
                 label: projected && !inProgress
                     ? 'Expected discretionary spending'
@@ -7367,6 +7416,24 @@ class CashFlowStatement extends StatelessWidget {
   }
 }
 
+/// A tinted row of the statement, for the line that stands apart.
+class TintedRow extends StatelessWidget {
+  const TintedRow({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: Theme.of(
+        context,
+      ).colorScheme.primaryContainer.withValues(alpha: 0.35),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: child,
+  );
+}
+
 /// A shaded block of the statement: one stage the money passes through
 /// (pay → spending → result).
 class StatementSection extends StatelessWidget {
@@ -7385,10 +7452,20 @@ class StatementSection extends StatelessWidget {
         color: colors.surfaceContainerHighest.withValues(alpha: 0.5),
         borderRadius: BorderRadius.circular(8),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+          padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
+            children: [
+              // [LAYOUT] A tinted row is 8 wider on each side, so its text
+              // stays in line and never touches its edge
+              for (final child in children)
+                child is TintedRow
+                    ? child
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: child,
+                      ),
+            ],
           ),
         ),
       ),
