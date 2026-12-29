@@ -221,6 +221,28 @@ String initialsOf(String name) {
   return words.take(2).map((word) => word[0].toUpperCase()).join();
 }
 
+/// A category group's icon, the same everywhere: "Food" → a restaurant.
+IconData categoryIcon(String category) => switch (category) {
+  'Housing' => Icons.home_outlined,
+  'Food' => Icons.restaurant_outlined,
+  'Clothing' => Icons.checkroom_outlined,
+  'Loans' || 'Auto loan' => Icons.account_balance_outlined,
+  'Healthcare' => Icons.favorite_outline,
+  'Transportation' => Icons.directions_car_outlined,
+  'Utilities' => Icons.bolt_outlined,
+  'Bills' => Icons.receipt_long_outlined,
+  'Personal Care' || 'Personal care' => Icons.spa_outlined,
+  'Shopping' => Icons.shopping_bag_outlined,
+  'Travel' => Icons.flight_outlined,
+  'Financial' => Icons.savings_outlined,
+  'Entertainment' => Icons.theaters_outlined,
+  'Education' => Icons.school_outlined,
+  'Gifts & Giving' => Icons.card_giftcard_outlined,
+  'Caregiving' => Icons.volunteer_activism_outlined,
+  'Pets' => Icons.pets_outlined,
+  _ => Icons.category_outlined,
+};
+
 /// A dollar amount with cents: 12000 → "$12,000.00".
 String formatDollars(double amount) {
   return NumberFormat.simpleCurrency(
@@ -1017,6 +1039,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       estimate: estimate,
                       basedOn: _basedOn,
                       onBasedOn: (months) => _setBasedOn(months, month),
+                      takeHome: detail.income + detail.otherIncomeTotal,
                       netChange: detail.endingBalance - detail.startingBalance,
                       categories: data.categories,
                       target: target,
@@ -5113,10 +5136,10 @@ List<FlowStep> cashFlowSteps(
   ];
 }
 
-/// The expenses in mind for a month against the discretionary target, one
-/// bar per expense, each starting where the one before it ends. Two answers
-/// come first: what's left to the target, and the month's net change. Add
-/// and edit happen in place.
+/// The expenses in mind for a month, told in four steps: what's left of the
+/// target (big), what it leaves to keep, one bar with its parts named, and a
+/// clean list. A row under the pointer lights its slice. Add and edit happen
+/// in place.
 class PlannedSpendingCard extends StatefulWidget {
   const PlannedSpendingCard({
     super.key,
@@ -5125,6 +5148,7 @@ class PlannedSpendingCard extends StatefulWidget {
     required this.estimate,
     required this.basedOn,
     required this.onBasedOn,
+    required this.takeHome,
     required this.netChange,
     required this.categories,
     required this.onChanged,
@@ -5139,6 +5163,7 @@ class PlannedSpendingCard extends StatefulWidget {
   final EverydayEstimate estimate; // Everyday spending, from the data
   final int basedOn; // Months the estimate covers
   final ValueChanged<int> onBasedOn;
+  final double takeHome; // The month's
   final double netChange; // The month's, with what's planned
   final List<String> categories; // The Sheet's discretionary categories
   final double? target; // The tracked discretionary target
@@ -5155,11 +5180,14 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
   bool _adding = false; // [STATE] The empty form is open
   PlannedExpense? _editing; // [STATE] The expense being edited
   bool _everyday = false; // [STATE] Everyday spending is being edited
+  bool _how = false; // [STATE] How "You'd keep" is worked out is showing
+  PlannedExpense? _hot; // [STATE] The row under the pointer
 
   void _close() => setState(() {
     _adding = false;
     _editing = null;
     _everyday = false;
+    _hot = null;
   }); // [STATE]
 
   /// Replaces [old] with [now], in the same place. No [old] = a new one;
@@ -5173,17 +5201,27 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
     ]);
   }
 
-  /// Swaps [e] with the one above it.
-  void _up(PlannedExpense e, PlannedExpense above) => widget.onChanged([
-    for (final x in widget.expenses)
-      if (identical(x, e)) above else if (identical(x, above)) e else x,
-  ]);
+  /// Drops [e] in [at]'s place: below it when it came from above.
+  void _drop(PlannedExpense e, PlannedExpense at) {
+    final list = [...widget.expenses];
+    final from = list.indexWhere((x) => identical(x, e));
+    final to = list.indexWhere((x) => identical(x, at));
+    if (from < 0 || to < 0) return;
+    list
+      ..removeAt(from)
+      ..insert(to, e);
+    _close();
+    widget.onChanged(list);
+  }
 
   @override
   Widget build(BuildContext context) {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
     final target = widget.target;
+    final underWay = widget.actual != null;
     final own = widget.expenses.where((e) => e.isEveryday).firstOrNull;
     final placed = placeExpenses(
       widget.expenses,
@@ -5191,42 +5229,11 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
       target: target,
       actual: widget.actual,
     );
-    final total = placed
-        .where((p) => p.counted)
-        .fold(0.0, (sum, p) => sum + p.amount);
+    final counted = placed.where((p) => p.counted);
+    final total = counted.fold(0.0, (sum, p) => sum + p.amount);
     final left = (target ?? 0) - total;
-
-    // The scale: past the target, so what doesn't fit shows how far it goes
-    final end = placed
-        .where((p) => p.counted)
-        .fold(
-          math.max((target ?? 0) * 1.1, 1.0),
-          (end, p) => math.max(end, p.start + p.amount),
-        );
-
-    final colors = Theme.of(context).colorScheme; // [STYLING]
-    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
-    Widget step(String sign) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Text(
-        sign,
-        style: textTheme.titleLarge?.copyWith(color: colors.onSurfaceVariant),
-      ),
-    );
-    Widget answer(String label, String value, Color? color) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: muted),
-        Text(
-          value,
-          style: textTheme.titleLarge?.copyWith(
-            color: color,
-            fontWeight: FontWeight.w700,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-      ],
-    );
+    final everyday = placed.first.amount;
+    final keep = widget.netChange;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -5234,117 +5241,194 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
         Row(
           children: [
             const Expanded(child: CardTitle('Planned spending')),
-            FilledButton.tonal(
-              onPressed: widget.onOpenTarget,
-              child: Text(
-                target == null
-                    ? 'Set target'
-                    : 'Target ${formatDollars(target)}',
+            if (target == null)
+              FilledButton.tonal(
+                onPressed: widget.onOpenTarget,
+                child: const Text('Set target'),
+              )
+            else
+              TextButton.icon(
+                onPressed: widget.onOpenTarget,
+                iconAlignment: IconAlignment.end,
+                icon: const Icon(Icons.chevron_right_rounded, size: 18),
+                label: Text('Target ${formatDollars(target)}'),
               ),
-            ),
           ],
         ),
         const SizedBox(height: 8),
 
-        // THE ANSWERS: room to spend under the target, then how the balance
-        // changes: what's left after essentials − discretionary = net change
-        Wrap(
-          spacing: 40,
-          runSpacing: 8,
+        // THE ANSWER: room to spend. Beside it, quieter, what it leaves.
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            if (target != null)
-              answer(
-                left >= 0 ? 'Left to target' : 'Over target',
-                formatDollars(left.abs()),
-                left >= 0 ? palette.good : palette.bad,
-              ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                if (widget.actual == null) ...[
-                  answer(
-                    'After essentials',
-                    formatDollars(widget.netChange + total),
-                    null,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    target == null
+                        ? '${formatDollars(total)} planned'
+                        : left >= 0
+                        ? '${formatDollars(left)} left'
+                        : '${formatDollars(-left)} over',
+                    style: textTheme.headlineMedium?.copyWith(
+                      color: target != null && left < 0 ? palette.bad : null,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
-                  step('−'),
-                  answer('Discretionary', formatDollars(total), null),
-                  step('='),
+                  if (target != null)
+                    Text(
+                      'of your ${formatDollars(target)} for '
+                      '${DateFormat('MMMM').format(widget.month)}',
+                      style: muted,
+                    ),
                 ],
-                answer(
-                  widget.actual == null ? 'Net change' : 'Net change so far',
-                  formatSignedDollars(widget.netChange),
-                  widget.netChange >= 0 ? palette.good : palette.bad,
+              ),
+            ),
+            InkWell(
+              key: const ValueKey('keep'),
+              borderRadius: BorderRadius.circular(8),
+              // Under way, the statement below already has the real numbers
+              onTap: underWay
+                  ? null
+                  : () => setState(() => _how = !_how), // [STATE]
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '${keep < 0 ? '−' : ''}${formatDollars(keep.abs())}',
+                      style: textTheme.titleLarge?.copyWith(
+                        color: keep >= 0 ? palette.good : palette.bad,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(underWay ? 'Kept so far' : "You'd keep", style: muted),
+                        if (!underWay)
+                          Icon(
+                            _how
+                                ? Icons.expand_less_rounded
+                                : Icons.expand_more_rounded,
+                            size: 16,
+                            color: colors.onSurfaceVariant,
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        if (_how && !underWay) ...[
+          const SizedBox(height: 12),
+          _keepDetails(context, total),
+        ],
+        const SizedBox(height: 16),
 
-        // THE DISCRETIONARY BAR: everyday, the list, and the target
-        CustomPaint(
-          size: const Size(double.infinity, 28),
-          painter: _DiscretionaryBarPainter(
-            everyday: placed.first.amount,
-            total: total,
-            target: target,
-            everydayColor: palette.flowDeduction,
-            itemsColor: colors.primary,
-            overColor: palette.bad,
-            leftColor: palette.good.withValues(alpha: 0.45),
-            lineColor: colors.onSurface,
+        // THE BAR: the whole width is the target, and its parts are named
+        SizedBox(
+          height: 28,
+          child: CustomPaint(
+            size: Size.infinite,
+            painter: _PlannedBarPainter(
+              slices: [
+                for (final p in counted)
+                  (
+                    from: p.start,
+                    to: p.start + p.amount,
+                    // Under way, what isn't paid yet is lighter
+                    paid: underWay ? p.start + p.spent : p.start + p.amount,
+                    color: p.expense == null
+                        ? palette.flowDeduction
+                        : colors.primary,
+                    dim: _hot != null && !identical(p.expense, _hot),
+                  ),
+              ],
+              target: target,
+              leftColor: palette.good.withValues(alpha: 0.22),
+              overColor: palette.bad,
+              gapColor: colors.surfaceContainerLowest, // The card's
+            ),
           ),
         ),
         const SizedBox(height: 6),
-        Wrap(
-          spacing: 16,
-          runSpacing: 4,
-          children: [
-            LegendItem(
-              color: palette.flowDeduction,
-              label: 'Everyday ${formatDollars(placed.first.amount)}',
-            ),
-            LegendItem(
-              color: colors.primary,
-              label: 'Your items ${formatDollars(total - placed.first.amount)}',
-            ),
-            if (target != null)
-              LegendItem(
-                // The same colors as the answer above and the bar's section
-                color: left < 0
-                    ? palette.bad
-                    : palette.good.withValues(alpha: 0.45),
-                label: left < 0
-                    ? 'Over target ${formatDollars(-left)}'
-                    : 'Left to target ${formatDollars(left)}',
-              ),
-          ],
+        SizedBox(
+          height: 18,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              final share = everyday / math.max(1.0, math.max(target ?? 0, total));
+              final strong = textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              );
+              return Stack(
+                children: [
+                  Positioned(
+                    left: 0,
+                    child: Text(
+                      'Everyday ${formatShortDollars(everyday)}',
+                      style: muted,
+                    ),
+                  ),
+                  if (total > everyday)
+                    Positioned(
+                      // [LAYOUT] Under its part, clear of its neighbors
+                      left: (share * width)
+                          .clamp(math.min(120.0, width * 0.3), width * 0.65)
+                          .toDouble(),
+                      child: Text(
+                        'Your items ${formatShortDollars(total - everyday)}',
+                        style: strong?.copyWith(color: colors.primary),
+                      ),
+                    ),
+                  if (target != null)
+                    Positioned(
+                      right: 0,
+                      child: Text(
+                        '${left >= 0 ? 'Left' : 'Over'} '
+                        '${formatShortDollars(left.abs())}',
+                        style: strong?.copyWith(
+                          color: left >= 0 ? palette.good : palette.bad,
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
         ),
         const SizedBox(height: 12),
-        if (target != null)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              for (final heading in const ['Amount', 'Left after'])
-                SizedBox(
-                  width: 96,
-                  child: Text(
-                    heading,
-                    style: muted,
-                    textAlign: TextAlign.right,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              const SizedBox(width: 40), // [LAYOUT] Over the arrows
-            ],
-          ),
 
-        // EVERY EXPENSE, or its form while it's edited
-        for (final (i, p) in placed.indexed) ...[
-          const Divider(height: 1),
+        // THE LIST, like a bank's transactions
+        if (target != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                for (final heading in const ['Left after', 'Amount'])
+                  SizedBox(
+                    width: 100,
+                    child: Text(
+                      heading,
+                      style: muted,
+                      textAlign: TextAlign.right,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                const SizedBox(width: 84), // [LAYOUT] Over switch and handle
+              ],
+            ),
+          ),
+        for (final p in placed)
           if (p.expense == null && _everyday)
             _EverydayForm(
               amount: own?.amount ?? widget.estimate.amount,
@@ -5371,36 +5455,18 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
               onSave: (e) => _replace(p.expense, e),
               onRemove: () => _replace(p.expense, null),
             )
+          else if (p.expense case final e?)
+            // Another item of the same priority can be dropped here
+            DragTarget<PlannedExpense>(
+              onWillAcceptWithDetails: (d) =>
+                  !identical(d.data, e) && d.data.must == e.must,
+              onAcceptWithDetails: (d) => _drop(d.data, e),
+              builder: (context, coming, _) =>
+                  _row(context, p, lit: coming.isNotEmpty),
+            )
           else
-            _row(
-              context,
-              p,
-              end: end,
-              // The one above, when they share a priority
-              above: i > 1 && placed[i - 1].expense!.must == p.expense!.must
-                  ? placed[i - 1].expense
-                  : null,
-            ),
-          // The months behind the everyday estimate
-          if (p.expense == null && !_everyday)
-            Padding(
-              padding: const EdgeInsets.only(left: 56, bottom: 12),
-              child: Wrap(
-                spacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text('Based on', style: muted),
-                  BasedOnPills(
-                    key: const ValueKey('everyday-based-on'),
-                    value: own == null ? widget.basedOn : null,
-                    onChanged: widget.onBasedOn,
-                  ),
-                ],
-              ),
-            ),
-        ],
-        const Divider(height: 1),
-        const SizedBox(height: 12),
+            _row(context, p),
+        const SizedBox(height: 4),
         if (_adding)
           _ExpenseForm(
             month: widget.month,
@@ -5411,7 +5477,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
         else
           Align(
             alignment: Alignment.centerLeft,
-            child: FilledButton.tonalIcon(
+            child: TextButton.icon(
               onPressed: () => setState(() {
                 _adding = true;
                 _editing = null;
@@ -5425,324 +5491,357 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
     );
   }
 
-  /// One expense: its switch, its name and category, its bar, its priority,
-  /// its amount, and what's left to the target after it.
-  Widget _row(
-    BuildContext context,
-    PlacedExpense p, {
-    required double end,
-    PlannedExpense? above,
-  }) {
+  /// How "You'd keep" is worked out, like a receipt.
+  Widget _keepDetails(BuildContext context, double total) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final keep = widget.netChange;
+    final essentials = widget.takeHome - total - keep;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Column(
+          children: [
+            StatementRow(label: 'Take-home', amount: widget.takeHome),
+            StatementRow(label: 'Essentials', amount: essentials, sign: '−'),
+            StatementRow(label: 'Discretionary', amount: total, sign: '−'),
+            const Divider(height: 8),
+            StatementRow(label: "You'd keep", amount: keep, bold: true),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Everyday spending's small menu: the months behind it, or your number.
+  Widget _basedOnMenu(BuildContext context, {required String label}) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final planned = widget.estimate.planned;
+    return PopupMenuButton<int>(
+      key: const ValueKey('everyday-based-on'),
+      tooltip: planned > 0
+          ? 'Purchases under ${formatShortDollars(everydayLimit)}, without '
+                '${formatDollars(planned)} in your items'
+          : 'Purchases under ${formatShortDollars(everydayLimit)}',
+      onSelected: (months) {
+        if (months > 0) {
+          widget.onBasedOn(months);
+        } else {
+          setState(() {
+            _everyday = true;
+            _adding = false;
+            _editing = null;
+          }); // [STATE]
+        }
+      },
+      itemBuilder: (_) => [
+        for (final months in const [1, 3, 6])
+          PopupMenuItem(value: months, child: Text(_basis(months))),
+        const PopupMenuItem(value: 0, child: Text('Your number…')),
+      ],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+          Icon(
+            Icons.expand_more_rounded,
+            size: 16,
+            color: colors.onSurfaceVariant,
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _basis(int months) =>
+      months == 1 ? 'Last month' : 'Average of $months months';
+
+  /// One line: icon, name and category, then its flag, what's left to the
+  /// target after it, its amount, and its switch. [lit] = an item is about
+  /// to drop here.
+  Widget _row(BuildContext context, PlacedExpense p, {bool lit = false}) {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
     final e = p.expense;
     final underWay = widget.actual != null;
+    final own = widget.expenses.where((x) => x.isEveryday).firstOrNull;
+    final planned = e?.amount ?? own?.amount ?? widget.estimate.amount;
+    final target = widget.target;
+    final after = (target ?? 0) - p.start - p.amount;
+    final ink = p.counted ? null : colors.outline; // Off: everything quiet
+
+    // Once the month is under way: what was paid, next to the plan
+    final progress = !underWay || p.spent <= 0
+        ? null
+        : p.spent > planned
+        ? '${formatDollars(p.spent - planned)} over plan'
+        : '${formatDollars(p.spent)} spent';
+    final note = [
+      e?.category ?? (own != null ? 'Your number' : _basis(widget.basedOn)),
+      ?progress,
+    ].join(' · ');
     final next = DateFormat('MMMM').format(
       DateTime(widget.month.year, widget.month.month + 1),
     );
-    final planned = e?.amount ??
-        widget.expenses.where((x) => x.isEveryday).firstOrNull?.amount ??
-        widget.estimate.amount;
-    final own = widget.expenses.any((x) => x.isEveryday);
-    final counted = p.counted;
-    final target = widget.target;
-    final after = (target ?? 0) - p.start - p.amount;
 
-    // The line under the name: the progress, or the category
-    final (note, noteColor) = underWay && counted && p.spent > planned
-        ? ('${formatDollars(p.spent - planned)} over plan', palette.bad)
-        : underWay && p.spent > 0
-        ? ('${formatDollars(p.spent)} spent', colors.onSurfaceVariant)
-        : (
-            e != null
-                ? e.category
-                : own
-                ? 'Your number'
-                : widget.estimate.planned > 0
-                ? 'Without ${formatDollars(widget.estimate.planned)} in your items'
-                : 'Purchases under ${formatShortDollars(everydayLimit)}',
-            colors.onSurfaceVariant,
-          );
-    final color = e == null
-        ? palette.flowDeduction
-        : e.must
-        ? colors.primary
-        : colors.primary.withValues(alpha: 0.6);
+    return MouseRegion(
+      // The row under the pointer lights its slice in the bar
+      onEnter: (_) {
+        if (e != null && p.counted) setState(() => _hot = e); // [STATE]
+      },
+      onExit: (_) {
+        if (identical(_hot, e)) setState(() => _hot = null); // [STATE]
+      },
+      child: Material(
+        color: lit
+            ? colors.primaryContainer
+            : e != null && identical(_hot, e)
+            ? colors.surfaceContainerHighest.withValues(alpha: 0.5)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: SizedBox(
+            height: 52,
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 16,
+                  backgroundColor: e == null || !p.counted
+                      ? colors.surfaceContainerHighest
+                      : colors.primaryContainer,
+                  foregroundColor: e == null || !p.counted
+                      ? colors.onSurfaceVariant
+                      : colors.onPrimaryContainer,
+                  child: Icon(
+                    e == null
+                        ? Icons.local_cafe_outlined
+                        : categoryIcon(e.category.split(' > ').first),
+                    size: 18,
+                  ),
+                ),
+                const SizedBox(width: 12),
 
-    return SizedBox(
-      height: 56,
-      child: Row(
-        children: [
-          // ON or OFF: see the month without it
-          SizedBox(
-            width: 44,
-            height: 28,
-            child: e == null
-                ? null
-                : Semantics(
-                    label: 'Count ${e.name}',
-                    child: FittedBox(
-                      child: Switch(
-                        value: e.on,
-                        onChanged: (on) => _replace(e, e.copyWith(on: on)),
+                // NAME: a click edits it
+                Expanded(
+                  child: InkWell(
+                    onTap: () => setState(() {
+                      _adding = false;
+                      _everyday = e == null;
+                      _editing = e;
+                    }), // [STATE]
+                    borderRadius: BorderRadius.circular(8),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          e?.name ?? 'Everyday spending',
+                          style: textTheme.titleSmall?.copyWith(color: ink),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        if (e == null)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: _basedOnMenu(context, label: note),
+                          )
+                        else
+                          Text(
+                            note,
+                            style: muted?.copyWith(color: ink),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // A WAY OUT, then its priority
+                if (e != null && !p.fits)
+                  TextButton(
+                    onPressed: () => widget.onMove(e),
+                    child: Text('Move to $next'),
+                  ),
+                if (e != null)
+                  IconButton(
+                    tooltip: e.must ? 'Must' : 'Can wait',
+                    iconSize: 18,
+                    isSelected: e.must,
+                    color: colors.outline,
+                    icon: const Icon(Icons.outlined_flag_rounded),
+                    selectedIcon: Icon(
+                      Icons.flag_rounded,
+                      color: colors.primary,
+                    ),
+                    onPressed: () => _replace(e, e.copyWith(must: !e.must)),
+                  ),
+                if (target != null)
+                  SizedBox(
+                    width: 100,
+                    child: Text(
+                      p.counted
+                          ? '${after < 0 ? '−' : ''}${formatDollars(after.abs())}'
+                          : '',
+                      textAlign: TextAlign.right,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: after < 0 ? palette.bad : colors.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ),
-          ),
-          const SizedBox(width: 12),
-          // NAME: a click edits it
-          SizedBox(
-            width: 230,
-            child: InkWell(
-              onTap: () => setState(() {
-                _adding = false;
-                _everyday = e == null;
-                _editing = e;
-              }), // [STATE]
-              borderRadius: BorderRadius.circular(8),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    e?.name ?? 'Everyday spending',
+                SizedBox(
+                  width: 100, // [LAYOUT] Amounts line up on the right
+                  child: Text(
+                    formatDollars(p.amount),
+                    textAlign: TextAlign.right,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: textTheme.titleSmall?.copyWith(
-                      color: counted ? null : colors.onSurfaceVariant,
+                      color: ink,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                   ),
-                  Text(
-                    note,
-                    style: muted?.copyWith(color: noteColor),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-
-          // ITS BAR
-          Expanded(
-            child: Tooltip(
-              decoration: BoxDecoration(
-                color: tooltipColor(context),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              textStyle: tooltipTextStyle(context),
-              message: [
-                formatDollars(p.amount),
-                'Total ${formatDollars(p.start + p.amount)}',
-              ].join('\n'),
-              child: CustomPaint(
-                size: const Size(double.infinity, 56),
-                painter: _PlannedBarPainter(
-                  from: counted ? p.start / end : 0,
-                  to: counted ? (p.start + p.amount) / end : 0,
-                  // Solid = paid; the month under way fades what isn't yet
-                  paid: underWay
-                      ? (p.amount > 0 ? p.spent / p.amount : 0)
-                      : 1,
-                  target: widget.target == null ? null : widget.target! / end,
-                  color: color,
-                  fits: p.fits,
-                  bad: palette.bad,
-                  lineColor: colors.primary,
                 ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
+                const SizedBox(width: 16),
 
-          // WAYS OUT AND PRIORITY
-          if (e != null && !p.fits)
-            TextButton(
-              onPressed: () => widget.onMove(e),
-              child: Text('Move to $next'),
-            ),
-          if (e != null)
-            TextButton(
-              onPressed: () => _replace(e, e.copyWith(must: !e.must)),
-              child: Text(e.must ? 'Must' : 'Can wait'),
-            ),
-          SizedBox(
-            width: 96, // [LAYOUT] Amounts line up on the right
-            child: Text(
-              formatDollars(p.amount),
-              textAlign: TextAlign.right,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.titleSmall?.copyWith(
-                color: counted ? null : colors.onSurfaceVariant,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-          // LEFT AFTER: the target minus this one and everything above it
-          if (target != null)
-            SizedBox(
-              width: 96,
-              child: Text(
-                !counted
-                    ? '—'
-                    : '${after < 0 ? '−' : ''}${formatDollars(after.abs())}',
-                textAlign: TextAlign.right,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.bodyMedium?.copyWith(
-                  color: counted && after < 0
-                      ? palette.bad
-                      : colors.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                // ON or OFF: see the month without it
+                SizedBox(
+                  width: 40,
+                  height: 28,
+                  child: e == null
+                      ? null
+                      : Semantics(
+                          label: 'Count ${e.name}',
+                          child: FittedBox(
+                            child: Switch(
+                              value: e.on,
+                              onChanged: (on) => _replace(e, e.copyWith(on: on)),
+                            ),
+                          ),
+                        ),
                 ),
-              ),
+                const SizedBox(width: 4),
+
+                // THE HANDLE: drag to put another one first
+                SizedBox(
+                  width: 24,
+                  child: e == null
+                      ? null
+                      : Draggable<PlannedExpense>(
+                          data: e,
+                          axis: Axis.vertical,
+                          feedback: Material(
+                            elevation: 4,
+                            borderRadius: BorderRadius.circular(8),
+                            child: Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: Text(e.name, style: textTheme.titleSmall),
+                            ),
+                          ),
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.grab,
+                            child: Icon(
+                              Icons.drag_indicator_rounded,
+                              size: 18,
+                              color: colors.outline,
+                            ),
+                          ),
+                        ),
+                ),
+              ],
             ),
-          SizedBox(
-            width: 40,
-            child: e == null || above == null
-                ? null
-                : IconButton(
-                    tooltip: 'Move up',
-                    iconSize: 18,
-                    icon: const Icon(Icons.arrow_upward_rounded),
-                    onPressed: () => _up(e, above),
-                  ),
           ),
-        ],
+        ),
       ),
     );
   }
 }
 
-/// The month's discretionary spending in one bar: everyday, then the list,
-/// then what's left to the target. Past it, the bar turns red.
-class _DiscretionaryBarPainter extends CustomPainter {
-  const _DiscretionaryBarPainter({
-    required this.everyday,
-    required this.total,
+/// A part of the planned bar, in dollars.
+typedef _PlannedSlice = ({
+  double from,
+  double to,
+  double paid, // Solid up to here; lighter after
+  Color color,
+  bool dim, // Another row is under the pointer
+});
+
+/// The month's discretionary spending in one bar: everyday, then a slice per
+/// item, then what's left. The whole width is the target; past it, red.
+class _PlannedBarPainter extends CustomPainter {
+  const _PlannedBarPainter({
+    required this.slices,
     required this.target,
-    required this.everydayColor,
-    required this.itemsColor,
-    required this.overColor,
     required this.leftColor,
-    required this.lineColor,
+    required this.overColor,
+    required this.gapColor,
   });
 
-  final double everyday, total; // [total] includes everyday
+  final List<_PlannedSlice> slices;
   final double? target;
-  final Color everydayColor, itemsColor, overColor, leftColor, lineColor;
+  final Color leftColor, overColor, gapColor;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final target = this.target;
-    final end = math.max(1.0, math.max((target ?? 0) * 1.1, total * 1.05));
+    final total = slices.fold(0.0, (end, s) => math.max(end, s.to));
+    final limit = target ?? total;
+    final end = math.max(1.0, math.max(limit, total));
     double x(double amount) => amount / end * size.width;
     void part(double from, double to, Color color) {
       if (to <= from) return;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTRB(x(from), 4, x(to), size.height - 4),
-          const Radius.circular(4),
-        ),
+      canvas.drawRect(
+        Rect.fromLTRB(x(from), 0, x(to), size.height),
         Paint()..color = color,
       );
     }
 
-    final limit = target ?? total;
-    part(math.min(total, limit), limit, leftColor);
-    part(0, math.min(everyday, limit), everydayColor);
-    part(everyday, math.min(total, limit), itemsColor);
-    part(limit, total, overColor);
-    if (target != null) {
-      canvas.drawLine(
-        Offset(x(target), 0),
-        Offset(x(target), size.height),
-        Paint()
-          ..color = lineColor
-          ..strokeWidth = 2,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DiscretionaryBarPainter old) =>
-      everyday != old.everyday ||
-      total != old.total ||
-      target != old.target ||
-      itemsColor != old.itemsColor;
-}
-
-/// One expense's bar on the month's scale, with the target line behind it.
-/// What doesn't fit is a dashed outline.
-class _PlannedBarPainter extends CustomPainter {
-  const _PlannedBarPainter({
-    required this.from,
-    required this.to,
-    required this.paid,
-    required this.target,
-    required this.color,
-    required this.fits,
-    required this.bad,
-    required this.lineColor,
-  });
-
-  final double from, to; // Shares of the width
-  final double paid; // Share of the bar already paid
-  final double? target; // Share of the width
-  final Color color, bad, lineColor;
-  final bool fits;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (target case final t?) {
-      canvas.drawLine(
-        Offset(t * size.width, 0),
-        Offset(t * size.width, size.height),
-        Paint()
-          ..color = lineColor
-          ..strokeWidth = 2,
-      );
-    }
-    if (to <= from) return;
-    final bar = Rect.fromLTRB(
-      from * size.width,
-      size.height / 2 - 11,
-      to * size.width,
-      size.height / 2 + 11,
+    canvas.save();
+    canvas.clipRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(6)),
     );
-    final shape = RRect.fromRectAndRadius(bar, const Radius.circular(4));
-    final base = fits ? color : bad;
-    canvas.drawRRect(
-      shape,
-      Paint()
-        ..color = base.withValues(alpha: base.a * (fits && paid >= 1 ? 1 : 0.25)),
-    );
-    if (fits && paid > 0 && paid < 1) {
-      canvas.save();
-      canvas.clipRRect(shape);
-      canvas.drawRect(
-        Rect.fromLTWH(bar.left, bar.top, bar.width * paid, bar.height),
-        Paint()..color = base,
-      );
-      canvas.restore();
-    }
-    if (!fits) {
-      final outline = Paint()
-        ..color = bad
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5;
-      for (final metric in (Path()..addRRect(shape)).computeMetrics()) {
-        for (var at = 0.0; at < metric.length; at += 7) {
-          canvas.drawPath(
-            metric.extractPath(at, math.min(at + 4, metric.length)),
-            outline,
-          );
-        }
+    for (final s in slices) {
+      final strength = s.dim ? 0.35 : 1.0;
+      // Within the target in its own color, past it in red
+      for (final (from, to, color) in [
+        (s.from, math.min(s.to, limit), s.color),
+        (math.max(s.from, limit), s.to, overColor),
+      ]) {
+        final paid = s.paid
+            .clamp(math.min(from, to), math.max(from, to))
+            .toDouble();
+        part(from, paid, color.withValues(alpha: strength));
+        part(paid, to, color.withValues(alpha: strength * 0.45));
       }
+    }
+    part(total, limit, leftColor);
+    canvas.restore();
+
+    // Thin gaps between the slices
+    final gap = Paint()
+      ..color = gapColor
+      ..strokeWidth = 2;
+    for (final s in slices) {
+      if (s.to <= s.from || s.to >= end) continue;
+      canvas.drawLine(Offset(x(s.to), 0), Offset(x(s.to), size.height), gap);
     }
   }
 
@@ -10187,27 +10286,6 @@ class _ExpensesOverviewState extends State<ExpensesOverview> {
     if (!_open.remove(key)) _open.add(key); // [STATE]
   });
 
-  static IconData _iconOf(String category) => switch (category) {
-    'Housing' => Icons.home_outlined,
-    'Food' => Icons.restaurant_outlined,
-    'Clothing' => Icons.checkroom_outlined,
-    'Loans' || 'Auto loan' => Icons.account_balance_outlined,
-    'Healthcare' => Icons.favorite_outline,
-    'Transportation' => Icons.directions_car_outlined,
-    'Utilities' => Icons.bolt_outlined,
-    'Bills' => Icons.receipt_long_outlined,
-    'Personal Care' || 'Personal care' => Icons.spa_outlined,
-    'Shopping' => Icons.shopping_bag_outlined,
-    'Travel' => Icons.flight_outlined,
-    'Financial' => Icons.savings_outlined,
-    'Entertainment' => Icons.theaters_outlined,
-    'Education' => Icons.school_outlined,
-    'Gifts & Giving' => Icons.card_giftcard_outlined,
-    'Caregiving' => Icons.volunteer_activism_outlined,
-    'Pets' => Icons.pets_outlined,
-    _ => Icons.category_outlined,
-  };
-
   /// "$1,234.50", with a real minus sign for a refund.
   static String _money(double v) =>
       '${v < 0 ? '−' : ''}${formatDollars(v.abs())}';
@@ -10339,7 +10417,7 @@ class _ExpensesOverviewState extends State<ExpensesOverview> {
             context,
             open: group.items.isEmpty ? null : _open.contains(group.name),
             onTap: () => _toggle(group.name),
-            icon: _iconOf(group.name),
+            icon: categoryIcon(group.name),
             name: group.name,
             share: largest <= 0
                 ? 0

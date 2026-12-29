@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart'
     show ColoredBox, SingleChildScrollView, TextStyle, ValueKey;
 import 'package:material_ui/material_ui.dart'
-    show ChoiceChip, DropdownButton, FilledButton, MaterialApp, MenuItemButton, Scaffold, SegmentedButton, Switch, TextButton;
+    show ChoiceChip, DropdownButton, FilledButton, Icons, MaterialApp, MenuItemButton, Scaffold, SegmentedButton, Switch, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -320,7 +320,7 @@ void main() {
     expect(find.text('December 2026'), findsOneWidget);
     expect(find.text('Forecast'), findsOneWidget);
     expect(find.text('Money flow'), findsOneWidget);
-    expect(find.textContaining("You'd "), findsOneWidget);
+    expect(find.textContaining("You'd keep"), findsWidgets);
     expect(find.text('Statement · projected'), findsOneWidget);
     expect(find.text('Planned spending'), findsOneWidget);
     expect(find.text('Set target'), findsOneWidget); // Nothing tracked
@@ -351,8 +351,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Oil change'), findsOneWidget);
     expect(find.text('Transportation > Maintenance'), findsOneWidget);
-    expect(find.text('Net change'), findsNWidgets(2)); // The bar, the answer
-    expect(find.text(r'Your items $150.00'), findsOneWidget);
+    expect(find.text(r'$150.00 planned'), findsOneWidget);
+    expect(find.text(r'Your items $150'), findsOneWidget);
 
     // Switched off, it stays on the list but doesn't count
     final count = find.byType(Switch);
@@ -361,36 +361,30 @@ void main() {
     await tester.tap(count);
     await tester.pumpAndSettle();
     expect(find.text('Oil change'), findsOneWidget);
-    expect(find.text(r'Your items $0.00'), findsOneWidget);
+    expect(find.textContaining('Your items'), findsNothing);
     await tester.tap(count);
     await tester.pumpAndSettle();
-    expect(find.text(r'Your items $150.00'), findsOneWidget);
+    expect(find.text(r'Your items $150'), findsOneWidget);
 
     // The everyday estimate says its months, and they can change
-    final month = find.descendant(
-      of: find.byKey(const ValueKey('everyday-based-on')),
-      matching: find.text('Last month'),
-    );
-    await tester.ensureVisible(month);
+    expect(find.text('Average of 3 months'), findsOneWidget);
+    final months = find.byKey(const ValueKey('everyday-based-on'));
+    await tester.ensureVisible(months);
     await tester.pumpAndSettle();
-    await tester.tap(month);
+    await tester.tap(months);
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<ChoiceChip>(
-            find.ancestor(of: month, matching: find.byType(ChoiceChip)),
-          )
-          .selected,
-      isTrue,
-    );
+    await tester.tap(find.text('Last month'));
+    await tester.pumpAndSettle();
+    expect(find.text('Last month'), findsOneWidget);
+    expect(find.text('Average of 3 months'), findsNothing);
 
-    // Its priority changes with a click
-    final wait = find.widgetWithText(TextButton, 'Can wait');
-    await tester.ensureVisible(wait);
+    // Its flag: from "Can wait" to "Must", with a click
+    final flag = find.byTooltip('Can wait');
+    await tester.ensureVisible(flag);
     await tester.pumpAndSettle();
-    await tester.tap(wait);
+    await tester.tap(flag);
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(TextButton, 'Must'), findsOneWidget);
+    expect(find.byTooltip('Must'), findsOneWidget);
 
     // Another screen and back (the sidebar is still open): it's kept
     await tester.tap(find.text('Projection'));
@@ -2332,6 +2326,9 @@ void main() {
 
       final detail = with_(estimate.amount);
       expect(detail.essentialTotal, closeTo(2400, 0.001)); // Rent alone
+      // The same rule in the Overview and in Projection
+      expect(typicalEssentials(data), closeTo(2400, 0.001));
+      expect(forecastBasis(data).essentials, closeTo(2400, 0.001));
       expect(detail.categorySpends.map((c) => c.path.join(' > ')), [
         'Housing > Rent',
         'Food > Coffee',
@@ -2384,6 +2381,7 @@ void main() {
       amount: amount,
       month: january,
     );
+    var changed = <PlannedExpense>[];
     Future<void> show(List<PlannedExpense> items) => tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -2394,10 +2392,11 @@ void main() {
               estimate: const EverydayEstimate(amount: 710, planned: 30),
               basedOn: 3,
               onBasedOn: (_) {},
+              takeHome: 6893.52,
               netChange: 1287.17,
               categories: const ['Clothing > Tops'],
               target: 2000,
-              onChanged: (_) {},
+              onChanged: (list) => changed = list,
               onMove: (_) {},
               onOpenTarget: () {},
             ),
@@ -2407,22 +2406,44 @@ void main() {
     );
 
     await show([item('Boots', 204.95), item('Shirt', 88)]);
-    expect(find.text('Left to target'), findsOneWidget);
-    expect(find.text(r'+$1,287.17'), findsOneWidget);
-    expect(find.text(r'$2,290.12'), findsOneWidget); // After essentials
-    expect(find.text(r'$1,002.95'), findsOneWidget); // − Discretionary
+    expect(find.text(r'$997.05 left'), findsOneWidget);
+    expect(find.text(r'$1,287.17'), findsOneWidget); // You'd keep
     expect(find.text(r'$1,290.00'), findsOneWidget); // After everyday
     expect(find.text(r'$1,085.05'), findsOneWidget); // After the boots
-    expect(find.text(r'$997.05'), findsNWidgets(2)); // The last = the answer
-    expect(find.text(r'Left to target $997.05'), findsOneWidget); // Legend
-    expect(find.text(r'Without $30.00 in your items'), findsOneWidget);
+    expect(find.text(r'$997.05'), findsOneWidget); // After the last
+    // The bar's parts, named under it
+    expect(find.text(r'Everyday $710'), findsOneWidget);
+    expect(find.text(r'Your items $293'), findsOneWidget);
+    expect(find.text(r'Left $997'), findsOneWidget);
+    expect(
+      find.byTooltip(r'Purchases under $50, without $30.00 in your items'),
+      findsOneWidget,
+    );
+
+    // A click on "You'd keep" shows how it's worked out
+    expect(find.text('Take-home', findRichText: true), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('keep')));
+    await tester.pumpAndSettle();
+    expect(find.text(r'$6,893.52'), findsOneWidget);
+    expect(find.text(r'−$4,603.40'), findsOneWidget); // Essentials
+    expect(find.text(r'−$1,002.95'), findsOneWidget); // Discretionary
+    await tester.tap(find.byKey(const ValueKey('keep')));
+    await tester.pumpAndSettle();
+
+    // Drag the shirt over the boots: it goes first
+    await tester.drag(
+      find.byIcon(Icons.drag_indicator_rounded).last,
+      const Offset(0, -52),
+    );
+    await tester.pumpAndSettle();
+    expect(changed.map((e) => e.name), ['Shirt', 'Boots']);
 
     // One too many: the row says which one, and by how much
     await show([item('Boots', 204.95), item('Jacket', 1200)]);
     await tester.pumpAndSettle();
-    expect(find.text('Over target'), findsOneWidget);
+    expect(find.text(r'$114.95 over'), findsOneWidget);
     expect(find.text(r'−$114.95'), findsOneWidget);
-    expect(find.text(r'Over target $114.95'), findsOneWidget);
+    expect(find.text(r'Over $115'), findsOneWidget);
     expect(find.text('Move to February'), findsOneWidget);
   });
 

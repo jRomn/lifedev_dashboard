@@ -782,14 +782,58 @@ List<MonthDetail> completeMonths(FinanceSnapshot data) {
   return [for (final e in entries) e.value];
 }
 
-/// Essentials in a typical month: the average of the last 3 complete months
-/// that have essentials marked. One figure for the whole app.
+/// The essential categories that repeat, as monthly averages over [months].
+/// Paid in at least two of them: an occasional bill (registration) or a
+/// one-time refund isn't part of a usual month.
+List<CategorySpend> repeatingSpends(
+  List<MonthDetail> months, {
+  bool Function(CategorySpend)? where,
+}) {
+  final wanted = where ?? ((CategorySpend s) => s.essential);
+  final times = <String, int>{}; // "Housing > Rent" → months it was paid in
+  for (final m in months) {
+    final paid = {
+      for (final s in m.categorySpends)
+        if (s.amount > 0) s.path.join(' > '),
+    };
+    for (final path in paid) {
+      times[path] = (times[path] ?? 0) + 1;
+    }
+  }
+  return [
+    for (final s in averageSpends([
+      for (final m in months) m.categorySpends.where(wanted).toList(),
+    ]))
+      if (s.amount > 0 &&
+          (times[s.path.join(' > ')] ?? 0) >= math.min(2, months.length))
+        s,
+  ];
+}
+
+/// Essentials in a usual month: what repeats, and the loan payments.
+double usualEssentials(List<MonthDetail> months) {
+  if (months.isEmpty) return 0;
+  final loans = months.fold(
+    0.0,
+    (sum, m) =>
+        sum +
+        m.loans.fold(
+          0.0,
+          (t, l) => t + (l.paymentEssential ? l.payment : 0.0),
+        ),
+  );
+  return repeatingSpends(months).fold(0.0, (sum, s) => sum + s.amount) +
+      loans / months.length;
+}
+
+/// Essentials in a typical month: the last 3 complete months that have
+/// essentials marked. One figure for the whole app.
 double? typicalEssentials(FinanceSnapshot data) {
   final recent = [
     for (final m in completeMonths(data).take(3))
-      if (m.essentialTotal > 0) m.essentialTotal,
+      if (m.essentialTotal > 0) m,
   ];
-  return recent.isEmpty ? null : recent.reduce((a, b) => a + b) / recent.length;
+  return recent.isEmpty ? null : usualEssentials(recent);
 }
 
 // ============================================================
@@ -1318,8 +1362,8 @@ ForecastBasis forecastBasis(FinanceSnapshot data, {int months = 3}) {
     latestNetPay: all.isEmpty ? null : all.last.netPay,
     discretionaryTop: _discretionaryTop(recent),
     lastPayDate: all.isEmpty ? null : all.last.payDate,
-    // Spending: the monthly average in the window, everything included
-    essentials: average(recent.map((m) => m.essentialTotal)),
+    // Essentials: what repeats. The rest: the average, everything included
+    essentials: usualEssentials(recent),
     otherSpending: average(recent.map((m) => m.discretionarySpendTotal)),
     months: recent.length,
   );
@@ -2200,21 +2244,10 @@ MonthDetail forecastMonthDetail(
   // Only what repeats: an occasional bill or a refund isn't next month's.
   final recent = completeMonths(data).take(3).toList();
   final marked = recent.any((m) => m.hasEssentials);
-  final spends = averageSpends([
-    for (final m in recent)
-      [
-        for (final s in m.categorySpends)
-          if (marked ? s.essential : s.planned) s,
-      ],
-  ])..removeWhere((s) {
-    final path = s.path.join(' > ');
-    final paid = recent.where(
-      (m) => m.categorySpends.any(
-        (c) => c.amount > 0 && c.path.join(' > ') == path,
-      ),
-    );
-    return s.amount <= 0 || paid.length < math.min(2, recent.length);
-  });
+  final spends = repeatingSpends(
+    recent,
+    where: marked ? null : (s) => s.planned,
+  );
   final payments = <String, double>{};
   final extras = <String, double>{};
   final essentialLoans = <String>{};
