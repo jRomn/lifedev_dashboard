@@ -5270,7 +5270,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
             everydayColor: palette.flowDeduction,
             itemsColor: colors.primary,
             overColor: palette.bad,
-            trackColor: colors.surfaceContainerHighest,
+            leftColor: palette.good.withValues(alpha: 0.45),
             lineColor: colors.onSurface,
           ),
         ),
@@ -5287,10 +5287,15 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
               color: colors.primary,
               label: 'Your items ${formatDollars(total - placed.first.amount)}',
             ),
-            if (target != null && left < 0)
+            if (target != null)
               LegendItem(
-                color: palette.bad,
-                label: 'Over ${formatDollars(-left)}',
+                // The same colors as the answer above and the bar's section
+                color: left < 0
+                    ? palette.bad
+                    : palette.good.withValues(alpha: 0.45),
+                label: left < 0
+                    ? 'Over target ${formatDollars(-left)}'
+                    : 'Left to target ${formatDollars(left)}',
               ),
           ],
         ),
@@ -5591,7 +5596,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
 }
 
 /// The month's discretionary spending in one bar: everyday, then the list,
-/// against the target. Past it, the bar turns red.
+/// then what's left to the target. Past it, the bar turns red.
 class _DiscretionaryBarPainter extends CustomPainter {
   const _DiscretionaryBarPainter({
     required this.everyday,
@@ -5600,13 +5605,13 @@ class _DiscretionaryBarPainter extends CustomPainter {
     required this.everydayColor,
     required this.itemsColor,
     required this.overColor,
-    required this.trackColor,
+    required this.leftColor,
     required this.lineColor,
   });
 
   final double everyday, total; // [total] includes everyday
   final double? target;
-  final Color everydayColor, itemsColor, overColor, trackColor, lineColor;
+  final Color everydayColor, itemsColor, overColor, leftColor, lineColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -5625,7 +5630,7 @@ class _DiscretionaryBarPainter extends CustomPainter {
     }
 
     final limit = target ?? total;
-    part(0, limit, trackColor);
+    part(math.min(total, limit), limit, leftColor);
     part(0, math.min(everyday, limit), everydayColor);
     part(everyday, math.min(total, limit), itemsColor);
     part(limit, total, overColor);

@@ -2331,6 +2331,7 @@ void main() {
     expect(find.text(r'$1,290.00'), findsOneWidget); // After everyday
     expect(find.text(r'$1,085.05'), findsOneWidget); // After the boots
     expect(find.text(r'$997.05'), findsNWidgets(2)); // The last = the answer
+    expect(find.text(r'Left to target $997.05'), findsOneWidget); // Legend
     expect(find.text(r'Without $30.00 in your items'), findsOneWidget);
 
     // One too many: the row says which one, and by how much
@@ -2338,6 +2339,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Over target'), findsOneWidget);
     expect(find.text(r'−$114.95'), findsOneWidget);
+    expect(find.text(r'Over target $114.95'), findsOneWidget);
     expect(find.text('Move to February'), findsOneWidget);
   });
 
