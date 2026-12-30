@@ -2087,9 +2087,9 @@ void main() {
     expect(formatMonthsCovered(3), '3.0');
   });
 
-  test('Outlook: the next goal is the roadmap\'s next stop', () {
-    final outlook = Outlook.of(sampleSnapshot());
-    expect(outlook.next, same(outlook.stops[nextStop(outlook.stops)!]));
+  test('Money path: the next goal is the roadmap\'s next stop', () {
+    final path = MoneyPath.of(sampleSnapshot());
+    expect(path.next, same(path.stops[nextStop(path.stops)!]));
   });
 
   test('Planned month: the same numbers for every screen', () {

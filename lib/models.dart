@@ -3153,8 +3153,8 @@ int? nextStop(List<RoadStop> stops) {
 /// Where the money is heading: the forecast, the goals and the roadmap, from
 /// the data and what the user saved. Projection draws it, and the Overview
 /// takes the next goal from it.
-class Outlook {
-  const Outlook({
+class MoneyPath {
+  const MoneyPath({
     required this.fromData,
     required this.basis,
     required this.ahead,
@@ -3164,7 +3164,7 @@ class Outlook {
     required this.stops,
   });
 
-  factory Outlook.of(
+  factory MoneyPath.of(
     FinanceSnapshot data, {
     Map<String, double> numbers = const {},
     List<PlanItem> plan = const [],
@@ -3206,7 +3206,7 @@ class Outlook {
         ? null
         : latest.totalFor(PayGroup.retirement) / latest.gross * 100;
 
-    return Outlook(
+    return MoneyPath(
       fromData: fromData,
       basis: basis,
       ahead: ahead,

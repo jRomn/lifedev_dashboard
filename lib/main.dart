@@ -802,7 +802,7 @@ class _StoryStripState extends State<StoryStrip> {
               ? plan(thisMonth)
               : null;
           final coming = plan(nextMonth);
-          final outlook = Outlook.of(
+          final path = MoneyPath.of(
             data,
             numbers: saved.numbers,
             savedGoals: saved.goals,
@@ -815,7 +815,7 @@ class _StoryStripState extends State<StoryStrip> {
           List<Widget> steps({required bool joined}) => [
             _now(context, now, thisMonth, joined: joined),
             _coming(context, coming, joined: joined),
-            _goal(context, outlook, coming),
+            _goal(context, path, coming),
           ];
 
           return AppCard(
@@ -826,8 +826,8 @@ class _StoryStripState extends State<StoryStrip> {
                   storyHeadline(
                     month: DateFormat('MMMM').format(nextMonth),
                     keep: coming.keep,
-                    today: outlook.basis.startBalance,
-                    next: outlook.next,
+                    today: path.basis.startBalance,
+                    next: path.next,
                   ),
                   style: Theme.of(context).textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w700,
@@ -979,9 +979,9 @@ class _StoryStripState extends State<StoryStrip> {
   }
 
   /// PROGRESS: the next goal on the path, and what next month adds to it.
-  Widget _goal(BuildContext context, Outlook outlook, PlannedMonth coming) {
+  Widget _goal(BuildContext context, MoneyPath path, PlannedMonth coming) {
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    final next = outlook.next;
+    final next = path.next;
     if (next == null || next.amount <= 0) {
       return _StoryStep(
         icon: Icons.flag_outlined,
@@ -997,9 +997,9 @@ class _StoryStripState extends State<StoryStrip> {
         onTap: () => widget.onGoal(next?.name),
       );
     }
-    final today = outlook.basis.startBalance;
+    final today = path.basis.startBalance;
     final after = today + coming.keep;
-    final essentials = outlook.basis.essentials;
+    final essentials = path.basis.essentials;
     final inMonths = next.name.endsWith('-month emergency fund');
     final name = DateFormat('MMMM').format(coming.month);
     String at(double amount) => inMonths
@@ -1720,15 +1720,15 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     ];
 
     // The forecast, the goals and the roadmap, as the Overview sees them
-    final outlook = Outlook.of(
+    final path = MoneyPath.of(
       data,
       numbers: _numbers,
       plan: planItems,
       savedGoals: _goals,
     );
-    final basis = outlook.basis;
-    final goals = outlook.goals;
-    final statuses = outlook.statuses;
+    final basis = path.basis;
+    final goals = path.goals;
+    final statuses = path.statuses;
 
     // This month's discretionary so far, and each month's, for the target
     final thisMonth = DateTime(data.updatedOn.year, data.updatedOn.month);
@@ -1764,7 +1764,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
             AppCard(
               child: ForecastCard(
                 basis: basis,
-                fromData: outlook.fromData,
+                fromData: path.fromData,
                 numbers: _numbers,
                 onNumbersChanged: (numbers) => _updateNumbers({
                   ...numbers,
@@ -1792,9 +1792,9 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                 // What's next, and the whole path
                 roadmapSection: RoadmapSection(
                   jump: _jump,
-                  stops: outlook.stops,
+                  stops: path.stops,
                   today: basis.startBalance,
-                  contributing: outlook.contributing,
+                  contributing: path.contributing,
                   matchPercent: _numbers['matchPercent'],
                   interest: interest,
                   onConfirm: (key, value) =>
