@@ -352,6 +352,8 @@ class _HomeShellState extends State<HomeShell> {
   int _selectedIndex =
       0; // [STATE] 0 = Dashboard, 1 = Cash Flow, 2 = Projection
   bool _sidebarOpen = false; // [STATE] The sidebar starts hidden
+  bool _planAhead = false; // [STATE] Cash Flow opens on next month's plan
+  String? _goalToShow; // [STATE] Projection opens on this roadmap stop
   final String _userName = 'User Name'; // [STATE] Shown in the profile
   final String _userEmail = 'user.name@example.com'; // [STATE]
   FinanceSnapshot?
@@ -404,6 +406,14 @@ class _HomeShellState extends State<HomeShell> {
     });
   }
 
+  /// Goes to a screen: Cash Flow on next month's plan with [plan], and
+  /// Projection on a stop of the roadmap with [goal].
+  void _open(int index, {bool plan = false, String? goal}) => setState(() {
+    _selectedIndex = index; // [STATE]
+    _planAhead = plan;
+    _goalToShow = goal;
+  });
+
   @override
   Widget build(BuildContext context) {
     final data = _data;
@@ -413,15 +423,27 @@ class _HomeShellState extends State<HomeShell> {
     }
 
     final screens = [
-      DashboardScreen(data: data, onReload: _reload),
+      DashboardScreen(
+        data: data,
+        onReload: _reload,
+        plans: _plans,
+        onMonth: () => _open(1),
+        onPlan: () => _open(1, plan: true),
+        onGoal: (name) => _open(2, goal: name),
+      ),
       CashFlowScreen(
         data: data,
         onReload: _reload,
         plans: _plans,
-        // [STATE] The target is set in Projection's tracking
-        onOpenTarget: () => setState(() => _selectedIndex = 2),
+        planAhead: _planAhead,
+        onOpenTarget: () => _open(2), // It's set in Projection's tracking
       ),
-      ProjectionScreen(data: data, onReload: _reload, plans: _plans),
+      ProjectionScreen(
+        data: data,
+        onReload: _reload,
+        plans: _plans,
+        goal: _goalToShow,
+      ),
     ];
 
     return Scaffold(
@@ -438,7 +460,7 @@ class _HomeShellState extends State<HomeShell> {
             userEmail: _userEmail,
             // [STATE] What to do when the sidebar reports a click:
             onToggleSidebar: () => setState(() => _sidebarOpen = !_sidebarOpen),
-            onItemSelected: (index) => setState(() => _selectedIndex = index),
+            onItemSelected: _open,
           ),
           Expanded(child: screens[_selectedIndex]), // [LAYOUT] Main area
         ],
@@ -675,85 +697,548 @@ class Sidebar extends StatelessWidget {
 // SCREENS
 // ============================================================
 
-/// The month under way in one sentence, from its numbers:
-/// "December so far: $5,200 came in and $4,100 went out, leaving $1,100.
-/// Essentials are 47.9% of after-tax income (within 50%); discretionary
-/// spending is 31.2% (above 30%)."
-String monthSummary(MonthDetail month, DateTime asOf) {
-  final name = DateFormat('MMMM').format(asOf);
-  final incoming = month.totalIncome;
-  final outgoing =
-      month.loansTotal + month.categorySpendsTotal + month.transfersTotal;
-  final net = incoming - outgoing;
-
-  final flow = incoming > 0
-      ? '${formatDollars(incoming)} came in and ${formatDollars(outgoing)} '
-            'went out, ${net >= 0 ? 'leaving ${formatDollars(net)}' : '${formatDollars(-net)} more than came in'}.'
-      : '${formatDollars(outgoing)} went out, and no income yet.';
-
-  // The 50/30/20 shares, when there's income and essentials are marked
-  final needs = month.shareOfAfterTax(month.needsTotal);
-  final wants = month.shareOfAfterTax(month.wantsTotal);
-  final rule = (month.hasEssentials && needs != null && wants != null)
-      ? ' Essentials are ${formatPercent(needs)} of after-tax income '
-            '(${needs <= 50 ? 'within' : 'above'} 50%); discretionary '
-            'spending is ${formatPercent(wants)} '
-            '(${wants <= 30 ? 'within' : 'above'} 30%).'
-      : '';
-
-  // THE VERDICT: on track, or the first thing that isn't
-  final String verdict;
-  if (net < 0 && incoming > 0) {
-    verdict = " You're off track: more went out than came in.";
-  } else if (rule.isEmpty) {
-    verdict = net >= 0 ? " You're on track." : '';
-  } else if (needs! > 50) {
-    verdict = " You're off track: essentials are above 50%.";
-  } else if (wants! > 30) {
-    verdict = " You're off track: discretionary spending is above 30%.";
-  } else {
-    verdict = " You're on track.";
+/// The story in one line: what next month does for the next goal.
+/// "January takes you within $207 of your 3-month emergency fund".
+String storyHeadline({
+  required String month,
+  required double keep, // What next month would leave
+  required double today, // Accessible today
+  required RoadStop? next,
+}) {
+  if (next == null) return 'Every goal on your path is reached';
+  if (next.amount <= 0) return 'Next goal: ${next.name}'; // One to confirm
+  final goal = next.stage == RoadStage.goals ? next.name : 'your ${next.name}';
+  final short = next.amount - today - keep;
+  if (short <= 0) return '$month gets you to $goal';
+  if (keep <= 0) {
+    return '$month takes you ${formatWholeDollars(-keep)} further from $goal';
   }
-
-  return '$name so far: $flow$rule$verdict';
+  // Close enough to name the distance; otherwise, the step
+  return short <= keep
+      ? '$month takes you within ${formatWholeDollars(short)} of $goal'
+      : '$month takes you ${formatWholeDollars(keep)} closer to $goal';
 }
 
-/// A card with the month's one-sentence summary, at the top of the
-/// Dashboard.
-class MonthSummaryCard extends StatelessWidget {
-  const MonthSummaryCard({super.key, required this.text, this.health});
+/// Months of essentials with one decimal, rounded down: 2.95 is "2.9", so it
+/// never reads as reached before it is.
+String formatMonthsCovered(double months) =>
+    ((months * 10 + 1e-6).floor() / 10).toStringAsFixed(1);
 
-  final String text;
-  final HealthStatus? health; // Shown small on the left, when given
+/// The top of the Overview: the user's story in three connected steps, each
+/// with one number and the way to act on it. Control (this month, in Cash
+/// Flow) → Freedom (next month's plan) → Progress (the next goal, in
+/// Projection).
+class StoryStrip extends StatefulWidget {
+  const StoryStrip({
+    super.key,
+    required this.data,
+    required this.plans,
+    required this.onMonth,
+    required this.onPlan,
+    required this.onGoal,
+  });
+
+  final FinanceSnapshot data;
+  final PlanStore plans; // The list, the target, the goals
+  final VoidCallback onMonth; // Cash Flow, this month
+  final VoidCallback onPlan; // Cash Flow, next month's Planned spending
+  final ValueChanged<String?> onGoal; // Projection, at this stop
+
+  @override
+  State<StoryStrip> createState() => _StoryStripState();
+}
+
+class _StoryStripState extends State<StoryStrip> {
+  // [STATE] What the user saved; null while it's being read
+  ({
+    List<PlannedExpense> expenses,
+    Map<String, double> numbers,
+    Tracking? tracking,
+    List<Goal>? goals,
+    List<Plan> plans,
+  })?
+  _saved;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final store = widget.plans;
+    final saved = (
+      expenses: await store.loadExpenses(),
+      numbers: await store.loadNumbers(),
+      tracking: await store.loadTracking(),
+      goals: await store.loadGoals(),
+      plans: await store.load(),
+    );
+    if (mounted) setState(() => _saved = saved); // [STATE]
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final saved = _saved;
+    if (saved == null) return const AppCard(child: SizedBox(height: 180));
+
+    final theme = Theme.of(context); // [STYLING]
+    return Theme(
+      data: theme.copyWith(textTheme: compactText(theme.textTheme)),
+      child: Builder(
+        builder: (context) {
+          final data = widget.data;
+          final today = data.updatedOn;
+          final thisMonth = DateTime(today.year, today.month);
+          final nextMonth = DateTime(today.year, today.month + 1);
+          PlannedMonth plan(DateTime month) => PlannedMonth.of(
+            data,
+            month,
+            expenses: saved.expenses,
+            tracking: saved.tracking,
+            basedOn: (saved.numbers['everydayBasedOn'] ?? 3).round(),
+          );
+          final now = data.months.containsKey(thisMonth)
+              ? plan(thisMonth)
+              : null;
+          final coming = plan(nextMonth);
+          final outlook = Outlook.of(
+            data,
+            numbers: saved.numbers,
+            savedGoals: saved.goals,
+            plan: [
+              for (final p in saved.plans)
+                if (p.on) ...p.items,
+            ],
+          );
+          // [LAYOUT] The line only joins steps that sit side by side
+          List<Widget> steps({required bool joined}) => [
+            _now(context, now, thisMonth, joined: joined),
+            _coming(context, coming, joined: joined),
+            _goal(context, outlook, coming),
+          ];
+
+          return AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  storyHeadline(
+                    month: DateFormat('MMMM').format(nextMonth),
+                    keep: coming.keep,
+                    today: outlook.basis.startBalance,
+                    next: outlook.next,
+                  ),
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                LayoutBuilder(
+                  builder: (context, constraints) => constraints.maxWidth < 720
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final (i, step)
+                                in steps(joined: false).indexed) ...[
+                              if (i > 0) const Divider(height: 32),
+                              step,
+                            ],
+                          ],
+                        )
+                      : Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final step in steps(joined: true))
+                              Expanded(child: step),
+                          ],
+                        ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// CONTROL: this month, against its target once there is one.
+  Widget _now(
+    BuildContext context,
+    PlannedMonth? plan,
+    DateTime month, {
+    required bool joined,
+  }) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final name = DateFormat('MMMM').format(month);
+    if (plan == null) {
+      return _StoryStep(
+        icon: Icons.tune_rounded,
+        title: 'Control',
+        when: '$name so far',
+        value: 'No entries yet',
+        action: 'See where it goes',
+        onTap: widget.onMonth,
+        line: joined ? _StoryLine.solid : _StoryLine.none,
+      );
+    }
+    final flow = CashFlowSummary.of(plan.detail);
+    final kept = flow.net >= 0
+        ? 'You kept ${formatWholeDollars(flow.net)}'
+        : '${formatWholeDollars(-flow.net)} more went out';
+    final left = plan.left;
+    final target = plan.target;
+    final spent = plan.detail.discretionarySpendTotal;
+    return _StoryStep(
+      icon: Icons.tune_rounded,
+      title: 'Control',
+      when: '$name so far',
+      value: left == null
+          ? kept
+          : left >= 0
+          ? '${formatWholeDollars(left)} left'
+          : '${formatWholeDollars(-left)} over',
+      color: left == null
+          ? (flow.net >= 0 ? palette.good : palette.bad)
+          : left >= 0
+          ? null
+          : palette.bad,
+      parts: target == null
+          ? [
+              if (flow.moneyIn > 0)
+                (
+                  flow.moneyOut / flow.moneyIn,
+                  flow.net >= 0 ? palette.flowDeduction : palette.bad,
+                ),
+            ]
+          : [
+              if (target > 0) ...[
+                (spent / target, colors.primary),
+                // Planned, not paid yet
+                (
+                  (plan.total - spent) / target,
+                  colors.primary.withValues(alpha: 0.35),
+                ),
+              ],
+            ],
+      note: target == null
+          ? '${formatWholeDollars(flow.moneyIn)} in · '
+                '${formatWholeDollars(flow.moneyOut)} out'
+          : '${formatWholeDollars(spent)} spent of '
+                '${formatWholeDollars(target)} · $kept',
+      action: 'See where it went',
+      onTap: widget.onMonth,
+      line: joined ? _StoryLine.solid : _StoryLine.none,
+    );
+  }
+
+  /// FREEDOM: next month, with the tool to plan it.
+  Widget _coming(
+    BuildContext context,
+    PlannedMonth plan, {
+    required bool joined,
+  }) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final name = DateFormat('MMMM').format(plan.month);
+    final left = plan.left;
+    final target = plan.target ?? 0;
+    final keep = plan.keep >= 0
+        ? "You'd keep ${formatWholeDollars(plan.keep)}"
+        : "You'd use ${formatWholeDollars(-plan.keep)} of your savings";
+    final items = switch (plan.items) {
+      0 => 'nothing planned yet',
+      1 => '1 item planned',
+      final n => '$n items planned',
+    };
+    return _StoryStep(
+      icon: Icons.edit_calendar_outlined,
+      title: 'Freedom',
+      when: "$name's plan",
+      value: left == null
+          ? keep
+          : left >= 0
+          ? '${formatWholeDollars(left)} left to choose'
+          : '${formatWholeDollars(-left)} over',
+      color: left != null && left < 0 ? palette.bad : null,
+      parts: [
+        if (target > 0) ...[
+          (plan.everyday / target, palette.flowDeduction),
+          ((plan.total - plan.everyday) / target, colors.primary),
+        ],
+      ],
+      note: left == null
+          ? '${items[0].toUpperCase()}${items.substring(1)} · no target yet'
+          : 'of ${formatWholeDollars(target)} · $items · $keep',
+      action: 'Plan $name',
+      filled: true, // The tool, in plain sight
+      onTap: widget.onPlan,
+      line: joined ? _StoryLine.dashed : _StoryLine.none,
+    );
+  }
+
+  /// PROGRESS: the next goal on the path, and what next month adds to it.
+  Widget _goal(BuildContext context, Outlook outlook, PlannedMonth coming) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final next = outlook.next;
+    if (next == null || next.amount <= 0) {
+      return _StoryStep(
+        icon: Icons.flag_outlined,
+        title: 'Progress',
+        when: 'Next goal',
+        value: next?.name ?? 'All reached',
+        note: switch (next?.state) {
+          null => null,
+          StopState.unknown => 'To confirm on your path',
+          _ => 'Not there yet',
+        },
+        action: next == null ? 'Choose your next goal' : 'See your path',
+        onTap: () => widget.onGoal(next?.name),
+      );
+    }
+    final today = outlook.basis.startBalance;
+    final after = today + coming.keep;
+    final essentials = outlook.basis.essentials;
+    final inMonths = next.name.endsWith('-month emergency fund');
+    final name = DateFormat('MMMM').format(coming.month);
+    String at(double amount) => inMonths
+        ? formatMonthsCovered(math.max(0, amount) / essentials)
+        : formatWholeDollars(amount);
+    return _StoryStep(
+      icon: Icons.flag_outlined,
+      title: 'Progress',
+      when: 'Next goal',
+      value: inMonths
+          ? '${at(today)} of ${(next.amount / essentials).round()} months'
+          : '${at(today)} of ${at(next.amount)}',
+      parts: [
+        (math.min(today, after) / next.amount, colors.primary),
+        if (after > today)
+          (coming.keep / next.amount, colors.primary.withValues(alpha: 0.35)),
+      ],
+      note: [
+        inMonths ? 'Emergency fund' : next.name,
+        after >= next.amount ? 'reached with $name' : '${at(after)} after $name',
+      ].join(' · '),
+      action: 'See your path',
+      onTap: () => widget.onGoal(next.name),
+    );
+  }
+}
+
+/// How a step leads to the next: solid = it happened, dashed = it's planned.
+enum _StoryLine { none, solid, dashed }
+
+/// One step of the story: its icon on the line, one number, a slim bar, and
+/// where it leads.
+class _StoryStep extends StatelessWidget {
+  const _StoryStep({
+    required this.icon,
+    required this.title,
+    required this.when,
+    required this.value,
+    required this.action,
+    required this.onTap,
+    this.color,
+    this.parts = const [],
+    this.note,
+    this.filled = false,
+    this.line = _StoryLine.none,
+  });
+
+  final IconData icon;
+  final String title; // "Control"
+  final String when; // "December so far"
+  final String value; // The one number
+  final Color? color; // Of the number, when it has a meaning
+  final List<(double share, Color color)> parts; // Of the bar, 0–1
+  final String? note;
+  final String action;
+  final bool filled; // The step with a tool to use
+  final VoidCallback onTap;
+  final _StoryLine line;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    return AppCard(
-      child: Row(
-        children: [
-          if (health case final status?) ...[
-            HealthBadge(status: status),
-            const SizedBox(height: 28, child: VerticalDivider(width: 33)),
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+
+    // The bar's parts, in thousandths, never past the end
+    var room = 1000;
+    final slices = <(int, Color)>[];
+    for (final (share, color) in parts) {
+      final flex = math.min(room, math.max(0, (share * 1000).round()));
+      if (flex > 0) slices.add((flex, color));
+      room -= flex;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // THE LINE through the steps
+        Row(
+          children: [
+            CircleAvatar(
+              radius: 14,
+              backgroundColor: filled
+                  ? colors.primary
+                  : colors.secondaryContainer,
+              foregroundColor: filled
+                  ? colors.onPrimary
+                  : colors.onSecondaryContainer,
+              child: Icon(icon, size: 16),
+            ),
+            if (line != _StoryLine.none)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: CustomPaint(
+                    size: const Size(double.infinity, 2),
+                    painter: _StoryLinePainter(
+                      color: colors.primary,
+                      dashed: line == _StoryLine.dashed,
+                    ),
+                  ),
+                ),
+              ),
           ],
-          Icon(Icons.insights_rounded, color: colors.primary),
-          const SizedBox(width: 12),
-          Expanded(child: Text(text, style: textTheme.bodyLarge)),
-        ],
-      ),
+        ),
+        const SizedBox(height: 10),
+        Padding(
+          padding: const EdgeInsets.only(right: 24),
+          child: InkWell(
+            onTap: onTap,
+            canRequestFocus: false, // The button below is the keyboard's
+            excludeFromSemantics: true,
+            borderRadius: BorderRadius.circular(8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: title,
+                        style: textTheme.titleSmall?.copyWith(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      TextSpan(text: '  $when', style: muted),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  style: textTheme.titleLarge?.copyWith(
+                    color: color,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 8),
+                if (slices.isNotEmpty) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: SizedBox(
+                      height: 6,
+                      child: ColoredBox(
+                        color: colors.surfaceContainerHighest,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final (flex, color) in slices)
+                              Expanded(
+                                flex: flex,
+                                child: ColoredBox(color: color),
+                              ),
+                            if (room > 0) Spacer(flex: room),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ] else
+                  const SizedBox(height: 12), // [LAYOUT] The bar's place
+                if (note case final note?) Text(note, style: muted),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (filled)
+          FilledButton(onPressed: onTap, child: Text(action))
+        else
+          TextButton.icon(
+            onPressed: onTap,
+            iconAlignment: IconAlignment.end,
+            icon: const Icon(Icons.chevron_right_rounded, size: 18),
+            label: Text(action),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.only(right: 8), // [LAYOUT] In line
+            ),
+          ),
+      ],
     );
   }
 }
 
+/// The line between two steps.
+class _StoryLinePainter extends CustomPainter {
+  const _StoryLinePainter({required this.color, required this.dashed});
+
+  final Color color;
+  final bool dashed;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color.withValues(alpha: dashed ? 0.5 : 1)
+      ..strokeWidth = 2;
+    final y = size.height / 2;
+    if (!dashed) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+      return;
+    }
+    for (var x = 0.0; x < size.width; x += 8) {
+      canvas.drawLine(
+        Offset(x, y),
+        Offset(math.min(x + 4, size.width), y),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_StoryLinePainter old) =>
+      color != old.color || dashed != old.dashed;
+}
+
 /// The main Dashboard, from overview to detail:
-/// where I stand → how I'm trending → this month.
+/// the story → where I stand → how I'm trending → this month.
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({
     super.key,
     required this.data,
     required this.onReload,
+    required this.plans,
+    required this.onMonth,
+    required this.onPlan,
+    required this.onGoal,
   });
+
+  final PlanStore plans; // What the user saved, for the story
+  final VoidCallback onMonth; // Opens Cash Flow
+  final VoidCallback onPlan; // Opens next month's Planned spending
+  final ValueChanged<String?> onGoal; // Opens Projection at a stop
 
   final FinanceSnapshot data; // Everything to display
   final VoidCallback onReload; // Reads the CSV files again
@@ -767,20 +1252,17 @@ class DashboardScreen extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PageHeader(title: 'Overview', data: data, onReload: onReload),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
 
-
-          // THE MONTH IN ONE SENTENCE (placeholder: the month under way only)
-          if (data.months[DateTime(
-                data.updatedOn.year,
-                data.updatedOn.month,
-              )]
-              case final current?) ...[
-            MonthSummaryCard(
-              text: monthSummary(current, data.updatedOn),
-            ),
-            const SizedBox(height: 24),
-          ],
+          // THE STORY: this month → next month's plan → the next goal
+          StoryStrip(
+            data: data,
+            plans: plans,
+            onMonth: onMonth,
+            onPlan: onPlan,
+            onGoal: onGoal,
+          ),
+          const SizedBox(height: 32),
 
           // SECTION 1: Where I stand
           const SectionHeader('Where I stand'),
@@ -829,8 +1311,10 @@ class CashFlowScreen extends StatefulWidget {
     required this.onReload,
     required this.plans,
     required this.onOpenTarget,
+    this.planAhead = false,
   });
 
+  final bool planAhead; // Opens on next month's Planned spending
   final PlanStore plans; // Where planned expenses and the target are kept
   final VoidCallback onOpenTarget; // Goes to where the target is set
 
@@ -846,10 +1330,40 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   List<PlannedExpense> _expenses = const []; // [STATE] Every month's
   Tracking? _tracking; // [STATE] The tracked plan, for its target
   int _basedOn = 3; // [STATE] Months the everyday estimate covers
+  final _planCard = GlobalKey(); // Planned spending, to scroll to it
+
+  /// The month after the one under way: the one to plan.
+  DateTime get _nextMonth {
+    final today = widget.data.updatedOn;
+    return DateTime(today.year, today.month + 1);
+  }
+
+  /// Opens next month, down to its Planned spending.
+  void _planNext() {
+    setState(() => _month = _nextMonth); // [STATE]
+    _showPlan();
+  }
+
+  /// Scrolls to Planned spending, once it's drawn.
+  void _showPlan() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final card = _planCard.currentContext;
+    if (!mounted || card == null) return;
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    Scrollable.ensureVisible(
+      card,
+      alignment: 0.1, // [LAYOUT] Near the top, with some air
+      duration: Duration(milliseconds: reduce ? 0 : 450),
+      curve: Curves.easeOutCubic,
+    );
+  });
 
   @override
   void initState() {
     super.initState();
+    if (widget.planAhead) {
+      _month = _nextMonth;
+      _showPlan();
+    }
     widget.plans.loadExpenses().then((loaded) {
       if (mounted) setState(() => _expenses = loaded); // [STATE]
     });
@@ -913,7 +1427,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   Widget build(BuildContext context) {
     final data = widget.data;
     final thisMonth = DateTime(data.updatedOn.year, data.updatedOn.month);
-    final nextMonth = DateTime(thisMonth.year, thisMonth.month + 1);
+    final nextMonth = _nextMonth;
     // Every month with records, and the next one as a forecast
     final keys = [
       if (data.months.isNotEmpty && !data.months.containsKey(nextMonth))
@@ -931,35 +1445,15 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     final ahead = month != null && !data.months.containsKey(month);
 
     // PLANNED SPENDING: this month's list, against the tracked target
-    final planned = [
-      for (final e in _expenses)
-        if (e.month == month) e,
-    ];
-    final tracking = _tracking;
-    final target =
-        tracking == null || month == null || month.isBefore(tracking.startMonth)
+    final plan = month == null
         ? null
-        : tracking.discretionaryIn(month);
-    final estimate = everydaySpending(
-      data,
-      months: _basedOn,
-      except: {
-        for (final e in planned)
-          if (e.on) e.category,
-      },
-    );
-    final everyday =
-        planned.where((e) => e.isEveryday).firstOrNull?.amount ??
-        estimate.amount;
-    final detail = month == null
-        ? null
-        : data.months[month] ??
-              forecastMonthDetail(
-                data,
-                month,
-                placeExpenses(planned, everyday: everyday, target: target),
-                everyday: estimate.spends,
-              );
+        : PlannedMonth.of(
+            data,
+            month,
+            expenses: _expenses,
+            tracking: _tracking,
+            basedOn: _basedOn,
+          );
 
     // The months on each side, newest first
     final at = month == null ? -1 : keys.indexOf(month);
@@ -977,61 +1471,84 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             children: [
               PageHeader(title: 'Cash Flow', data: data, onReload: widget.onReload),
               const SizedBox(height: 16),
-              if (month == null || detail == null)
+              if (month == null || plan == null)
                 const AppCard(child: Text('No transactions or paychecks yet.'))
               else ...[
                 // MONTH SELECTOR (left), with ‹ › to step: the months with
-                // records, then the next one as a forecast
-                Transform.translate(
-                  offset: const Offset(-12, 0), // [LAYOUT] ‹ on the cards' edge
-                  child: Row(
+                // records, then the next one as a forecast. Right: the way
+                // to plan the next month, and back
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    IconButton(
-                      tooltip: 'Previous month',
-                      icon: const Icon(Icons.chevron_left_rounded),
-                      onPressed: older == null
-                          ? null
-                          : () => setState(() => _month = older), // [STATE]
+                    Transform.translate(
+                      offset: const Offset(-12, 0), // [LAYOUT] ‹ on the edge
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Previous month',
+                                icon: const Icon(Icons.chevron_left_rounded),
+                                onPressed: older == null
+                                    ? null
+                                    : () => setState(() => _month = older),
+                              ),
+                              MonthPicker(
+                                value: month,
+                                available: keys.toSet(),
+                                onChanged: (m) => setState(() => _month = m),
+                              ),
+                              IconButton(
+                                tooltip: 'Next month',
+                                icon: const Icon(Icons.chevron_right_rounded),
+                                onPressed: newer == null
+                                    ? null
+                                    : () => setState(() => _month = newer),
+                              ),
+                            ],
+                          ),
+                          // Under way or not started: say so, under the month
+                          if (current || ahead)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 48, top: 2),
+                              child: Text(
+                                ahead
+                                    ? 'Forecast'
+                                    : 'Month to date · as of '
+                                          '${DateFormat('MMM d').format(data.updatedOn)}',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                    ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                    MonthPicker(
-                      value: month,
-                      available: keys.toSet(),
-                      onChanged: (m) => setState(() => _month = m), // [STATE]
-                    ),
-                    IconButton(
-                      tooltip: 'Next month',
-                      icon: const Icon(Icons.chevron_right_rounded),
-                      onPressed: newer == null
-                          ? null
-                          : () => setState(() => _month = newer), // [STATE]
-                    ),
-                    if (ahead) ...[
-                      const SizedBox(width: 12),
-                      Text(
-                        'Forecast',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    const Spacer(),
+                    if (month != nextMonth)
+                      FilledButton.icon(
+                        onPressed: _planNext,
+                        icon: const Icon(Icons.edit_calendar_outlined, size: 18),
+                        label: Text('Plan ${DateFormat('MMMM').format(nextMonth)}'),
+                      )
+                    else if (keys.contains(thisMonth))
+                      TextButton(
+                        onPressed: () => setState(() => _month = thisMonth),
+                        child: Text(
+                          'Back to ${DateFormat('MMMM').format(thisMonth)}',
                         ),
                       ),
-                    ],
-                    // The month still under way: say its numbers are so far
-                    if (current) ...[
-                      const SizedBox(width: 12),
-                      Text(
-                        'Month to date · as of '
-                        '${DateFormat('MMM d').format(data.updatedOn)}',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
                   ],
-                ),
                 ),
                 const SizedBox(height: 12),
                 AppCard(
                   child: MoneyFlowCard(
-                    detail: detail,
+                    detail: plan.detail,
                     month: month,
                     previous: ahead
                         ? null
@@ -1040,21 +1557,22 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                     projected: ahead,
                   ),
                 ),
-                if (ahead || current && (planned.isNotEmpty || target != null)) ...[
+                if (ahead || current && (plan.expenses.isNotEmpty || plan.target != null)) ...[
                   const SizedBox(height: 24),
                   AppCard(
+                    key: _planCard,
                     child: PlannedSpendingCard(
                       key: ValueKey(month),
                       month: month,
-                      expenses: planned,
-                      estimate: estimate,
+                      expenses: plan.expenses,
+                      estimate: plan.estimate,
                       basedOn: _basedOn,
                       onBasedOn: (months) => _setBasedOn(months, month),
-                      takeHome: detail.income + detail.otherIncomeTotal,
-                      netChange: detail.endingBalance - detail.startingBalance,
+                      takeHome: plan.detail.income + plan.detail.otherIncomeTotal,
+                      netChange: plan.keep,
                       categories: data.categories,
-                      target: target,
-                      actual: current ? detail : null,
+                      target: plan.target,
+                      actual: current ? plan.detail : null,
                       onChanged: (list) => _update([
                         for (final e in _expenses)
                           if (e.month != month) e,
@@ -1068,7 +1586,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                 const SizedBox(height: 24),
                 AppCard(
                   child: CashFlowStatement(
-                    detail: detail,
+                    detail: plan.detail,
                     monthStart: month,
                     projected: ahead,
                     asOf: current || ahead ? data.updatedOn : null,
@@ -1092,8 +1610,10 @@ class ProjectionScreen extends StatefulWidget {
     required this.data,
     required this.onReload,
     required this.plans,
+    this.goal,
   });
 
+  final String? goal; // Opens on this stop of the roadmap
   final FinanceSnapshot data; // Everything to display
   final VoidCallback onReload; // Reads the CSV files again
   final PlanStore plans; // Where the plans are kept
@@ -1108,7 +1628,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
   Tracking? _tracking; // [STATE] The saved forecast being tracked
   List<Tracking> _history = const []; // [STATE] Past ones, newest first
   List<Goal>? _goals; // [STATE] Goals in priority order; null = never saved
-  final _jump = ValueNotifier<String?>(null); // A stop to show on the roadmap
+  late final _jump = ValueNotifier<String?>(widget.goal); // A stop to show on the roadmap
 
   @override
   void initState() {
@@ -1194,33 +1714,22 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
   Widget build(BuildContext context) {
     final data = widget.data;
     final basedOn = (_numbers['basedOn'] ?? 3).round(); // 1, 3 or 6 months
-    final fromData = forecastBasis(data, months: basedOn);
-    final basis = fromData.withNumbers(_numbers);
     final planItems = [
       for (final p in _plans)
         if (p.on) ...p.items,
     ];
 
-    // Goals: saved, or the emergency fund to start with
-    final goals = _goals ??
-        (basis.essentials > 0
-            ? starterGoals(basis.essentials, data.updatedOn)
-            : const <Goal>[]);
-    final latestBy = goals.fold<DateTime>(
-      data.updatedOn,
-      (a, g) => g.by.isAfter(a) ? g.by : a,
+    // The forecast, the goals and the roadmap, as the Overview sees them
+    final outlook = Outlook.of(
+      data,
+      numbers: _numbers,
+      plan: planItems,
+      savedGoals: _goals,
     );
-    final horizon = math.min(
-      120,
-      math.max(
-        36, // Far enough for the roadmap
-        // Two years past the last goal, to say when a late one gets there
-        (latestBy.year - data.updatedOn.year) * 12 +
-            latestBy.month -
-            data.updatedOn.month +
-            24,
-      ),
-    );
+    final basis = outlook.basis;
+    final goals = outlook.goals;
+    final statuses = outlook.statuses;
+
     // This month's discretionary so far, and each month's, for the target
     final thisMonth = DateTime(data.updatedOn.year, data.updatedOn.month);
     final soFar = data.months[thisMonth]?.discretionarySpendTotal ?? 0;
@@ -1232,18 +1741,9 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
           DateTime(p.date.year, p.date.month): p.accessible!,
     };
 
-    final ahead = forecast(basis, plan: planItems, months: horizon);
-    final statuses = goalStatuses(goals, basis.startBalance, ahead);
     final suggestions = suggestedGoals(goals, basis.essentials, data.updatedOn);
 
-    // For the roadmap: the 401(k) share of the latest paycheck, and what the
-    // cards charged in interest this month
-    final paychecks = [for (final m in data.months.values) ...m.paychecks]
-      ..sort((a, b) => a.payDate.compareTo(b.payDate));
-    final latest = paychecks.lastOrNull;
-    final contributing = latest == null || latest.gross <= 0
-        ? null
-        : latest.totalFor(PayGroup.retirement) / latest.gross * 100;
+    // For the roadmap: what the cards charged in interest this month
     final interest = (data.months[thisMonth]?.categorySpends ?? const [])
         .where((c) => c.item == 'Interest Charges')
         .fold(0.0, (sum, c) => sum + c.amount);
@@ -1264,7 +1764,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
             AppCard(
               child: ForecastCard(
                 basis: basis,
-                fromData: fromData,
+                fromData: outlook.fromData,
                 numbers: _numbers,
                 onNumbersChanged: (numbers) => _updateNumbers({
                   ...numbers,
@@ -1292,19 +1792,9 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
                 // What's next, and the whole path
                 roadmapSection: RoadmapSection(
                   jump: _jump,
-                  stops: roadmapOf(
-                    basis,
-                    ahead,
-                    statuses,
-                    contributing: contributing,
-                    matchPercent: _numbers['matchPercent'],
-                    highInterestDebt: switch (_numbers['highInterestDebt']) {
-                      final v? => v > 0,
-                      null => null,
-                    },
-                  ),
+                  stops: outlook.stops,
                   today: basis.startBalance,
-                  contributing: contributing,
+                  contributing: outlook.contributing,
                   matchPercent: _numbers['matchPercent'],
                   interest: interest,
                   onConfirm: (key, value) =>
@@ -3637,6 +4127,10 @@ class _RoadmapSectionState extends State<RoadmapSection> {
   void initState() {
     super.initState();
     widget.jump?.addListener(_goTo);
+    // Asked for before this was drawn: go there once it is
+    if (widget.jump?.value != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _goTo());
+    }
   }
 
   /// Shows the stop asked for from elsewhere on the screen, and scrolls to it.

@@ -18,6 +18,7 @@ Future<void> pumpApp(WidgetTester tester) async {
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset); // Restore the default size after each test
   await tester.pumpWidget(const LifeDevApp());
+  await tester.pump(); // The story reads what was saved, then draws
 }
 
 /// Opens the month dropdown and picks [label].
@@ -146,6 +147,9 @@ void main() {
     expect(find.widgetWithText(SectionHeader, 'Where I stand'), findsOneWidget);
     expect(find.widgetWithText(SectionHeader, "How I'm trending"), findsOneWidget);
     expect(find.widgetWithText(SectionHeader, 'This month'), findsOneWidget);
+
+    // The story comes first
+    expect(find.byType(StoryStrip), findsOneWidget);
 
     // Where I stand: Net worth | Accessible, the pills, and the split
     expect(find.text('Net worth'), findsNWidgets(2)); // Figure + pill
@@ -394,6 +398,54 @@ void main() {
     await tester.tap(find.byTooltip('Next month'));
     await tester.pumpAndSettle();
     expect(find.text('Oil change'), findsOneWidget);
+  });
+
+  testWidgets('The story: the Overview leads to the plan and the goal', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.pumpAndSettle();
+    for (final word in ['Control', 'Freedom', 'Progress']) {
+      expect(
+        find.descendant(
+          of: find.byType(StoryStrip),
+          matching: find.textContaining(word),
+        ),
+        findsOneWidget,
+      );
+    }
+
+    // This month
+    await tester.tap(find.text('See where it went'));
+    await tester.pumpAndSettle();
+    expect(find.text('November 2026'), findsOneWidget);
+    expect(find.text('Month to date · as of Nov 27'), findsOneWidget);
+
+    // Cash Flow has the tool in sight too, and the way back
+    await tester.tap(find.text('Plan December'));
+    await tester.pumpAndSettle();
+    expect(find.text('December 2026'), findsOneWidget);
+    expect(find.text('Planned spending'), findsOneWidget);
+    final back = find.text('Back to November');
+    await tester.ensureVisible(back);
+    await tester.pumpAndSettle();
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.text('November 2026'), findsOneWidget);
+
+    // From the Overview, straight to next month's plan
+    await openScreen(tester, 'Overview');
+    await tester.tap(find.text('Plan December'));
+    await tester.pumpAndSettle();
+    expect(find.text('December 2026'), findsOneWidget);
+    expect(find.text('Planned spending').hitTestable(), findsOneWidget);
+
+    // And to the next goal (the sidebar is still open)
+    await tester.tap(find.text('Overview'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('See your path'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RoadmapSection), findsOneWidget);
   });
 
   testWidgets('Projection: the forecast, then your plan', (tester) async {
@@ -1343,6 +1395,9 @@ void main() {
         )
         .selected;
 
+    // Below the story: bring the card into view
+    await tester.ensureVisible(find.text('Where I stand'));
+    await tester.pumpAndSettle();
     expect(selected(measure('Net worth')), isTrue); // By default
     await tester.tap(measure('Accessible'));
     await tester.pumpAndSettle();
@@ -2005,19 +2060,66 @@ void main() {
     );
   });
 
-  test('Month summary: one sentence from the month so far', () {
-    final text = monthSummary(essentialsMonth(), DateTime(2026, 12, 13));
-    expect(text, startsWith('December so far: '));
-    expect(text, contains('came in'));
-    expect(text, contains('Essentials are'));
-    // Nothing marked: no 50/30/20 part.
-    final plain = monthSummary(
-      essentialsMonth(marked: false),
-      DateTime(2026, 12, 13),
+  test('Story headline: what next month does for the next goal', () {
+    String story(double keep, double today) => storyHeadline(
+      month: 'January',
+      keep: keep,
+      today: today,
+      next: const RoadStop(
+        stage: RoadStage.protect,
+        name: '3-month emergency fund',
+        label: '3 months',
+        state: StopState.ahead,
+        amount: 12800,
+      ),
     );
-    expect(plain, isNot(contains('Essentials are')));
-    // It ends with a verdict.
-    expect(text, anyOf(contains("You're on track."), contains("off track")));
+    const goal = 'your 3-month emergency fund';
+    expect(story(1700, 10900), 'January takes you within \$200 of $goal');
+    expect(story(1700, 11500), 'January gets you to $goal');
+    expect(story(500, 5000), 'January takes you \$500 closer to $goal');
+    expect(story(-300, 11000), 'January takes you \$300 further from $goal');
+    expect(
+      storyHeadline(month: 'January', keep: 1, today: 1, next: null),
+      'Every goal on your path is reached',
+    );
+    // Never reads as reached before it is
+    expect(formatMonthsCovered(2.96), '2.9');
+    expect(formatMonthsCovered(3), '3.0');
+  });
+
+  test('Outlook: the next goal is the roadmap\'s next stop', () {
+    final outlook = Outlook.of(sampleSnapshot());
+    expect(outlook.next, same(outlook.stops[nextStop(outlook.stops)!]));
+  });
+
+  test('Planned month: the same numbers for every screen', () {
+    final data = sampleSnapshot();
+    final december = DateTime(2026, 12);
+    final plain = PlannedMonth.of(data, december);
+    expect(plain.target, isNull); // Nothing tracked
+    expect(plain.left, isNull);
+
+    final planned = PlannedMonth.of(
+      data,
+      december,
+      expenses: [
+        PlannedExpense(
+          name: 'Gift',
+          category: 'Gifts > Family',
+          amount: 100,
+          month: december,
+        ),
+        PlannedExpense(
+          name: 'Another month',
+          category: 'Gifts > Family',
+          amount: 900,
+          month: DateTime(2027, 1),
+        ),
+      ],
+    );
+    expect(planned.items, 1);
+    expect(planned.total, closeTo(planned.everyday + 100, 0.01));
+    expect(planned.keep, closeTo(plain.keep - 100, 0.01));
   });
 
   testWidgets('Spending plan uses Essentials / Discretionary when marked', (

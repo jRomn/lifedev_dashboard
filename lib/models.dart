@@ -2599,6 +2599,82 @@ List<Goal> suggestedGoals(List<Goal> goals, double essentials, DateTime today) {
   ];
 }
 
+/// A month's plan against its target: what's in mind, what fits, and what it
+/// leaves. Every screen reads it here, so their numbers can't disagree.
+class PlannedMonth {
+  const PlannedMonth({
+    required this.month,
+    required this.expenses,
+    required this.estimate,
+    required this.placed,
+    required this.detail,
+    this.target,
+  });
+
+  /// [expenses] is every month's list; [tracking] holds the target. A month
+  /// without records is a forecast.
+  factory PlannedMonth.of(
+    FinanceSnapshot data,
+    DateTime month, {
+    List<PlannedExpense> expenses = const [],
+    Tracking? tracking,
+    int basedOn = 3,
+  }) {
+    final mine = [
+      for (final e in expenses)
+        if (e.month == month) e,
+    ];
+    final estimate = everydaySpending(
+      data,
+      months: basedOn,
+      except: {
+        for (final e in mine)
+          if (e.on) e.category,
+      },
+    );
+    final target = tracking == null || month.isBefore(tracking.startMonth)
+        ? null
+        : tracking.discretionaryIn(month);
+    final actual = data.months[month];
+    final placed = placeExpenses(
+      mine,
+      everyday:
+          mine.where((e) => e.isEveryday).firstOrNull?.amount ??
+          estimate.amount,
+      target: target,
+      actual: actual,
+    );
+    return PlannedMonth(
+      month: month,
+      expenses: mine,
+      estimate: estimate,
+      placed: placed,
+      target: target,
+      detail:
+          actual ??
+          forecastMonthDetail(data, month, placed, everyday: estimate.spends),
+    );
+  }
+
+  final DateTime month; // Its 1st day
+  final List<PlannedExpense> expenses; // In priority order
+  final EverydayEstimate estimate; // Everyday spending, from the data
+  final List<PlacedExpense> placed; // Everyday first, then the list
+  final double? target; // The tracked discretionary target
+  final MonthDetail detail; // The records, or the forecast
+
+  double get everyday => placed.first.amount;
+
+  /// Discretionary spending, everything counted.
+  double get total => placed
+      .where((p) => p.counted)
+      .fold(0.0, (sum, p) => sum + p.amount);
+
+  double? get left => target == null ? null : target! - total;
+  double get keep => detail.endingBalance - detail.startingBalance;
+  int get items => placed.skip(1).where((p) => p.counted).length;
+}
+
 /// What changed in one part of a month's cash flow since the month before.
 class FlowChange {
   const FlowChange(this.name, this.amount, {required this.helped});
@@ -3072,6 +3148,98 @@ int? nextStop(List<RoadStop> stops) {
     if (i >= 0) return i;
   }
   return null;
+}
+
+/// Where the money is heading: the forecast, the goals and the roadmap, from
+/// the data and what the user saved. Projection draws it, and the Overview
+/// takes the next goal from it.
+class Outlook {
+  const Outlook({
+    required this.fromData,
+    required this.basis,
+    required this.ahead,
+    required this.goals,
+    required this.statuses,
+    required this.contributing,
+    required this.stops,
+  });
+
+  factory Outlook.of(
+    FinanceSnapshot data, {
+    Map<String, double> numbers = const {},
+    List<PlanItem> plan = const [],
+    List<Goal>? savedGoals,
+  }) {
+    final fromData = forecastBasis(
+      data,
+      months: (numbers['basedOn'] ?? 3).round(), // 1, 3 or 6 months
+    );
+    final basis = fromData.withNumbers(numbers);
+
+    // Goals: saved, or the emergency fund to start with
+    final today = data.updatedOn;
+    final goals =
+        savedGoals ??
+        (basis.essentials > 0
+            ? starterGoals(basis.essentials, today)
+            : const <Goal>[]);
+    final latestBy = goals.fold<DateTime>(
+      today,
+      (a, g) => g.by.isAfter(a) ? g.by : a,
+    );
+    final horizon = math.min(
+      120,
+      math.max(
+        36, // Far enough for the roadmap
+        // Two years past the last goal, to say when a late one gets there
+        (latestBy.year - today.year) * 12 + latestBy.month - today.month + 24,
+      ),
+    );
+    final ahead = forecast(basis, plan: plan, months: horizon);
+    final statuses = goalStatuses(goals, basis.startBalance, ahead);
+
+    // The 401(k) share of the latest paycheck
+    final paychecks = [for (final m in data.months.values) ...m.paychecks]
+      ..sort((a, b) => a.payDate.compareTo(b.payDate));
+    final latest = paychecks.lastOrNull;
+    final contributing = latest == null || latest.gross <= 0
+        ? null
+        : latest.totalFor(PayGroup.retirement) / latest.gross * 100;
+
+    return Outlook(
+      fromData: fromData,
+      basis: basis,
+      ahead: ahead,
+      goals: goals,
+      statuses: statuses,
+      contributing: contributing,
+      stops: roadmapOf(
+        basis,
+        ahead,
+        statuses,
+        contributing: contributing,
+        matchPercent: numbers['matchPercent'],
+        highInterestDebt: switch (numbers['highInterestDebt']) {
+          final v? => v > 0,
+          null => null,
+        },
+      ),
+    );
+  }
+
+  final ForecastBasis fromData; // Before the user's own numbers
+  final ForecastBasis basis;
+  final List<ForecastMonth> ahead;
+  final List<Goal> goals; // In priority order
+  final List<GoalStatus> statuses;
+  final double? contributing; // % of pay going to the 401(k)
+  final List<RoadStop> stops;
+
+  /// The goal to reach next; null = every one is done.
+  RoadStop? get next {
+    final i = nextStop(stops);
+    return i == null ? null : stops[i];
+  }
 }
 
 /// Where today's money sits along [stops], in stops: 0.5 = halfway from the
