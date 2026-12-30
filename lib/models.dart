@@ -779,12 +779,15 @@ class OneTimePurchase {
   final double amount;
 }
 
-/// Complete months (before the newest record's month), newest first.
-List<MonthDetail> completeMonths(FinanceSnapshot data) {
+/// Complete months (before the newest record's month), newest first; only the
+/// ones before [before], when given.
+List<MonthDetail> completeMonths(FinanceSnapshot data, {DateTime? before}) {
   final thisMonth = DateTime(data.updatedOn.year, data.updatedOn.month);
   final entries = [
     for (final e in data.months.entries)
-      if (e.key.isBefore(thisMonth)) e,
+      if (e.key.isBefore(thisMonth) &&
+          (before == null || e.key.isBefore(before)))
+        e,
   ]..sort((a, b) => b.key.compareTo(a.key));
   return [for (final e in entries) e.value];
 }
@@ -2082,14 +2085,16 @@ class EverydayEstimate {
 
 /// Everyday spending, from the purchases under [everydayLimit]: the average
 /// of the last [months] complete months. The categories [except] are planned
-/// one by one, so they're left out and nothing counts twice.
+/// one by one, so they're left out and nothing counts twice. With [before],
+/// it's the estimate as it was for that month.
 EverydayEstimate everydaySpending(
   FinanceSnapshot data, {
   int months = 3,
   Set<String> except = const {},
+  DateTime? before,
 }) {
   final recent = [
-    for (final m in completeMonths(data).take(months))
+    for (final m in completeMonths(data, before: before).take(months))
       if (m.purchases.isNotEmpty) m,
   ];
   final totals = <String, double>{}; // "Food > Lunch" → a month's average
@@ -2144,12 +2149,14 @@ class PlacedExpense {
 
 /// Everyday spending first, then the musts, then what can wait, each in the
 /// list's order. With [actual] (the month under way), what was paid in an
-/// expense's category counts toward it, and the rest toward everyday.
+/// expense's category counts toward it, and the rest toward everyday. Once
+/// the month [ended], only what was paid counts.
 List<PlacedExpense> placeExpenses(
   List<PlannedExpense> expenses, {
   required double everyday,
   double? target,
   MonthDetail? actual,
+  bool ended = false,
 }) {
   final ordered = [
     for (final e in expenses)
@@ -2191,7 +2198,9 @@ List<PlacedExpense> placeExpenses(
   void add(PlannedExpense? expense, double planned, double spent) {
     // Switched off, only what was already paid counts
     final off = expense?.on == false;
-    final amount = off && spent > 0 ? spent : math.max(planned, spent);
+    final amount = ended || off && spent > 0
+        ? spent
+        : math.max(planned, spent);
     final counted = !off || spent > 0;
     placed.add(
       PlacedExpense(
@@ -2615,6 +2624,7 @@ class PlannedMonth {
     required this.estimate,
     required this.placed,
     required this.detail,
+    required this.everydayPlanned,
     this.target,
   });
 
@@ -2631,31 +2641,38 @@ class PlannedMonth {
       for (final e in expenses)
         if (e.month == month) e,
     ];
+    final ended = month.isBefore(
+      DateTime(data.updatedOn.year, data.updatedOn.month),
+    );
     final estimate = everydaySpending(
       data,
       months: basedOn,
+      // Dropping an item once the month is over doesn't change the estimate
       except: {
         for (final e in mine)
-          if (e.on) e.category,
+          if (e.on || ended) e.category,
       },
+      before: month,
     );
+    final everyday =
+        mine.where((e) => e.isEveryday).firstOrNull?.amount ?? estimate.amount;
     final target = tracking == null || month.isBefore(tracking.startMonth)
         ? null
         : tracking.discretionaryIn(month);
     final actual = data.months[month];
     final placed = placeExpenses(
       mine,
-      everyday:
-          mine.where((e) => e.isEveryday).firstOrNull?.amount ??
-          estimate.amount,
+      everyday: everyday,
       target: target,
       actual: actual,
+      ended: ended && actual != null,
     );
     return PlannedMonth(
       month: month,
       expenses: mine,
       estimate: estimate,
       placed: placed,
+      everydayPlanned: everyday,
       target: target,
       detail:
           actual ??
@@ -2667,8 +2684,12 @@ class PlannedMonth {
   final List<PlannedExpense> expenses; // In priority order
   final EverydayEstimate estimate; // Everyday spending, from the data
   final List<PlacedExpense> placed; // Everyday first, then the list
+  final double everydayPlanned; // The estimate, or the user's number
   final double? target; // The tracked discretionary target
   final MonthDetail detail; // The records, or the forecast
+
+  /// Whether the user planned it: something listed, or a target.
+  bool get hasPlan => target != null || expenses.isNotEmpty;
 
   double get everyday => placed.first.amount;
 
@@ -2681,6 +2702,92 @@ class PlannedMonth {
   double get keep => detail.endingBalance - detail.startingBalance;
   int get items => placed.skip(1).where((p) => p.counted).length;
 }
+
+/// How a finished month went against its plan: everyday spending, each item,
+/// and the bigger purchases that weren't planned.
+class MonthClosing {
+  const MonthClosing({
+    required this.everyday,
+    required this.unplanned,
+    required this.unplannedNames,
+    required this.items,
+  });
+
+  factory MonthClosing.of(PlannedMonth plan) {
+    final items = plan.placed.skip(1).toList();
+    final listed = {for (final p in items) p.expense!.category};
+    final other = plan.placed.first.spent;
+    // Everyday is made of small purchases; a big one nobody listed isn't it
+    final big = [
+      for (final p in plan.detail.purchases)
+        if (!p.essential &&
+            p.amount.abs() >= everydayLimit &&
+            !listed.contains(p.path.join(' > ')))
+          p,
+    ]..sort((a, b) => b.amount.compareTo(a.amount));
+    final unplanned = big
+        .fold(0.0, (sum, p) => sum + p.amount)
+        .clamp(0.0, other)
+        .toDouble();
+    return MonthClosing(
+      everyday: other - unplanned,
+      unplanned: unplanned,
+      unplannedNames: [
+        for (final p in big)
+          if (p.amount > 0) p.label.isEmpty ? p.path.last : p.label,
+      ],
+      items: items,
+    );
+  }
+
+  final double everyday; // Spent
+  final double unplanned; // Spent on purchases nobody listed
+  final List<String> unplannedNames; // Largest first
+  final List<PlacedExpense> items; // As listed; spent 0 = it didn't happen
+
+  /// Listed, switched on, and not bought: the user decides about them.
+  Iterable<PlacedExpense> get pending =>
+      items.where((p) => p.spent <= 0 && p.expense!.on);
+}
+
+// What the app remembers about each month, among the user's numbers
+
+String _monthKey(DateTime m) =>
+    'everydayBasedOn ${m.year}-${m.month.toString().padLeft(2, '0')}';
+
+/// The months behind [month]'s everyday estimate: its own once it was
+/// settled, or the latest choice.
+int everydayMonths(Map<String, double> numbers, DateTime month) =>
+    (numbers[_monthKey(month)] ?? numbers['everydayBasedOn'] ?? 3).round();
+
+/// [numbers] with [month]'s estimate based on [months]. Planning the next
+/// month doesn't change what [thisMonth] was planned with.
+Map<String, double> withEverydayMonths(
+  Map<String, double> numbers,
+  DateTime month,
+  int months, {
+  required DateTime thisMonth,
+}) => month.isAfter(thisMonth)
+    ? {
+        ...numbers,
+        _monthKey(thisMonth): everydayMonths(numbers, thisMonth).toDouble(),
+        'everydayBasedOn': months.toDouble(),
+      }
+    : {...numbers, _monthKey(month): months.toDouble()};
+
+/// Whether the user closed [month], or a later one.
+bool isMonthClosed(Map<String, double> numbers, DateTime month) =>
+    (numbers['closedMonth'] ?? 0) >= month.year * 100 + month.month;
+
+/// [numbers] with [month] closed, and its plan settled as it was.
+Map<String, double> withMonthClosed(
+  Map<String, double> numbers,
+  DateTime month,
+) => {
+  ...numbers,
+  _monthKey(month): everydayMonths(numbers, month).toDouble(),
+  'closedMonth': (month.year * 100 + month.month).toDouble(),
+};
 
 /// What changed in one part of a month's cash flow since the month before.
 class FlowChange {

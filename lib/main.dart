@@ -352,7 +352,7 @@ class _HomeShellState extends State<HomeShell> {
   int _selectedIndex =
       0; // [STATE] 0 = Dashboard, 1 = Cash Flow, 2 = Projection
   bool _sidebarOpen = false; // [STATE] The sidebar starts hidden
-  bool _planAhead = false; // [STATE] Cash Flow opens on next month's plan
+  DateTime? _planMonth; // [STATE] Cash Flow opens on this month's plan
   String? _goalToShow; // [STATE] Projection opens on this roadmap stop
   final String _userName = 'User Name'; // [STATE] Shown in the profile
   final String _userEmail = 'user.name@example.com'; // [STATE]
@@ -406,11 +406,11 @@ class _HomeShellState extends State<HomeShell> {
     });
   }
 
-  /// Goes to a screen: Cash Flow on next month's plan with [plan], and
+  /// Goes to a screen: Cash Flow on a month's plan with [plan], and
   /// Projection on a stop of the roadmap with [goal].
-  void _open(int index, {bool plan = false, String? goal}) => setState(() {
+  void _open(int index, {DateTime? plan, String? goal}) => setState(() {
     _selectedIndex = index; // [STATE]
-    _planAhead = plan;
+    _planMonth = plan;
     _goalToShow = goal;
   });
 
@@ -428,14 +428,14 @@ class _HomeShellState extends State<HomeShell> {
         onReload: _reload,
         plans: _plans,
         onMonth: () => _open(1),
-        onPlan: () => _open(1, plan: true),
+        onPlan: (month) => _open(1, plan: month),
         onGoal: (name) => _open(2, goal: name),
       ),
       CashFlowScreen(
         data: data,
         onReload: _reload,
         plans: _plans,
-        planAhead: _planAhead,
+        planMonth: _planMonth,
         onOpenTarget: () => _open(2), // It's set in Projection's tracking
       ),
       ProjectionScreen(
@@ -755,7 +755,7 @@ class StoryStrip extends StatelessWidget {
   final SavedPlans? saved; // Null while it's being read
   final MoneyPath path; // The forecast and the next goal
   final VoidCallback onMonth; // Cash Flow, this month
-  final VoidCallback onPlan; // Cash Flow, next month's Planned spending
+  final ValueChanged<DateTime> onPlan; // Cash Flow, a month's plan
   final ValueChanged<String?> onGoal; // Projection, at this stop
 
   @override
@@ -771,15 +771,26 @@ class StoryStrip extends StatelessWidget {
       month,
       expenses: saved.expenses,
       tracking: saved.tracking,
-      basedOn: (saved.numbers['everydayBasedOn'] ?? 3).round(),
+      basedOn: everydayMonths(saved.numbers, month),
     );
+    // The month that just ended, until the user closes it: it comes first
+    final lastMonth = DateTime(today.year, today.month - 1);
+    final ended =
+        data.months.containsKey(lastMonth) &&
+            !isMonthClosed(saved.numbers, lastMonth)
+        ? plan(lastMonth)
+        : null;
+    final toClose = ended != null && ended.hasPlan ? ended : null;
     final coming = plan(nextMonth);
-    final now = _now(
-      context,
-      data.months.containsKey(thisMonth) ? plan(thisMonth) : null,
-      thisMonth,
-    );
-    final next = _coming(context, coming);
+    final now = toClose != null
+        ? _over(context, toClose)
+        : _now(
+            context,
+            data.months.containsKey(thisMonth) ? plan(thisMonth) : null,
+            thisMonth,
+          );
+    // One step stands out: the one to act on
+    final next = _coming(context, coming, highlighted: toClose == null);
     final goal = _goal(context, coming);
 
     return AppCard(
@@ -910,8 +921,46 @@ class StoryStrip extends StatelessWidget {
     );
   }
 
+  /// The month that ended: what it left, and the way to close it.
+  Widget _over(BuildContext context, PlannedMonth plan) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final name = DateFormat('MMMM').format(plan.month);
+    final kept = plan.keep >= 0;
+    final target = plan.target ?? 0;
+    final spent = plan.detail.discretionarySpendTotal;
+    final pending = MonthClosing.of(plan).pending.length;
+    return _StoryStep(
+      icon: Icons.event_available_outlined,
+      label: '$name is over',
+      number: formatWholeDollars(plan.keep.abs()),
+      words: kept ? 'kept' : 'more went out',
+      color: kept ? palette.good : palette.bad,
+      parts: [
+        if (target > 0)
+          (spent / target, spent <= target ? colors.primary : palette.bad),
+      ],
+      notes: [
+        target > 0
+            ? '${formatWholeDollars(spent)} spent of '
+                  '${formatWholeDollars(target)}'
+            : '${formatWholeDollars(spent)} spent',
+        if (pending > 0)
+          pending == 1 ? "1 item didn't happen" : "$pending items didn't happen",
+      ],
+      action: 'Close $name',
+      highlighted: true,
+      first: true,
+      onTap: () => onPlan(plan.month),
+    );
+  }
+
   /// Next month: what's free to choose, and the tool to plan it.
-  Widget _coming(BuildContext context, PlannedMonth plan) {
+  Widget _coming(
+    BuildContext context,
+    PlannedMonth plan, {
+    required bool highlighted,
+  }) {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final name = DateFormat('MMMM').format(plan.month);
@@ -934,8 +983,8 @@ class StoryStrip extends StatelessWidget {
           "Set a target to see what's free to choose",
         ],
         action: 'Plan $name',
-        highlighted: true,
-        onTap: onPlan,
+        highlighted: highlighted,
+        onTap: () => onPlan(plan.month),
       );
     }
     final left = target - plan.total;
@@ -959,8 +1008,8 @@ class StoryStrip extends StatelessWidget {
             : "You'd take ${formatWholeDollars(-plan.keep)} from savings",
       ],
       action: 'Plan $name',
-      highlighted: true,
-      onTap: onPlan,
+      highlighted: highlighted,
+      onTap: () => onPlan(plan.month),
     );
   }
 
@@ -1057,6 +1106,7 @@ class _StoryStep extends StatelessWidget {
     this.parts = const [],
     this.notes = const [],
     this.highlighted = false,
+    this.first = false,
   });
 
   final IconData icon; // Of the screen it leads to
@@ -1068,6 +1118,7 @@ class _StoryStep extends StatelessWidget {
   final List<String> notes; // A line each
   final String action;
   final bool highlighted;
+  final bool first; // On the card's left edge: its tint stops short of it
   final VoidCallback onTap;
 
   // [LAYOUT] The tint goes past the column, so its text stays lined up. It
@@ -1192,7 +1243,7 @@ class _StoryStep extends StatelessWidget {
       clipBehavior: Clip.none,
       children: [
         Positioned(
-          left: -_bleed,
+          left: first ? -_bleed / 2 : -_bleed,
           right: -_bleed,
           top: 0,
           bottom: 0,
@@ -1225,7 +1276,7 @@ class DashboardScreen extends StatefulWidget {
 
   final PlanStore plans; // What the user saved, for the story
   final VoidCallback onMonth; // Opens Cash Flow
-  final VoidCallback onPlan; // Opens next month's Planned spending
+  final ValueChanged<DateTime> onPlan; // Opens a month's Planned spending
   final ValueChanged<String?> onGoal; // Opens Projection at a stop
 
   final FinanceSnapshot data; // Everything to display
@@ -1346,10 +1397,10 @@ class CashFlowScreen extends StatefulWidget {
     required this.onReload,
     required this.plans,
     required this.onOpenTarget,
-    this.planAhead = false,
+    this.planMonth,
   });
 
-  final bool planAhead; // Opens on next month's Planned spending
+  final DateTime? planMonth; // Opens on this month's Planned spending
   final PlanStore plans; // Where planned expenses and the target are kept
   final VoidCallback onOpenTarget; // Goes to where the target is set
 
@@ -1364,8 +1415,14 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   DateTime? _month; // [STATE] Selected month (null until there's data)
   List<PlannedExpense> _expenses = const []; // [STATE] Every month's
   Tracking? _tracking; // [STATE] The tracked plan, for its target
-  int _basedOn = 3; // [STATE] Months the everyday estimate covers
+  // [STATE] The estimate's months, and the last month closed
+  Map<String, double> _numbers = const {};
   final _planCard = GlobalKey(); // Planned spending, to scroll to it
+
+  DateTime get _thisMonth {
+    final today = widget.data.updatedOn;
+    return DateTime(today.year, today.month);
+  }
 
   /// The month after the one under way: the one to plan.
   DateTime get _nextMonth {
@@ -1373,10 +1430,25 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     return DateTime(today.year, today.month + 1);
   }
 
-  /// Opens next month, down to its Planned spending.
-  void _planNext() {
-    setState(() => _month = _nextMonth); // [STATE]
+  /// Opens a month, down to its Planned spending.
+  void _plan(DateTime month) {
+    setState(() => _month = month); // [STATE]
     _showPlan();
+  }
+
+  /// Changes what's remembered about the months, and saves it.
+  Future<void> _remember(
+    Map<String, double> Function(Map<String, double>) change,
+  ) async {
+    setState(() => _numbers = change(_numbers)); // [STATE]
+    // The file also holds Projection's numbers: keep them
+    await widget.plans.saveNumbers(change(await widget.plans.loadNumbers()));
+  }
+
+  /// Closes [month] and goes on to plan the one after it.
+  void _close(DateTime month) {
+    _remember((numbers) => withMonthClosed(numbers, month));
+    _plan(DateTime(month.year, month.month + 1));
   }
 
   /// Scrolls to Planned spending, once it's drawn.
@@ -1395,18 +1467,15 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.planAhead) {
-      _month = _nextMonth;
+    if (widget.planMonth case final month?) {
+      _month = month;
       _showPlan();
     }
     widget.plans.loadExpenses().then((loaded) {
       if (mounted) setState(() => _expenses = loaded); // [STATE]
     });
     widget.plans.loadNumbers().then((loaded) {
-      final months = loaded['everydayBasedOn']?.round();
-      if (mounted && months != null) {
-        setState(() => _basedOn = months); // [STATE]
-      }
+      if (mounted) setState(() => _numbers = loaded); // [STATE]
     });
     widget.plans.loadTracking().then((loaded) {
       if (mounted) setState(() => _tracking = loaded); // [STATE]
@@ -1415,19 +1484,17 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
 
   /// Changes the months the everyday estimate covers. The user's own amount
   /// for [month], if any, gives way to the estimate.
-  Future<void> _setBasedOn(int months, DateTime month) async {
-    setState(() => _basedOn = months); // [STATE]
+  void _setBasedOn(int months, DateTime month) {
     if (_expenses.any((e) => e.isEveryday && e.month == month)) {
       _update([
         for (final e in _expenses)
           if (!e.isEveryday || e.month != month) e,
       ]);
     }
-    final numbers = await widget.plans.loadNumbers();
-    await widget.plans.saveNumbers({
-      ...numbers,
-      'everydayBasedOn': months.toDouble(),
-    });
+    _remember(
+      (numbers) =>
+          withEverydayMonths(numbers, month, months, thisMonth: _thisMonth),
+    );
   }
 
   /// Replaces the planned expenses and saves them.
@@ -1436,18 +1503,28 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     widget.plans.saveExpenses(expenses);
   }
 
-  /// Moves an expense to the month after, with a way back.
-  void _postpone(PlannedExpense e) {
-    final before = _expenses;
+  /// Moves an expense to the month after, with a way back. The month that
+  /// [ended] keeps it on its list, as something that didn't happen.
+  void _postpone(PlannedExpense e, {bool ended = false}) {
     final next = DateTime(e.month.year, e.month.month + 1);
+    _replaceItem(e, [
+      if (ended) e.copyWith(on: false),
+      e.copyWith(month: next),
+    ], '${e.name} moved to ${DateFormat('MMMM').format(next)}');
+  }
+
+  /// Puts [now] in [e]'s place, says it, and offers a way back.
+  void _replaceItem(PlannedExpense e, List<PlannedExpense> now, String said) {
+    final before = _expenses;
     _update([
       for (final x in _expenses)
-        if (!identical(x, e)) x,
-      e.copyWith(month: next),
+        if (identical(x, e)) ...now else x,
     ]);
-    ScaffoldMessenger.of(context).showSnackBar(
+    // The newest message takes the place of the one before
+    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    messenger.showSnackBar(
       SnackBar(
-        content: Text('${e.name} moved to ${DateFormat('MMMM').format(next)}'),
+        content: Text(said),
         action: SnackBarAction(
           label: 'Undo',
           onPressed: () {
@@ -1461,12 +1538,13 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   @override
   Widget build(BuildContext context) {
     final data = widget.data;
-    final thisMonth = DateTime(data.updatedOn.year, data.updatedOn.month);
+    final thisMonth = _thisMonth;
     final nextMonth = _nextMonth;
-    // Every month with records, and the next one as a forecast
+    // Every month with records, and this one and the next as a forecast
     final keys = [
-      if (data.months.isNotEmpty && !data.months.containsKey(nextMonth))
-        nextMonth,
+      if (data.months.isNotEmpty)
+        for (final m in [nextMonth, thisMonth])
+          if (!data.months.containsKey(m)) m,
       ...data.months.keys,
     ];
 
@@ -1487,8 +1565,11 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             month,
             expenses: _expenses,
             tracking: _tracking,
-            basedOn: _basedOn,
+            basedOn: everydayMonths(_numbers, month),
           );
+    // The last month that ended, until the user closes it
+    final lastMonth = DateTime(thisMonth.year, thisMonth.month - 1);
+    final closed = isMonthClosed(_numbers, lastMonth);
 
     // The months on each side, newest first
     final at = month == null ? -1 : keys.indexOf(month);
@@ -1567,7 +1648,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                     const Spacer(),
                     if (month != nextMonth)
                       FilledButton.icon(
-                        onPressed: _planNext,
+                        onPressed: () => _plan(nextMonth),
                         icon: const Icon(Icons.edit_calendar_outlined, size: 18),
                         label: Text('Plan ${DateFormat('MMMM').format(nextMonth)}'),
                       )
@@ -1592,7 +1673,24 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                     projected: ahead,
                   ),
                 ),
-                if (ahead || current && (plan.expenses.isNotEmpty || plan.target != null)) ...[
+                // PLANNED SPENDING: to plan a month, follow it, and close it
+                if (month.isBefore(thisMonth) && plan.hasPlan) ...[
+                  const SizedBox(height: 24),
+                  AppCard(
+                    key: _planCard,
+                    child: MonthClosingCard(
+                      key: ValueKey(month),
+                      plan: plan,
+                      onMove: closed || month != lastMonth
+                          ? null
+                          : (e) => _postpone(e, ended: true),
+                      onDrop: (e) => _replaceItem(e, [
+                        e.copyWith(on: false),
+                      ], '${e.name} dropped'),
+                      onClose: () => _close(month),
+                    ),
+                  ),
+                ] else if (ahead || current && (plan.hasPlan || closed)) ...[
                   const SizedBox(height: 24),
                   AppCard(
                     key: _planCard,
@@ -1601,7 +1699,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       month: month,
                       expenses: plan.expenses,
                       estimate: plan.estimate,
-                      basedOn: _basedOn,
+                      basedOn: everydayMonths(_numbers, month),
                       onBasedOn: (months) => _setBasedOn(months, month),
                       takeHome: plan.detail.income + plan.detail.otherIncomeTotal,
                       netChange: plan.keep,
@@ -6341,6 +6439,311 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
           ),
         ),
         ],
+      ),
+    );
+  }
+}
+
+/// Planned spending once the month is over: what each part was planned at and
+/// what it took. What wasn't bought waits for a decision, and closing the
+/// month goes on to plan the next one. With no [onMove], it's a record.
+class MonthClosingCard extends StatelessWidget {
+  const MonthClosingCard({
+    super.key,
+    required this.plan,
+    required this.onDrop,
+    required this.onClose,
+    this.onMove,
+  });
+
+  final PlannedMonth plan;
+  final ValueChanged<PlannedExpense>? onMove; // To the next month; null = closed
+  final ValueChanged<PlannedExpense> onDrop; // It stays listed, not counted
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final closing = MonthClosing.of(plan);
+    final month = DateFormat('MMMM').format(plan.month);
+    final next = DateFormat('MMMM').format(
+      DateTime(plan.month.year, plan.month.month + 1),
+    );
+    final target = plan.target;
+    final spent = plan.total;
+    final left = (target ?? 0) - spent;
+    final keep = plan.keep;
+
+    // The bar's parts, one after the other; each line below has its color
+    final bought = closing.items.fold(0.0, (sum, p) => sum + p.spent);
+    final parts = [
+      (closing.everyday, palette.flowDeduction),
+      (bought, colors.primary),
+      (closing.unplanned, palette.watch),
+    ].where((p) => p.$1 > 0);
+    var end = 0.0;
+    final slices = <_PlannedSlice>[
+      for (final (amount, color) in parts)
+        (
+          from: end,
+          to: end += amount,
+          paid: end,
+          color: color,
+          dim: false,
+        ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: CardTitle('Planned spending')),
+            if (onMove == null) ...[
+              Icon(Icons.check_rounded, size: 16, color: colors.primary),
+              const SizedBox(width: 4),
+              Text('Closed', style: muted),
+            ],
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        // THE ANSWER: what was left of the target. Beside it, what was kept
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    target == null
+                        ? '${formatDollars(spent)} spent'
+                        : left >= 0
+                        ? '${formatDollars(left)} left'
+                        : '${formatDollars(-left)} over',
+                    style: textTheme.headlineMedium?.copyWith(
+                      color: target != null && left < 0 ? palette.bad : null,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  Text(
+                    target == null
+                        ? 'in $month'
+                        : '${formatWholeDollars(spent)} spent of your '
+                              '${formatWholeDollars(target)} for $month',
+                    style: muted,
+                  ),
+                ],
+              ),
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '${keep < 0 ? '−' : ''}${formatDollars(keep.abs())}',
+                  style: textTheme.titleLarge?.copyWith(
+                    color: keep >= 0 ? palette.good : palette.bad,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(keep >= 0 ? 'Kept' : 'More went out', style: muted),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          height: 28,
+          child: CustomPaint(
+            size: Size.infinite,
+            painter: _PlannedBarPainter(
+              slices: slices,
+              target: target,
+              leftColor: palette.good.withValues(alpha: 0.22),
+              overColor: palette.bad,
+              gapColor: colors.surfaceContainerLowest, // The card's
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // PLANNED | SPENT, line by line
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            for (final heading in const ['Planned', 'Spent'])
+              SizedBox(
+                width: _amountWidth,
+                child: Text(
+                  heading,
+                  style: muted,
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+        ),
+        _line(
+          context,
+          icon: Icons.local_cafe_outlined,
+          mark: palette.flowDeduction,
+          name: 'Everyday spending',
+          planned: plan.everydayPlanned,
+          spent: closing.everyday,
+        ),
+        for (final p in closing.items)
+          _line(
+            context,
+            icon: categoryIcon(p.expense!.category.split(' > ').first),
+            mark: colors.primary,
+            name: p.expense!.name,
+            note: p.spent > 0
+                ? p.expense!.category
+                : p.expense!.on && onMove != null
+                ? null
+                : "Didn't happen",
+            planned: p.expense!.amount,
+            spent: p.spent,
+            quiet: p.spent <= 0 && (!p.expense!.on || onMove == null),
+            actions: [
+              if (onMove case final move?)
+                if (p.spent <= 0 && p.expense!.on) ...[
+                  FilledButton.tonal(
+                    onPressed: () => move(p.expense!),
+                    child: Text('Move to $next'),
+                  ),
+                  TextButton(
+                    onPressed: () => onDrop(p.expense!),
+                    child: const Text('Drop'),
+                  ),
+                ],
+            ],
+          ),
+        if (closing.unplanned > 0)
+          _line(
+            context,
+            icon: Icons.shopping_bag_outlined,
+            mark: palette.watch,
+            name: 'Not planned',
+            note: [
+              closing.unplannedNames.take(3).join(', '),
+              if (closing.unplannedNames.length > 3)
+                '${closing.unplannedNames.length - 3} more',
+            ].join(' and '),
+            spent: closing.unplanned,
+          ),
+        if (onMove != null) ...[
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerRight, // [LAYOUT] Under the amounts
+            child: FilledButton(
+              onPressed: onClose,
+              child: Text('Close $month and plan $next'),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  static const _amountWidth = 100.0; // [LAYOUT] Amounts line up on the right
+
+  /// One line: its color in the bar, name, what's left to decide, planned
+  /// and spent (red when it took more). [quiet] = it didn't happen.
+  Widget _line(
+    BuildContext context, {
+    required IconData icon,
+    required Color mark,
+    required String name,
+    required double spent,
+    double? planned,
+    String? note,
+    List<Widget> actions = const [],
+    bool quiet = false,
+  }) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final more = planned != null && spent > planned + 0.5; // Cents aren't news
+
+    Widget amount(double? value, TextStyle? style) => SizedBox(
+      width: _amountWidth,
+      child: Text(
+        value == null || value <= 0 ? '—' : formatDollars(value),
+        textAlign: TextAlign.right,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style?.copyWith(
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: colors.outlineVariant)),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Row(
+          children: [
+            // The part's color in the bar
+            Container(
+              width: 4,
+              height: 28,
+              decoration: BoxDecoration(
+                color: quiet || spent <= 0 ? colors.outlineVariant : mark,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Icon(icon, size: 18, color: colors.onSurfaceVariant),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    style: textTheme.titleSmall?.copyWith(
+                      color: quiet ? colors.outline : null,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (note != null && note.isNotEmpty)
+                    Text(
+                      note,
+                      style: muted,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
+              ),
+            ),
+            ...actions,
+            amount(planned, muted),
+            amount(
+              spent,
+              textTheme.titleSmall?.copyWith(
+                color: more
+                    ? palette.bad
+                    : spent <= 0
+                    ? colors.outline
+                    : null,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

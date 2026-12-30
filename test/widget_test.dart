@@ -458,6 +458,82 @@ void main() {
     expect(find.byType(RoadmapSection), findsOneWidget);
   });
 
+  testWidgets('A month that ended: decide, close it, plan the next', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final october = DateTime(2026, 10); // November is under way
+    final plans = MemoryPlanStore();
+    PlannedExpense item(String name, double amount) => PlannedExpense(
+      name: name,
+      category: 'Gifts > $name', // Nothing like it in the sample
+      amount: amount,
+      month: october,
+    );
+    await plans.saveExpenses([item('Lamp', 60), item('Boots', 200)]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CashFlowScreen(
+            data: sampleSnapshot(),
+            onReload: () {},
+            plans: plans,
+            onOpenTarget: () {},
+            planMonth: october,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('October 2026'), findsOneWidget);
+    expect(find.byType(MonthClosingCard), findsOneWidget);
+    expect(find.text('Move to November'), findsNWidgets(2));
+
+    // One goes to November, the other is dropped; both stay on October's list
+    await tester.ensureVisible(find.text('Move to November').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move to November').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Lamp moved to November'), findsOneWidget);
+    expect(find.text("Didn't happen"), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5)); // The message goes away
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Drop'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Drop'));
+    await tester.pumpAndSettle();
+    expect(find.text("Didn't happen"), findsNWidgets(2));
+    final saved = await plans.loadExpenses();
+    expect(
+      [for (final e in saved) (e.name, e.month.month, e.on)],
+      [('Lamp', 10, false), ('Lamp', 11, true), ('Boots', 10, false)],
+    );
+
+    // Closed: on to November, with the lamp on its list
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    final close = find.text('Close October and plan November');
+    await tester.ensureVisible(close);
+    await tester.pumpAndSettle();
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(find.text('November 2026'), findsOneWidget);
+    expect(find.byType(PlannedSpendingCard), findsOneWidget);
+    expect(find.text('Lamp'), findsOneWidget);
+    expect(isMonthClosed(await plans.loadNumbers(), october), isTrue);
+
+    // October is now a record
+    final previous = find.byTooltip('Previous month');
+    await tester.ensureVisible(previous);
+    await tester.pumpAndSettle();
+    await tester.tap(previous);
+    await tester.pumpAndSettle();
+    expect(find.text('Closed'), findsOneWidget);
+    expect(close, findsNothing);
+  });
+
   testWidgets('Projection: the forecast, then your plan', (tester) async {
     await pumpApp(tester);
     await openScreen(tester, 'Projection');
@@ -2246,6 +2322,83 @@ void main() {
       before: paid([testPaychecks.first], 100),
     );
     expect(ordered.changes.map((c) => c.name), ['Take-home', 'Essentials']);
+  });
+
+  group('Closing a month', () {
+    final january = DateTime(2027);
+    PlannedExpense plan(String name, String category, double amount) =>
+        PlannedExpense(
+          name: name,
+          category: category,
+          amount: amount,
+          month: january,
+        );
+    Purchase bought(String label, List<String> path, double amount) =>
+        Purchase(DateTime(2027, 1, 9), path, amount, label: label);
+
+    test('everyday, the items, and what nobody planned', () {
+      final purchases = [
+        bought('Lunch', const ['Food', 'Lunch'], 40),
+        bought('Coffee', const ['Food', 'Coffee'], 10),
+        bought('Boots', const ['Clothing', 'Footwear'], 210),
+        bought('Jacket', const ['Clothing', 'Outerwear'], 300),
+        bought('Jacket (refund)', const ['Clothing', 'Outerwear'], -100),
+      ];
+      final items = [
+        plan('Boots', 'Clothing > Footwear', 200),
+        plan('Oil change', 'Transportation > Maintenance', 90),
+      ];
+      final detail = MonthDetail(
+        paychecks: const [],
+        startingBalance: 1000,
+        fixedExpenses: const [],
+        variableExpenses: const [CategoryTotal('All', 460)],
+        categorySpends: [
+          for (final p in purchases) CategorySpend(p.path, p.amount),
+        ],
+        purchases: purchases,
+      );
+      final placed = placeExpenses(
+        items,
+        everyday: 70,
+        target: 500,
+        actual: detail,
+        ended: true,
+      );
+      final month = PlannedMonth(
+        month: january,
+        expenses: items,
+        estimate: const EverydayEstimate(amount: 70),
+        placed: placed,
+        everydayPlanned: 70,
+        target: 500,
+        detail: detail,
+      );
+      expect(month.total, closeTo(460, 0.001)); // Only what was paid
+      expect(month.left, closeTo(40, 0.001));
+
+      final closing = MonthClosing.of(month);
+      expect(closing.everyday, closeTo(50, 0.001));
+      expect(closing.unplanned, closeTo(200, 0.001)); // The jacket, less refund
+      expect(closing.unplannedNames, ['Jacket']);
+      expect(closing.pending.single.expense!.name, 'Oil change');
+    });
+
+    test('planning the next month leaves this one as it was planned', () {
+      final february = DateTime(2027, 2);
+      var numbers = <String, double>{'everydayBasedOn': 1, 'matchPercent': 4};
+      numbers = withEverydayMonths(numbers, february, 6, thisMonth: january);
+      expect(everydayMonths(numbers, january), 1);
+      expect(everydayMonths(numbers, february), 6);
+      expect(numbers['matchPercent'], 4); // The rest is untouched
+
+      expect(isMonthClosed(numbers, january), isFalse);
+      numbers = withMonthClosed(numbers, january);
+      expect(isMonthClosed(numbers, january), isTrue);
+      expect(isMonthClosed(numbers, february), isFalse);
+      // It survives the file
+      expect(numbersFromCsv(numbersToCsv(numbers)), numbers);
+    });
   });
 
   group('Planned spending', () {
