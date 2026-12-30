@@ -1467,19 +1467,23 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.planMonth case final month?) {
-      _month = month;
-      _showPlan();
-    }
-    widget.plans.loadExpenses().then((loaded) {
-      if (mounted) setState(() => _expenses = loaded); // [STATE]
-    });
-    widget.plans.loadNumbers().then((loaded) {
-      if (mounted) setState(() => _numbers = loaded); // [STATE]
-    });
-    widget.plans.loadTracking().then((loaded) {
-      if (mounted) setState(() => _tracking = loaded); // [STATE]
-    });
+    _month = widget.planMonth;
+    _load();
+  }
+
+  /// Reads what the user saved, then goes to the plan when asked for it: a
+  /// month that ended only shows it once the plan is read.
+  Future<void> _load() async {
+    final expenses = await widget.plans.loadExpenses();
+    final numbers = await widget.plans.loadNumbers();
+    final tracking = await widget.plans.loadTracking();
+    if (!mounted) return;
+    setState(() {
+      _expenses = expenses;
+      _numbers = numbers;
+      _tracking = tracking;
+    }); // [STATE]
+    if (widget.planMonth != null) _showPlan();
   }
 
   /// Changes the months the everyday estimate covers. The user's own amount

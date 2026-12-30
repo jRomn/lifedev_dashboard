@@ -490,6 +490,7 @@ void main() {
     expect(find.text('October 2026'), findsOneWidget);
     expect(find.byType(MonthClosingCard), findsOneWidget);
     expect(find.text('Move to November'), findsNWidgets(2));
+    expect(find.text('Planned spending').hitTestable(), findsOneWidget);
 
     // One goes to November, the other is dropped; both stay on October's list
     await tester.ensureVisible(find.text('Move to November').first);
