@@ -724,140 +724,100 @@ String storyHeadline({
 String formatMonthsCovered(double months) =>
     ((months * 10 + 1e-6).floor() / 10).toStringAsFixed(1);
 
+/// What the user saved, read once for the whole Overview.
+typedef SavedPlans = ({
+  List<PlannedExpense> expenses,
+  Map<String, double> numbers,
+  Tracking? tracking,
+  List<Goal>? goals,
+  List<Plan> plans,
+});
+
 /// The top of the Overview: the user's story in three connected steps, each
 /// with one number and the way to act on it. Control (this month, in Cash
 /// Flow) → Freedom (next month's plan) → Progress (the next goal, in
 /// Projection).
-class StoryStrip extends StatefulWidget {
+class StoryStrip extends StatelessWidget {
   const StoryStrip({
     super.key,
     required this.data,
-    required this.plans,
+    required this.saved,
+    required this.path,
     required this.onMonth,
     required this.onPlan,
     required this.onGoal,
   });
 
   final FinanceSnapshot data;
-  final PlanStore plans; // The list, the target, the goals
+  final SavedPlans? saved; // Null while it's being read
+  final MoneyPath path; // The forecast and the next goal
   final VoidCallback onMonth; // Cash Flow, this month
   final VoidCallback onPlan; // Cash Flow, next month's Planned spending
   final ValueChanged<String?> onGoal; // Projection, at this stop
 
   @override
-  State<StoryStrip> createState() => _StoryStripState();
-}
-
-class _StoryStripState extends State<StoryStrip> {
-  // [STATE] What the user saved; null while it's being read
-  ({
-    List<PlannedExpense> expenses,
-    Map<String, double> numbers,
-    Tracking? tracking,
-    List<Goal>? goals,
-    List<Plan> plans,
-  })?
-  _saved;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final store = widget.plans;
-    final saved = (
-      expenses: await store.loadExpenses(),
-      numbers: await store.loadNumbers(),
-      tracking: await store.loadTracking(),
-      goals: await store.loadGoals(),
-      plans: await store.load(),
-    );
-    if (mounted) setState(() => _saved = saved); // [STATE]
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final saved = _saved;
+    final saved = this.saved;
     if (saved == null) return const AppCard(child: SizedBox(height: 180));
 
-    final theme = Theme.of(context); // [STYLING]
-    return Theme(
-      data: theme.copyWith(textTheme: compactText(theme.textTheme)),
-      child: Builder(
-        builder: (context) {
-          final data = widget.data;
-          final today = data.updatedOn;
-          final thisMonth = DateTime(today.year, today.month);
-          final nextMonth = DateTime(today.year, today.month + 1);
-          PlannedMonth plan(DateTime month) => PlannedMonth.of(
-            data,
-            month,
-            expenses: saved.expenses,
-            tracking: saved.tracking,
-            basedOn: (saved.numbers['everydayBasedOn'] ?? 3).round(),
-          );
-          final now = data.months.containsKey(thisMonth)
-              ? plan(thisMonth)
-              : null;
-          final coming = plan(nextMonth);
-          final path = MoneyPath.of(
-            data,
-            numbers: saved.numbers,
-            savedGoals: saved.goals,
-            plan: [
-              for (final p in saved.plans)
-                if (p.on) ...p.items,
-            ],
-          );
-          // [LAYOUT] The line only joins steps that sit side by side
-          List<Widget> steps({required bool joined}) => [
-            _now(context, now, thisMonth, joined: joined),
-            _coming(context, coming, joined: joined),
-            _goal(context, path, coming),
-          ];
+    final today = data.updatedOn;
+    final thisMonth = DateTime(today.year, today.month);
+    final nextMonth = DateTime(today.year, today.month + 1);
+    PlannedMonth plan(DateTime month) => PlannedMonth.of(
+      data,
+      month,
+      expenses: saved.expenses,
+      tracking: saved.tracking,
+      basedOn: (saved.numbers['everydayBasedOn'] ?? 3).round(),
+    );
+    final now = data.months.containsKey(thisMonth)
+        ? plan(thisMonth)
+        : null;
+    final coming = plan(nextMonth);
+    // [LAYOUT] The line only joins steps that sit side by side
+    List<Widget> steps({required bool joined}) => [
+      _now(context, now, thisMonth, joined: joined),
+      _coming(context, coming, joined: joined),
+      _goal(context, path, coming),
+    ];
 
-          return AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  storyHeadline(
-                    month: DateFormat('MMMM').format(nextMonth),
-                    keep: coming.keep,
-                    today: path.basis.startBalance,
-                    next: path.next,
-                  ),
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                LayoutBuilder(
-                  builder: (context, constraints) => constraints.maxWidth < 720
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final (i, step)
-                                in steps(joined: false).indexed) ...[
-                              if (i > 0) const Divider(height: 32),
-                              step,
-                            ],
-                          ],
-                        )
-                      : Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (final step in steps(joined: true))
-                              Expanded(child: step),
-                          ],
-                        ),
-                ),
-              ],
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            storyHeadline(
+              month: DateFormat('MMMM').format(nextMonth),
+              keep: coming.keep,
+              today: path.basis.startBalance,
+              next: path.next,
             ),
-          );
-        },
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 16),
+          LayoutBuilder(
+            builder: (context, constraints) => constraints.maxWidth < 720
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (i, step)
+                          in steps(joined: false).indexed) ...[
+                        if (i > 0) const Divider(height: 32),
+                        step,
+                      ],
+                    ],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final step in steps(joined: true))
+                        Expanded(child: step),
+                    ],
+                  ),
+          ),
+        ],
       ),
     );
   }
@@ -879,7 +839,7 @@ class _StoryStripState extends State<StoryStrip> {
         when: '$name so far',
         value: 'No entries yet',
         action: 'See where it goes',
-        onTap: widget.onMonth,
+        onTap: onMonth,
         line: joined ? _StoryLine.solid : _StoryLine.none,
       );
     }
@@ -928,7 +888,7 @@ class _StoryStripState extends State<StoryStrip> {
           : '${formatWholeDollars(spent)} spent of '
                 '${formatWholeDollars(target)} · $kept',
       action: 'See where it went',
-      onTap: widget.onMonth,
+      onTap: onMonth,
       line: joined ? _StoryLine.solid : _StoryLine.none,
     );
   }
@@ -973,7 +933,7 @@ class _StoryStripState extends State<StoryStrip> {
           : 'of ${formatWholeDollars(target)} · $items · $keep',
       action: 'Plan $name',
       filled: true, // The tool, in plain sight
-      onTap: widget.onPlan,
+      onTap: onPlan,
       line: joined ? _StoryLine.dashed : _StoryLine.none,
     );
   }
@@ -994,7 +954,7 @@ class _StoryStripState extends State<StoryStrip> {
           _ => 'Not there yet',
         },
         action: next == null ? 'Choose your next goal' : 'See your path',
-        onTap: () => widget.onGoal(next?.name),
+        onTap: () => onGoal(next?.name),
       );
     }
     final today = path.basis.startBalance;
@@ -1022,7 +982,7 @@ class _StoryStripState extends State<StoryStrip> {
         after >= next.amount ? 'reached with $name' : '${at(after)} after $name',
       ].join(' · '),
       action: 'See your path',
-      onTap: () => widget.onGoal(next.name),
+      onTap: () => onGoal(next.name),
     );
   }
 }
@@ -1224,7 +1184,7 @@ class _StoryLinePainter extends CustomPainter {
 
 /// The main Dashboard, from overview to detail:
 /// the story → where I stand → how I'm trending → this month.
-class DashboardScreen extends StatelessWidget {
+class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
     super.key,
     required this.data,
@@ -1244,59 +1204,106 @@ class DashboardScreen extends StatelessWidget {
   final VoidCallback onReload; // Reads the CSV files again
 
   @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  SavedPlans? _saved; // [STATE] What the user saved; null while reading
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final store = widget.plans;
+    final saved = (
+      expenses: await store.loadExpenses(),
+      numbers: await store.loadNumbers(),
+      tracking: await store.loadTracking(),
+      goals: await store.loadGoals(),
+      plans: await store.load(),
+    );
+    if (mounted) setState(() => _saved = saved); // [STATE]
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      // [LAYOUT] Scrolls if the window is too short
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          PageHeader(title: 'Overview', data: data, onReload: onReload),
-          const SizedBox(height: 16),
+    final data = widget.data;
+    final saved = _saved;
+    // The forecast and the roadmap, as Projection sees them
+    final path = MoneyPath.of(
+      data,
+      numbers: saved?.numbers ?? const {},
+      savedGoals: saved?.goals,
+      plan: [
+        for (final p in saved?.plans ?? const <Plan>[])
+          if (p.on) ...p.items,
+      ],
+    );
+    final signs = vitalSigns(
+      data,
+      essentials: path.basis.essentials > 0 ? path.basis.essentials : null,
+    );
 
-          // THE STORY: this month → next month's plan → the next goal
-          StoryStrip(
-            data: data,
-            plans: plans,
-            onMonth: onMonth,
-            onPlan: onPlan,
-            onGoal: onGoal,
-          ),
-          const SizedBox(height: 32),
+    final theme = Theme.of(context); // [STYLING]
+    return Theme(
+      data: theme.copyWith(textTheme: compactText(theme.textTheme)),
+      child: SingleChildScrollView(
+        // [LAYOUT] Scrolls if the window is too short
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PageHeader(title: 'Overview', data: data, onReload: widget.onReload),
+            const SizedBox(height: 16),
 
-          // SECTION 1: Where I stand
-          const SectionHeader('Where I stand'),
-          // AM I OKAY? A small health badge, from the vital signs
-          Align(
-            alignment: Alignment.centerLeft,
-            child: HealthBadge(status: healthStatus(vitalSigns(data))),
-          ),
-          const SizedBox(height: 12),
-          AppCard(
-            child: NetWorthSummary(
-              accounts: data.accounts,
-              history: data.netWorthHistory,
-              historyDates: data.netWorthHistoryDates,
-              trend: data.trend,
-              dailyTrend: data.dailyTrend,
-              asOf: data.updatedOn,
+            // THE STORY: this month → next month's plan → the next goal
+            StoryStrip(
+              data: data,
+              saved: saved,
+              path: path,
+              onMonth: widget.onMonth,
+              onPlan: widget.onPlan,
+              onGoal: widget.onGoal,
             ),
-          ),
-          const SizedBox(height: 16),
-          AppCard(child: VitalSignsCard(signs: vitalSigns(data))),
-          const SizedBox(height: 32),
+            const SizedBox(height: 32),
 
-          // SECTION 2: How I'm trending
-          const SectionHeader("How I'm trending"),
-          AppCard(
-            child: CashFlowCard(months: data.monthlyTotals, days: data.days),
-          ),
-          const SizedBox(height: 32),
+            // SECTION 1: Where I stand
+            const SectionHeader('Where I stand'),
+            // AM I OKAY? A small health badge, from the vital signs
+            Align(
+              alignment: Alignment.centerLeft,
+              child: HealthBadge(status: healthStatus(signs)),
+            ),
+            const SizedBox(height: 12),
+            AppCard(
+              child: NetWorthSummary(
+                accounts: data.accounts,
+                history: data.netWorthHistory,
+                historyDates: data.netWorthHistoryDates,
+                trend: data.trend,
+                dailyTrend: data.dailyTrend,
+                asOf: data.updatedOn,
+              ),
+            ),
+            const SizedBox(height: 16),
+            AppCard(child: VitalSignsCard(signs: signs)),
+            const SizedBox(height: 32),
 
-          // SECTION 3: This month
-          const SectionHeader('This month'),
-          ThisMonthSection(months: data.months, updatedOn: data.updatedOn),
-        ],
+            // SECTION 2: How I'm trending
+            const SectionHeader("How I'm trending"),
+            AppCard(
+              child: CashFlowCard(months: data.monthlyTotals, days: data.days),
+            ),
+            const SizedBox(height: 32),
+
+            // SECTION 3: This month
+            const SectionHeader('This month'),
+            ThisMonthSection(months: data.months, updatedOn: data.updatedOn),
+          ],
+        ),
       ),
     );
   }
@@ -5150,7 +5157,7 @@ class _ForecastChartState extends State<ForecastChart> {
           if (other != null) row(ForecastLine.withoutPlan.label, other[i]!),
           if (month?.monthsCovered case final m?)
             TextSpan(
-              text: '\nCovers ${m.toStringAsFixed(1)} months',
+              text: '\nCovers ${formatMonthsCovered(m)} months',
               style: quiet,
             ),
           if (month != null && month.paychecks >= 3)
@@ -9084,7 +9091,8 @@ class VitalSignTile extends StatelessWidget {
   static String format(VitalSign s) => switch ((s.value, s.unit)) {
     (null, _) => '—',
     (final v?, SignUnit.months) =>
-      '${v.toStringAsFixed(1)} ${v.toStringAsFixed(1) == '1.0' ? 'month' : 'months'}',
+      '${formatMonthsCovered(v)} '
+          '${formatMonthsCovered(v) == '1.0' ? 'month' : 'months'}',
     (final v?, SignUnit.dollars) => formatDollars(v),
     (final v?, SignUnit.percent) => formatPercent(v),
     (final v?, SignUnit.points) => v.toStringAsFixed(0),
@@ -10500,7 +10508,10 @@ class PaceChart extends StatelessWidget {
                     dashArray: [2, 3],
                     label: VerticalLineLabel(
                       show: true,
-                      alignment: Alignment.topRight,
+                      // [LAYOUT] On the side with room for it
+                      alignment: today.day > daysInMonth - 4
+                          ? Alignment.topLeft
+                          : Alignment.topRight,
                       style: textTheme.labelSmall?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
@@ -10520,14 +10531,21 @@ class PaceChart extends StatelessWidget {
                     interval: 1,
                     getTitlesWidget: (value, meta) {
                       final day = value.toInt();
-                      // Label the 1st, each week, and the last day.
-                      if (day != 1 && day % 7 != 1 && day != daysInMonth) {
-                        return const SizedBox.shrink();
-                      }
-                      return _axisLabel(
-                        context,
-                        DateFormat('MMM d').format(
-                          DateTime(today.year, today.month, day),
+                      // Label the 1st, each week, and the last day, unless
+                      // the week's label would sit on the last day's.
+                      final last = day == daysInMonth;
+                      final week = day % 7 == 1 && daysInMonth - day > 3;
+                      if (!last && !week) return const SizedBox.shrink();
+                      return SideTitleWidget(
+                        meta: meta,
+                        space: 0,
+                        // [LAYOUT] Never cut at an edge
+                        fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
+                        child: _axisLabel(
+                          context,
+                          DateFormat('MMM d').format(
+                            DateTime(today.year, today.month, day),
+                          ),
                         ),
                       );
                     },
@@ -10618,7 +10636,9 @@ class _ThisMonthSectionState extends State<ThisMonthSection> {
           CrossAxisAlignment.start, // [LAYOUT] Selector on the left
       children: [
         // MONTH SELECTOR: step with the arrows, or jump with the list
-        Row(
+        Transform.translate(
+          offset: const Offset(-8, 0), // [LAYOUT] ‹ on the cards' edge
+          child: Row(
           children: [
             IconButton(
               tooltip: 'Previous month',
@@ -10642,17 +10662,20 @@ class _ThisMonthSectionState extends State<ThisMonthSection> {
                   ? null
                   : () => setState(() => _month = newer), // [STATE]
             ),
-            if (inProgress) ...[
-              const SizedBox(width: 8),
-              Text(
-                'As of ${DateFormat('MMM d').format(widget.updatedOn)}',
-                style: textTheme.bodySmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ],
           ],
         ),
+        ),
+        // Under way: say so, under the month
+        if (inProgress)
+          Padding(
+            padding: const EdgeInsets.only(left: 32, top: 2),
+            child: Text(
+              'As of ${DateFormat('MMM d').format(widget.updatedOn)}',
+              style: textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
         const SizedBox(height: 12),
         IntrinsicHeight(
           // [LAYOUT] Both cards get the same height
@@ -10662,7 +10685,7 @@ class _ThisMonthSectionState extends State<ThisMonthSection> {
               Expanded(
                 child: AppCard(child: SpendingPlanView(detail: detail)),
               ),
-              const SizedBox(width: 24),
+              const SizedBox(width: 16),
               Expanded(
                 child: AppCard(
                   child: ExpensesOverview(

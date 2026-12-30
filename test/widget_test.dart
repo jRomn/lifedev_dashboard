@@ -2092,6 +2092,16 @@ void main() {
     expect(path.next, same(path.stops[nextStop(path.stops)!]));
   });
 
+  test('Emergency fund: Vital signs count the months as Projection does', () {
+    final data = sampleSnapshot();
+    final path = MoneyPath.of(data, numbers: {'essentials': 5000});
+    final sign = vitalSigns(
+      data,
+      essentials: path.basis.essentials,
+    ).firstWhere((s) => s.name == 'Emergency fund');
+    expect(sign.value, closeTo(path.basis.startBalance / 5000, 0.001));
+  });
+
   test('Planned month: the same numbers for every screen', () {
     final data = sampleSnapshot();
     final december = DateTime(2026, 12);

@@ -917,7 +917,7 @@ double? medianOf(List<double> values) {
 
 /// The eight vital signs, from the snapshot. Months still under way are
 /// left out of the averages, so a half month can't skew them.
-List<VitalSign> vitalSigns(FinanceSnapshot data) {
+List<VitalSign> vitalSigns(FinanceSnapshot data, {double? essentials}) {
   final today = data.updatedOn;
   final thisMonth = DateTime(today.year, today.month);
 
@@ -937,9 +937,9 @@ List<VitalSign> vitalSigns(FinanceSnapshot data) {
               '${credit.date.year}',
         ].where((t) => t.isNotEmpty).join(' · ');
 
-  // SAVE: emergency fund = accessible money ÷ monthly essentials (the
-  // median of the last 6 complete months that have essentials marked)
-  final monthlyEssentials = typicalEssentials(data);
+  // SAVE: emergency fund = accessible money ÷ monthly essentials: the ones
+  // Projection runs on when given, so every screen shows the same months
+  final monthlyEssentials = essentials ?? typicalEssentials(data);
   final accessible = accessibleOf(data.accounts);
   final months = monthlyEssentials == null || monthlyEssentials <= 0
       ? null
@@ -1012,8 +1012,8 @@ List<VitalSign> vitalSigns(FinanceSnapshot data) {
       unit: SignUnit.months,
       status: grade(months, good: 6, watch: 3),
       benchmark: 'Goal 3–6 months',
-      explain: 'Accessible money ÷ monthly essentials (the average of the '
-          'last 3 complete months). How long you could cover the must-pay '
+      explain: 'Accessible money ÷ monthly essentials, the same ones '
+          'Projection uses. How long you could cover the must-pay '
           'bills with no income.',
       needs: months == null ? 'Mark essentials in Categories' : null,
     ),
