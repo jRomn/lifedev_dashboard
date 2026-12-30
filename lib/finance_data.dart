@@ -545,6 +545,22 @@ FinanceSnapshot buildSnapshot(
     return to != null && isSpendable(to) && isSpendable(t.account);
   }
 
+  /// Money moved out of Accessible on the days in [when]: transfers, except
+  /// between its own accounts (to savings, to the card, cash taken out).
+  double movedOut(bool Function(DateTime) when) {
+    bool accessible(String? account) =>
+        accessibleKinds.contains(kindOf[account]) ||
+        kindOf[account] == 'credit card';
+    return transactions
+        .where(
+          (t) =>
+              t.type == CategoryType.transfer &&
+              when(t.date) &&
+              !(accessible(transferToOf[t.pathLabel]) && accessible(t.account)),
+        )
+        .fold(0.0, (sum, t) => sum + t.amount);
+  }
+
   /// An account's balance at the end of [date], or null if none recorded yet.
   /// Checking, cash, and credit cards start from their latest record and
   /// follow the transactions since; other accounts use their latest record.
@@ -989,10 +1005,10 @@ FinanceSnapshot buildSnapshot(
               (t) =>
                   sameDay(t.date) &&
                   t.type != CategoryType.transfer &&
-                  t.type != CategoryType.income &&
-                  !t.isExtraPrincipal,
+                  t.type != CategoryType.income,
             )
             .fold(0.0, (sum, t) => sum + t.amount),
+        movedOut: movedOut(sameDay),
       ),
     );
   }
@@ -1021,6 +1037,9 @@ FinanceSnapshot buildSnapshot(
           start: entry.key,
           income: entry.value.totalIncome,
           expense: entry.value.expensesTotal,
+          movedOut: movedOut(
+            (d) => d.year == entry.key.year && d.month == entry.key.month,
+          ),
         ),
     ],
     days: days,

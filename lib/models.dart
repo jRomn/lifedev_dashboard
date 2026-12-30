@@ -27,29 +27,36 @@ class PeriodTotals {
     required this.start,
     required this.income,
     required this.expense,
+    this.movedOut = 0,
   });
 
   final DateTime start; // First day of the period
   final double income;
-  final double expense;
+  final double expense; // Extra loan principal included: it went out
+  final double movedOut; // To accounts outside Accessible; negative = moved in
 
-  /// What was left: income − expenses. Negative means a deficit.
-  double get netCashFlow => income - expense;
+  /// The change in Accessible money. Negative means it went down.
+  double get netCashFlow => income - expense - movedOut;
 }
 
 /// Totals for a group of periods, such as the months shown in the chart.
 class RangeSummary {
   RangeSummary(List<PeriodTotals> periods)
       : income = periods.fold(0.0, (sum, p) => sum + p.income),
-        expense = periods.fold(0.0, (sum, p) => sum + p.expense);
+        expense = periods.fold(0.0, (sum, p) => sum + p.expense),
+        movedOut = periods.fold(0.0, (sum, p) => sum + p.movedOut);
 
   final double income;
   final double expense;
+  final double movedOut;
 
-  double get netCashFlow => income - expense;
+  /// The change in Accessible money.
+  double get netCashFlow => income - expense - movedOut;
 
-  /// Share of income kept, in percent. Null when there's no income.
-  double? get savingsRate => income == 0 ? null : netCashFlow / income * 100;
+  /// Share of income not spent, in percent (money moved between accounts
+  /// isn't spending). Null when there's no income.
+  double? get savingsRate =>
+      income == 0 ? null : (income - expense) / income * 100;
 }
 
 /// Total expenses for one category.
@@ -414,7 +421,7 @@ class MonthDetail {
   final double startingBalance; // Available balance at the start: checking + cash − cards
   final List<CategoryTotal> fixedExpenses; // Known in advance: rent, loan, bills
   final List<CategoryTotal> variableExpenses; // Change during the month
-  final double extraDebtPayment; // Extra principal: uses cash, isn't an expense
+  final double extraDebtPayment; // Extra principal: money out, like any expense
   final double savingsGoal; // Set aside before spending
 
   /// The same expenses by full category path ("Food > Coffee"), for the
@@ -557,8 +564,8 @@ class MonthDetail {
   /// Planned: fixed expenses plus the extra debt payment.
   double get plannedTotal => fixedTotal + extraDebtPayment;
 
-  /// Expenses: fixed plus variable. The extra principal isn't an expense.
-  double get expensesTotal => fixedTotal + spentTotal;
+  /// Everything that went out: fixed, variable, and the extra principal.
+  double get expensesTotal => plannedTotal + spentTotal;
 
   List<CategoryTotal> get allExpenses => [...fixedExpenses, ...variableExpenses];
 

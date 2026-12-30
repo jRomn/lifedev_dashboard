@@ -2664,6 +2664,54 @@ void main() {
     expect(parseDate('27.11.2026'), isNull);
   });
 
+  test('Net cash flow is the change in Accessible money', () {
+    final data = buildSnapshot({
+      'Accounts': tableFrom(
+        'Account,Institution,Kind,Type\n'
+        'Chase Checking,Chase Bank,checking,asset\n'
+        'Chase Sapphire,Chase Bank,credit card,liability\n',
+      ),
+      'Categories': tableFrom(
+        'Category,Type,Account\n'
+        'Food > Groceries,variable,\n'
+        'Loans > Auto loan > Payment,loan,\n'
+        'Loans > Auto loan > Extra principal,loan,\n'
+        'Income > Other,income,\n'
+        'Transfers > Business,transfer,\n'
+        'Transfers > Credit card payment,transfer,Chase Sapphire\n',
+      ),
+      'Transactions': tableFrom(
+        'Date,Amount,Category,Description,Account,Tags\n'
+        '2026-11-05,100,Food > Groceries,Market,Chase Sapphire,\n'
+        '2026-11-06,-20,Food > Groceries,Refund,Chase Sapphire,\n'
+        '2026-11-07,8.40,Transfers > Business,Website,Chase Sapphire,\n'
+        '2026-11-15,400,Loans > Auto loan > Payment,,Chase Checking,\n'
+        '2026-11-15,400,Loans > Auto loan > Extra principal,,Chase Checking,\n'
+        '2026-11-18,50,Income > Other,Credit,Chase Checking,\n'
+        '2026-11-20,100,Transfers > Credit card payment,,Chase Checking,\n',
+      ),
+      'Paychecks': tableFrom(
+        'Pay date,Item,Group,Amount\n2026-11-12,Gross pay,gross,3000\n',
+      ),
+      'Balances': tableFrom(
+        'Date,Account,Balance\n'
+        '2026-10-31,Chase Checking,5000\n'
+        '2026-10-31,Chase Sapphire,0\n',
+      ),
+      'Settings': tableFrom('Name,Value\n'),
+    }, today: DateTime(2026, 11, 27));
+
+    final change = accessibleOf(data.accounts) - 5000;
+    expect(change, closeTo(2161.60, 0.001));
+    // The card (months and days) and the Overview's header say the same
+    expect(data.monthlyTotals.last.netCashFlow, closeTo(change, 0.001));
+    expect(RangeSummary(data.days).netCashFlow, closeTo(change, 0.001));
+    expect(
+      CashFlowSummary.of(data.months.values.first).net,
+      closeTo(change, 0.001),
+    );
+  });
+
   test('buildSnapshot turns the six tabs into what the screens need', () {
     final tables = {
       'Accounts': tableFrom(
@@ -2715,7 +2763,8 @@ void main() {
     final november = data.months[DateTime(2026, 11)]!;
     expect(november.income, 2400); // 3000 − 500 − 100
     expect(november.fixedTotal, 2400); // Rent 2000 + Auto loan 400
-    expect(november.extraDebtPayment, 400); // Not an expense
+    expect(november.extraDebtPayment, 400);
+    expect(november.expensesTotal, 2905); // The extra principal went out too
     expect(november.spentTotal, 105); // Groceries + Coffee; transfer excluded
     expect(november.startingBalance, 5000); // Checking on Oct 31
     expect(november.savingsGoal, 300);

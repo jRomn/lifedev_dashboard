@@ -10117,16 +10117,23 @@ class _CashFlowCardState extends State<CashFlowCard> {
           note: before == null ? null : 'No expenses in either period',
         ),
         const SizedBox(height: 20),
-        StatBlock(
-          label: 'Net cash flow',
-          value: formatDollars(now.netCashFlow),
-          change: netChange == null
-              ? null
-              : ChangeLine(
-                  text: '${formatSignedDollars(netChange)} $vs',
-                  up: netChange >= 0,
-                  good: netChange >= 0,
-                ),
+        Tooltip(
+          message: now.movedOut.abs() < 0.005
+              ? 'How much your Accessible money changed'
+              : 'How much your Accessible money changed, with '
+                    '${formatDollars(now.movedOut.abs())} moved '
+                    '${now.movedOut > 0 ? 'out to' : 'in from'} other accounts',
+          child: StatBlock(
+            label: 'Net cash flow',
+            value: formatDollars(now.netCashFlow),
+            change: netChange == null
+                ? null
+                : ChangeLine(
+                    text: '${formatSignedDollars(netChange)} $vs',
+                    up: netChange >= 0,
+                    good: netChange >= 0,
+                  ),
+          ),
         ),
         const SizedBox(height: 20),
         StatBlock(
@@ -10280,7 +10287,9 @@ class MirroredCashFlowChart extends StatelessWidget {
 
   /// What hovering a month shows, savings rate included.
   String _tooltip(PeriodTotals m) {
-    final rate = m.income > 0 ? m.netCashFlow / m.income * 100 : null;
+    final rate = m.income > 0
+        ? (m.income - m.expense) / m.income * 100
+        : null;
     return [
       DateFormat('MMM yyyy').format(m.start),
       'Income ${formatDollars(m.income)}',
