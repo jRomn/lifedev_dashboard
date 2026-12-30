@@ -698,7 +698,7 @@ class Sidebar extends StatelessWidget {
 // ============================================================
 
 /// The story in one line: what next month does for the next goal.
-/// "January takes you within $207 of your 3-month emergency fund".
+/// "After January, only $1,103 to go for your emergency fund".
 String storyHeadline({
   required String month,
   required double keep, // What next month would leave
@@ -707,17 +707,20 @@ String storyHeadline({
 }) {
   if (next == null) return 'Every goal on your path is reached';
   if (next.amount <= 0) return 'Next goal: ${next.name}'; // One to confirm
-  final goal = next.stage == RoadStage.goals ? next.name : 'your ${next.name}';
+  final name = next.stage == RoadStage.goals ? next.name : 'your ${next.name}';
+  final goal = next.name.endsWith(_fundName) ? 'your emergency fund' : name;
   final short = next.amount - today - keep;
-  if (short <= 0) return '$month gets you to $goal';
-  if (keep <= 0) {
-    return '$month takes you ${formatWholeDollars(-keep)} further from $goal';
+  if (short <= 0) return '$month gets you to $name';
+  final toGo = '${formatWholeDollars(short)} to go for $goal';
+  // Going the wrong way isn't "only"
+  if (keep < 0) {
+    return '$month uses ${formatWholeDollars(-keep)} of your savings: $toGo';
   }
-  // Close enough to name the distance; otherwise, the step
-  return short <= keep
-      ? '$month takes you within ${formatWholeDollars(short)} of $goal'
-      : '$month takes you ${formatWholeDollars(keep)} closer to $goal';
+  // One more month like it would do: close
+  return 'After $month, ${short <= keep ? 'only ' : ''}$toGo';
 }
+
+const _fundName = '-month emergency fund'; // "3-month emergency fund"
 
 /// Months of essentials with one decimal, rounded down: 2.95 is "2.9", so it
 /// never reads as reached before it is.
@@ -733,10 +736,10 @@ typedef SavedPlans = ({
   List<Plan> plans,
 });
 
-/// The top of the Overview: the user's story in three connected steps, each
-/// with one number and the way to act on it. Control (this month, in Cash
-/// Flow) → Freedom (next month's plan) → Progress (the next goal, in
-/// Projection).
+/// The top of the Overview: this month → next month → the next goal. Each
+/// has one number, what's behind it, and one way in. Next month is the one
+/// to act on, so it's the only one that stands out. The columns are the ones
+/// of the money split below (Accessible, Locked, Owed).
 class StoryStrip extends StatelessWidget {
   const StoryStrip({
     super.key,
@@ -758,7 +761,7 @@ class StoryStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final saved = this.saved;
-    if (saved == null) return const AppCard(child: SizedBox(height: 180));
+    if (saved == null) return const AppCard(child: SizedBox(height: 200));
 
     final today = data.updatedOn;
     final thisMonth = DateTime(today.year, today.month);
@@ -770,16 +773,14 @@ class StoryStrip extends StatelessWidget {
       tracking: saved.tracking,
       basedOn: (saved.numbers['everydayBasedOn'] ?? 3).round(),
     );
-    final now = data.months.containsKey(thisMonth)
-        ? plan(thisMonth)
-        : null;
     final coming = plan(nextMonth);
-    // [LAYOUT] The line only joins steps that sit side by side
-    List<Widget> steps({required bool joined}) => [
-      _now(context, now, thisMonth, joined: joined),
-      _coming(context, coming, joined: joined),
-      _goal(context, path, coming),
-    ];
+    final now = _now(
+      context,
+      data.months.containsKey(thisMonth) ? plan(thisMonth) : null,
+      thisMonth,
+    );
+    final next = _coming(context, coming);
+    final goal = _goal(context, coming);
 
     return AppCard(
       child: Column(
@@ -793,27 +794,48 @@ class StoryStrip extends StatelessWidget {
               next: path.next,
             ),
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) => constraints.maxWidth < 720
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (final (i, step)
-                          in steps(joined: false).indexed) ...[
-                        if (i > 0) const Divider(height: 32),
-                        step,
-                      ],
+                      for (final step in [now, next, goal])
+                        IntrinsicHeight(child: step),
                     ],
                   )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                : Stack(
                     children: [
-                      for (final step in steps(joined: true))
-                        Expanded(child: step),
+                      IntrinsicHeight(
+                        child: Row(
+                          // [LAYOUT] Same height, so the actions line up
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(child: now),
+                            const SizedBox(width: _storyGap),
+                            Expanded(child: next),
+                            const SizedBox(width: _storyGap),
+                            Expanded(child: goal),
+                          ],
+                        ),
+                      ),
+                      // The arrows, over the edges of the tint
+                      const Positioned.fill(
+                        child: IgnorePointer(
+                          child: Row(
+                            children: [
+                              Spacer(),
+                              _StoryArrow(),
+                              Spacer(),
+                              _StoryArrow(),
+                              Spacer(),
+                            ],
+                          ),
+                        ),
+                      ),
                     ],
                   ),
           ),
@@ -822,137 +844,141 @@ class StoryStrip extends StatelessWidget {
     );
   }
 
-  /// CONTROL: this month, against its target once there is one.
-  Widget _now(
-    BuildContext context,
-    PlannedMonth? plan,
-    DateTime month, {
-    required bool joined,
-  }) {
+  /// This month: what was kept, or what's left of its target.
+  Widget _now(BuildContext context, PlannedMonth? plan, DateTime month) {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    final name = DateFormat('MMMM').format(month);
+    final label = '${DateFormat('MMMM').format(month)} so far';
     if (plan == null) {
       return _StoryStep(
-        icon: Icons.tune_rounded,
-        title: 'Control',
-        when: '$name so far',
-        value: 'No entries yet',
+        icon: Icons.waterfall_chart,
+        label: label,
+        words: 'No entries yet',
         action: 'See where it goes',
         onTap: onMonth,
-        line: joined ? _StoryLine.solid : _StoryLine.none,
       );
     }
     final flow = CashFlowSummary.of(plan.detail);
-    final kept = flow.net >= 0
-        ? 'You kept ${formatWholeDollars(flow.net)}'
-        : '${formatWholeDollars(-flow.net)} more went out';
-    final left = plan.left;
     final target = plan.target;
+    if (target == null || target <= 0) {
+      final kept = flow.net >= 0;
+      return _StoryStep(
+        icon: Icons.waterfall_chart,
+        label: label,
+        number: formatWholeDollars(flow.net.abs()),
+        words: kept ? 'kept' : 'more went out',
+        color: kept ? palette.good : palette.bad,
+        parts: [
+          if (flow.moneyIn > 0)
+            (
+              flow.moneyOut / flow.moneyIn,
+              kept ? palette.flowDeduction : palette.bad,
+            ),
+        ],
+        notes: [
+          '${formatWholeDollars(flow.moneyIn)} in · '
+              '${formatWholeDollars(flow.moneyOut)} out',
+        ],
+        action: 'See where it went',
+        onTap: onMonth,
+      );
+    }
+    final left = target - plan.total;
     final spent = plan.detail.discretionarySpendTotal;
     return _StoryStep(
-      icon: Icons.tune_rounded,
-      title: 'Control',
-      when: '$name so far',
-      value: left == null
-          ? kept
-          : left >= 0
-          ? '${formatWholeDollars(left)} left'
-          : '${formatWholeDollars(-left)} over',
-      color: left == null
-          ? (flow.net >= 0 ? palette.good : palette.bad)
-          : left >= 0
-          ? null
-          : palette.bad,
-      parts: target == null
-          ? [
-              if (flow.moneyIn > 0)
-                (
-                  flow.moneyOut / flow.moneyIn,
-                  flow.net >= 0 ? palette.flowDeduction : palette.bad,
-                ),
-            ]
-          : [
-              if (target > 0) ...[
-                (spent / target, colors.primary),
-                // Planned, not paid yet
-                (
-                  (plan.total - spent) / target,
-                  colors.primary.withValues(alpha: 0.35),
-                ),
-              ],
-            ],
-      note: target == null
-          ? '${formatWholeDollars(flow.moneyIn)} in · '
-                '${formatWholeDollars(flow.moneyOut)} out'
-          : '${formatWholeDollars(spent)} spent of '
-                '${formatWholeDollars(target)} · $kept',
+      icon: Icons.waterfall_chart,
+      label: label,
+      number: formatWholeDollars(left.abs()),
+      words: left >= 0 ? 'free to choose' : 'over your target',
+      color: left >= 0 ? null : palette.bad,
+      parts: [
+        (spent / target, left >= 0 ? colors.primary : palette.bad),
+        // Planned, not paid yet
+        (
+          (plan.total - spent) / target,
+          colors.primary.withValues(alpha: 0.35),
+        ),
+      ],
+      notes: [
+        '${formatWholeDollars(spent)} spent of ${formatWholeDollars(target)}',
+        flow.net >= 0
+            ? '${formatWholeDollars(flow.net)} kept so far'
+            : '${formatWholeDollars(-flow.net)} more went out so far',
+      ],
       action: 'See where it went',
       onTap: onMonth,
-      line: joined ? _StoryLine.solid : _StoryLine.none,
     );
   }
 
-  /// FREEDOM: next month, with the tool to plan it.
-  Widget _coming(
-    BuildContext context,
-    PlannedMonth plan, {
-    required bool joined,
-  }) {
+  /// Next month: what's free to choose, and the tool to plan it.
+  Widget _coming(BuildContext context, PlannedMonth plan) {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final name = DateFormat('MMMM').format(plan.month);
-    final left = plan.left;
-    final target = plan.target ?? 0;
-    final keep = plan.keep >= 0
-        ? "You'd keep ${formatWholeDollars(plan.keep)}"
-        : "You'd use ${formatWholeDollars(-plan.keep)} of your savings";
+    final target = plan.target;
+    final keeps = plan.keep >= 0;
     final items = switch (plan.items) {
       0 => 'nothing planned yet',
       1 => '1 item planned',
       final n => '$n items planned',
     };
+    if (target == null || target <= 0) {
+      return _StoryStep(
+        icon: Icons.edit_calendar_outlined,
+        label: name,
+        number: formatWholeDollars(plan.keep.abs()),
+        words: keeps ? "you'd keep" : "you'd take from savings",
+        color: keeps ? null : palette.bad,
+        notes: [
+          '${items[0].toUpperCase()}${items.substring(1)}',
+          "Set a target to see what's free to choose",
+        ],
+        action: 'Plan $name',
+        highlighted: true,
+        onTap: onPlan,
+      );
+    }
+    final left = target - plan.total;
     return _StoryStep(
       icon: Icons.edit_calendar_outlined,
-      title: 'Freedom',
-      when: "$name's plan",
-      value: left == null
-          ? keep
-          : left >= 0
-          ? '${formatWholeDollars(left)} left to choose'
-          : '${formatWholeDollars(-left)} over',
-      color: left != null && left < 0 ? palette.bad : null,
+      label: name,
+      number: formatWholeDollars(left.abs()),
+      words: left >= 0 ? 'free to choose' : 'over your target',
+      color: left >= 0 ? null : palette.bad,
       parts: [
-        if (target > 0) ...[
-          (plan.everyday / target, palette.flowDeduction),
-          ((plan.total - plan.everyday) / target, colors.primary),
-        ],
+        (plan.everyday / target, palette.flowDeduction),
+        (
+          (plan.total - plan.everyday) / target,
+          left >= 0 ? colors.primary : palette.bad,
+        ),
       ],
-      note: left == null
-          ? '${items[0].toUpperCase()}${items.substring(1)} · no target yet'
-          : 'of ${formatWholeDollars(target)} · $items · $keep',
+      notes: [
+        'of ${formatWholeDollars(target)} · $items',
+        keeps
+            ? "You'd keep ${formatWholeDollars(plan.keep)}"
+            : "You'd take ${formatWholeDollars(-plan.keep)} from savings",
+      ],
       action: 'Plan $name',
-      filled: true, // The tool, in plain sight
+      highlighted: true,
       onTap: onPlan,
-      line: joined ? _StoryLine.dashed : _StoryLine.none,
     );
   }
 
-  /// PROGRESS: the next goal on the path, and what next month adds to it.
-  Widget _goal(BuildContext context, MoneyPath path, PlannedMonth coming) {
+  /// The next goal on the path, and what next month adds to it.
+  Widget _goal(BuildContext context, PlannedMonth coming) {
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final next = path.next;
     if (next == null || next.amount <= 0) {
       return _StoryStep(
         icon: Icons.flag_outlined,
-        title: 'Progress',
-        when: 'Next goal',
-        value: next?.name ?? 'All reached',
-        note: switch (next?.state) {
-          null => null,
-          StopState.unknown => 'To confirm on your path',
-          _ => 'Not there yet',
-        },
+        label: 'Next goal',
+        words: next?.name ?? 'All reached',
+        notes: [
+          if (next != null)
+            next.state == StopState.unknown
+                ? 'To confirm on your path'
+                : 'Not there yet',
+        ],
         action: next == null ? 'Choose your next goal' : 'See your path',
         onTap: () => onGoal(next?.name),
       );
@@ -960,70 +986,102 @@ class StoryStrip extends StatelessWidget {
     final today = path.basis.startBalance;
     final after = today + coming.keep;
     final essentials = path.basis.essentials;
-    final inMonths = next.name.endsWith('-month emergency fund');
-    final name = DateFormat('MMMM').format(coming.month);
+    final inMonths = next.name.endsWith(_fundName);
+    final month = DateFormat('MMMM').format(coming.month);
     String at(double amount) => inMonths
-        ? formatMonthsCovered(math.max(0, amount) / essentials)
+        ? formatMonthsCovered(math.max(0.0, amount) / essentials)
         : formatWholeDollars(amount);
     return _StoryStep(
       icon: Icons.flag_outlined,
-      title: 'Progress',
-      when: 'Next goal',
-      value: inMonths
-          ? '${at(today)} of ${(next.amount / essentials).round()} months'
-          : '${at(today)} of ${at(next.amount)}',
+      label: 'Next goal · ${inMonths ? 'Emergency fund' : next.name}',
+      number: at(today),
+      words: inMonths
+          ? 'of ${(next.amount / essentials).round()} months'
+          : 'of ${at(next.amount)}',
       parts: [
         (math.min(today, after) / next.amount, colors.primary),
         if (after > today)
           (coming.keep / next.amount, colors.primary.withValues(alpha: 0.35)),
       ],
-      note: [
-        inMonths ? 'Emergency fund' : next.name,
-        after >= next.amount ? 'reached with $name' : '${at(after)} after $name',
-      ].join(' · '),
+      notes: [
+        after >= next.amount ? 'Reached with $month' : '${at(after)} after $month',
+      ],
       action: 'See your path',
       onTap: () => onGoal(next.name),
     );
   }
 }
 
-/// How a step leads to the next: solid = it happened, dashed = it's planned.
-enum _StoryLine { none, solid, dashed }
+const _storyGap = 33.0; // [LAYOUT] As wide as the money split's dividers
 
-/// One step of the story: its icon on the line, one number, a slim bar, and
-/// where it leads.
+/// From one step to the next: a small arrow between the columns.
+class _StoryArrow extends StatelessWidget {
+  const _StoryArrow();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    return SizedBox(
+      width: _storyGap,
+      child: Center(
+        child: Container(
+          width: 24,
+          height: 24,
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerLowest,
+            shape: BoxShape.circle,
+            border: Border.all(color: colors.outlineVariant),
+          ),
+          child: Icon(
+            Icons.chevron_right_rounded,
+            size: 16,
+            color: colors.primary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One step of the story: what it is, one number, a slim bar, what's behind
+/// the number, and the one way in. [highlighted] is the step to act on.
 class _StoryStep extends StatelessWidget {
   const _StoryStep({
     required this.icon,
-    required this.title,
-    required this.when,
-    required this.value,
+    required this.label,
+    required this.words,
     required this.action,
     required this.onTap,
+    this.number,
     this.color,
     this.parts = const [],
-    this.note,
-    this.filled = false,
-    this.line = _StoryLine.none,
+    this.notes = const [],
+    this.highlighted = false,
   });
 
-  final IconData icon;
-  final String title; // "Control"
-  final String when; // "December so far"
-  final String value; // The one number
+  final IconData icon; // Of the screen it leads to
+  final String label; // "December so far"
+  final String? number; // "$275", large
+  final String words; // "kept", beside it
   final Color? color; // Of the number, when it has a meaning
   final List<(double share, Color color)> parts; // Of the bar, 0–1
-  final String? note;
+  final List<String> notes; // A line each
   final String action;
-  final bool filled; // The step with a tool to use
+  final bool highlighted;
   final VoidCallback onTap;
-  final _StoryLine line;
+
+  // [LAYOUT] The tint goes past the column, so its text stays lined up. It
+  // stops at the arrow's middle
+  static const _bleed = 16.0;
+  static const _actionHeight = 36.0;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final muted = textTheme.bodySmall?.copyWith(
+      color: highlighted ? colors.onSecondaryContainer : colors.onSurfaceVariant,
+    );
 
     // The bar's parts, in thousandths, never past the end
     var room = 1000;
@@ -1034,152 +1092,122 @@ class _StoryStep extends StatelessWidget {
       room -= flex;
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // THE LINE through the steps
-        Row(
-          children: [
-            CircleAvatar(
-              radius: 14,
-              backgroundColor: filled
-                  ? colors.primary
-                  : colors.secondaryContainer,
-              foregroundColor: filled
-                  ? colors.onPrimary
-                  : colors.onSecondaryContainer,
-              child: Icon(icon, size: 16),
-            ),
-            if (line != _StoryLine.none)
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 16, color: colors.primary),
+              const SizedBox(width: 6),
               Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: CustomPaint(
-                    size: const Size(double.infinity, 2),
-                    painter: _StoryLinePainter(
-                      color: colors.primary,
-                      dashed: line == _StoryLine.dashed,
+                child: Text(
+                  label,
+                  style: muted,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text.rich(
+            TextSpan(
+              children: [
+                if (number case final number?)
+                  TextSpan(
+                    text: '$number ',
+                    style: textTheme.headlineMedium?.copyWith(
+                      color: color,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
+                  ),
+                TextSpan(
+                  text: words,
+                  style: number == null
+                      ? textTheme.titleLarge
+                      : textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w400,
+                        ),
+                ),
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 8),
+          if (slices.isNotEmpty) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: SizedBox(
+                height: 6,
+                child: ColoredBox(
+                  color: highlighted
+                      ? colors.surfaceContainerLowest
+                      : colors.surfaceContainerHighest,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (flex, color) in slices)
+                        Expanded(flex: flex, child: ColoredBox(color: color)),
+                      if (room > 0) Spacer(flex: room),
+                    ],
                   ),
                 ),
               ),
+            ),
+            const SizedBox(height: 8),
           ],
-        ),
-        const SizedBox(height: 10),
-        Padding(
-          padding: const EdgeInsets.only(right: 24),
-          child: InkWell(
-            onTap: onTap,
-            canRequestFocus: false, // The button below is the keyboard's
-            excludeFromSemantics: true,
-            borderRadius: BorderRadius.circular(8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: title,
-                        style: textTheme.titleSmall?.copyWith(
-                          color: colors.primary,
-                          fontWeight: FontWeight.w700,
+          for (final note in notes) Text(note, style: muted),
+          const SizedBox(height: 10),
+          // [LAYOUT] At the bottom, so the three actions line up
+          Expanded(
+            child: Align(
+              alignment: Alignment.bottomLeft,
+              child: SizedBox(
+                height: _actionHeight,
+                child: highlighted
+                    ? FilledButton(onPressed: onTap, child: Text(action))
+                    : TextButton.icon(
+                        onPressed: onTap,
+                        iconAlignment: IconAlignment.end,
+                        icon: const Icon(Icons.chevron_right_rounded, size: 18),
+                        label: Text(action),
+                        style: TextButton.styleFrom(
+                          // [LAYOUT] Starts where the text above does
+                          padding: const EdgeInsets.only(right: 8),
                         ),
                       ),
-                      TextSpan(text: '  $when', style: muted),
-                    ],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: textTheme.titleLarge?.copyWith(
-                    color: color,
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 8),
-                if (slices.isNotEmpty) ...[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: SizedBox(
-                      height: 6,
-                      child: ColoredBox(
-                        color: colors.surfaceContainerHighest,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final (flex, color) in slices)
-                              Expanded(
-                                flex: flex,
-                                child: ColoredBox(color: color),
-                              ),
-                            if (room > 0) Spacer(flex: room),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                ] else
-                  const SizedBox(height: 12), // [LAYOUT] The bar's place
-                if (note case final note?) Text(note, style: muted),
-              ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!highlighted) return content;
+    return Stack(
+      fit: StackFit.passthrough,
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: -_bleed,
+          right: -_bleed,
+          top: 0,
+          bottom: 0,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              // [STYLING] The tint that makes the eye stop here
+              color: colors.secondaryContainer.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(12),
             ),
           ),
         ),
-        const SizedBox(height: 8),
-        if (filled)
-          FilledButton(onPressed: onTap, child: Text(action))
-        else
-          TextButton.icon(
-            onPressed: onTap,
-            iconAlignment: IconAlignment.end,
-            icon: const Icon(Icons.chevron_right_rounded, size: 18),
-            label: Text(action),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.only(right: 8), // [LAYOUT] In line
-            ),
-          ),
+        content,
       ],
     );
   }
-}
-
-/// The line between two steps.
-class _StoryLinePainter extends CustomPainter {
-  const _StoryLinePainter({required this.color, required this.dashed});
-
-  final Color color;
-  final bool dashed;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color.withValues(alpha: dashed ? 0.5 : 1)
-      ..strokeWidth = 2;
-    final y = size.height / 2;
-    if (!dashed) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
-      return;
-    }
-    for (var x = 0.0; x < size.width; x += 8) {
-      canvas.drawLine(
-        Offset(x, y),
-        Offset(math.min(x + 4, size.width), y),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_StoryLinePainter old) =>
-      color != old.color || dashed != old.dashed;
 }
 
 /// The main Dashboard, from overview to detail:

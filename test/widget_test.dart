@@ -405,15 +405,25 @@ void main() {
   ) async {
     await pumpApp(tester);
     await tester.pumpAndSettle();
-    for (final word in ['Control', 'Freedom', 'Progress']) {
+    for (final words in ['November so far', 'Next goal']) {
       expect(
         find.descendant(
           of: find.byType(StoryStrip),
-          matching: find.textContaining(word),
+          matching: find.textContaining(words),
         ),
-        findsOneWidget,
+        findsWidgets,
       );
     }
+    // Its columns are the ones of the split below
+    final plan = find.widgetWithText(FilledButton, 'Plan December');
+    final locked = find.descendant(
+      of: find.byType(MoneySplit),
+      matching: find.byIcon(Icons.lock_outline),
+    );
+    expect(
+      tester.getTopLeft(plan).dx,
+      closeTo(tester.getTopLeft(locked).dx, 1),
+    );
 
     // This month
     await tester.tap(find.text('See where it went'));
@@ -2073,11 +2083,17 @@ void main() {
         amount: 12800,
       ),
     );
-    const goal = 'your 3-month emergency fund';
-    expect(story(1700, 10900), 'January takes you within \$200 of $goal');
-    expect(story(1700, 11500), 'January gets you to $goal');
-    expect(story(500, 5000), 'January takes you \$500 closer to $goal');
-    expect(story(-300, 11000), 'January takes you \$300 further from $goal');
+    const toGo = 'to go for your emergency fund';
+    expect(story(1700, 10900), 'After January, only \$200 $toGo');
+    expect(
+      story(1700, 11500),
+      'January gets you to your 3-month emergency fund',
+    );
+    expect(story(500, 5000), 'After January, \$7,300 $toGo');
+    expect(
+      story(-300, 11000),
+      'January uses \$300 of your savings: \$2,100 $toGo',
+    );
     expect(
       storyHeadline(month: 'January', keep: 1, today: 1, next: null),
       'Every goal on your path is reached',
