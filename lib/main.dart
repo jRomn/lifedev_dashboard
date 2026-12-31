@@ -6437,12 +6437,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                     Positioned(
                       right: 0,
                       child: Text(
-                        // While planning, what's left has a job
-                        '${left < 0
-                            ? 'Over'
-                            : underWay
-                            ? 'Left'
-                            : 'Room for surprises'} '
+                        '${left >= 0 ? 'Left' : 'Over'} '
                         '${formatWholeDollars(left.abs())}',
                         style: strong?.copyWith(
                           color: left >= 0 ? palette.good : palette.bad,
@@ -6565,7 +6560,6 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final keep = widget.netChange;
     final essentials = widget.takeHome - total - keep;
-    final room = (widget.target ?? 0) - total;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: colors.surfaceContainerHighest.withValues(alpha: 0.5),
@@ -6580,13 +6574,6 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
             StatementRow(label: 'Discretionary', amount: total, sign: '−'),
             const Divider(height: 8),
             StatementRow(label: "You'd keep", amount: keep, bold: true),
-            // Surprises happen: what's left when they take all the room
-            if (room > 0)
-              StatementRow(
-                label: 'If surprises use all your room',
-                amount: (keep - room).abs(),
-                sign: keep < room ? '−' : '',
-              ),
           ],
         ),
       ),

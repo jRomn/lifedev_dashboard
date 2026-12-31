@@ -2962,7 +2962,7 @@ void main() {
     // The bar's parts, named under it
     expect(find.text(r'Everyday $710'), findsOneWidget);
     expect(find.text(r'Your items $293'), findsOneWidget);
-    expect(find.text(r'Room for surprises $997'), findsOneWidget);
+    expect(find.text(r'Left $997'), findsOneWidget);
     expect(
       find.byTooltip(r'Purchases under $50, without $30.00 in your items'),
       findsOneWidget,
@@ -2975,7 +2975,6 @@ void main() {
     expect(find.text(r'$6,893.52'), findsOneWidget);
     expect(find.text(r'−$4,603.40'), findsOneWidget); // Essentials
     expect(find.text(r'−$1,002.95'), findsOneWidget); // Discretionary
-    expect(find.text(r'$290.12'), findsOneWidget); // With the room used up
     await tester.tap(find.byKey(const ValueKey('keep')));
     await tester.pumpAndSettle();
 
