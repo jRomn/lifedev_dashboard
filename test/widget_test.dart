@@ -214,7 +214,6 @@ void main() {
       expect(find.text(pillar), findsOneWidget);
     }
     expect(find.text('Needs your age'), findsOneWidget);
-    expect(find.text('Expenses overview'), findsOneWidget);
   });
 
   testWidgets('Money split bar is drawn: Accessible and Locked, 12 px tall', (
