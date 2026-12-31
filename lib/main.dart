@@ -9033,10 +9033,16 @@ class FlowCallout extends StatelessWidget {
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-            child: Text(
-              text,
-              maxLines: 1,
-              style: textTheme.labelMedium?.copyWith(color: onColor),
+            // [LAYOUT] In a narrow window it gets smaller: never without its
+            // amount
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                text,
+                maxLines: 1,
+                softWrap: false,
+                style: textTheme.labelMedium?.copyWith(color: onColor),
+              ),
             ),
           ),
         ),
