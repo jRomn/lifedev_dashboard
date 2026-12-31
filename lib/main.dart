@@ -243,12 +243,47 @@ IconData categoryIcon(String category) => switch (category) {
   _ => Icons.category_outlined,
 };
 
+/// The icon for a category inside another: a cup for "Coffee Shops". The
+/// top-level one's when there's nothing closer.
+IconData spendIcon(String name, String group) {
+  final words = name.toLowerCase();
+  const icons = {
+    'coffee': Icons.coffee_outlined,
+    'breakfast': Icons.breakfast_dining_outlined,
+    'lunch': Icons.lunch_dining_outlined,
+    'dinner': Icons.dinner_dining_outlined,
+    'grocer': Icons.local_grocery_store_outlined,
+    'parking': Icons.local_parking_outlined,
+    'ride': Icons.local_taxi_outlined,
+    'fuel': Icons.local_gas_station_outlined,
+    'gas': Icons.local_gas_station_outlined,
+    'household': Icons.cleaning_services_outlined,
+    'interest': Icons.percent_outlined,
+    'alcohol': Icons.local_bar_outlined,
+    'snack': Icons.cookie_outlined,
+    'hair': Icons.content_cut_outlined,
+    'repair': Icons.build_outlined,
+    'transit': Icons.directions_transit_outlined,
+  };
+  for (final e in icons.entries) {
+    if (words.contains(e.key)) return e.value;
+  }
+  return categoryIcon(group);
+}
+
 /// A dollar amount with cents: 12000 → "$12,000.00".
 String formatDollars(double amount) {
   return NumberFormat.simpleCurrency(
     locale: 'en_US',
     decimalDigits: 2,
   ).format(amount);
+}
+
+/// The part of a month up to a day: "Nov 1–10". All of it is just "Nov".
+String formatDays(DateTime month, {int? through}) {
+  final last = DateTime(month.year, month.month + 1, 0).day;
+  return '${DateFormat('MMM').format(month)}'
+      '${through == null || through >= last ? '' : ' 1–$through'}';
 }
 
 /// A balance with its sign: "−$608.84", and a plain "$0.00" for nothing.
@@ -1577,12 +1612,17 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   // [STATE] The estimate's months, and the last month closed
   Map<String, double> _numbers = const {};
   final _planCard = GlobalKey(); // Planned spending, to scroll to it
+  String? _toPlan; // The category to plan, only while the plan opens
 
   DateTime get _thisMonth => widget.data.thisMonth;
 
-  /// Opens a month, down to its Planned spending.
-  void _plan(DateTime month) {
-    setState(() => _month = month); // [STATE]
+  /// Opens a month, down to its Planned spending. With a [category], ready
+  /// to plan it.
+  void _plan(DateTime month, {String? category}) {
+    setState(() {
+      _month = month;
+      _toPlan = category;
+    }); // [STATE]
     _showPlan();
   }
 
@@ -1603,12 +1643,16 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
 
   /// Scrolls to Planned spending, once it's drawn.
   void _showPlan() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final ready = _toPlan != null;
+    _toPlan = null; // The card has it by now
     final card = _planCard.currentContext;
     if (!mounted || card == null) return;
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     Scrollable.ensureVisible(
       card,
-      alignment: 0.1, // [LAYOUT] Near the top, with some air
+      // [LAYOUT] Near the top, with some air. With a category to plan, near
+      // the bottom, where its form is
+      alignment: ready ? 0.9 : 0.1,
       duration: Duration(milliseconds: reduce ? 0 : 450),
       curve: Curves.easeOutCubic,
     );
@@ -1728,6 +1772,15 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     final lastMonth = DateTime(thisMonth.year, thisMonth.month - 1);
     final closed = isMonthClosed(_numbers, lastMonth);
 
+    // WHAT CHANGED since the month before, once both have purchases
+    final changes = month == null || plan == null || ahead
+        ? null
+        : monthChanges(
+            plan.detail,
+            data.months[DateTime(month.year, month.month - 1)],
+            throughDay: current ? data.updatedOn.day : null,
+          );
+
     // The months on each side, newest first
     final at = month == null ? -1 : keys.indexOf(month);
     final older = at >= 0 && at + 1 < keys.length ? keys[at + 1] : null;
@@ -1830,6 +1883,28 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                     projected: ahead,
                   ),
                 ),
+                // BIGGEST CHANGES: what's behind the month's spending
+                if (changes != null) ...[
+                  const SizedBox(height: 24),
+                  AppCard(
+                    child: BiggestChanges(
+                      key: ValueKey(month),
+                      changes: changes,
+                      month: month,
+                      asOf: current ? data.updatedOn : null,
+                      planMonth: toPlan,
+                      // An old month is a record: nothing to plan from it
+                      onPlan: month.isBefore(lastMonth) || month == toPlan
+                          ? null
+                          : (category) => _plan(toPlan, category: category),
+                      planned: (category) => plannedFor(
+                        _expenses,
+                        category,
+                        toPlan,
+                      ),
+                    ),
+                  ),
+                ],
                 // PLANNED SPENDING: to plan a month, follow it, and close it
                 if (month.isBefore(thisMonth) && plan.hasPlan) ...[
                   const SizedBox(height: 24),
@@ -1870,6 +1945,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       ]),
                       onMove: _postpone,
                       onOpenTarget: widget.onOpenTarget,
+                      planCategory: _toPlan,
                     ),
                   ),
                 ],
@@ -5951,7 +6027,10 @@ class PlannedSpendingCard extends StatefulWidget {
     required this.onOpenTarget,
     this.target,
     this.actual,
+    this.planCategory,
   });
+
+  final String? planCategory; // Opens ready to plan this category
 
   final DateTime month; // Its 1st day
   final List<PlannedExpense> expenses; // This month's, in priority order
@@ -5973,6 +6052,7 @@ class PlannedSpendingCard extends StatefulWidget {
 
 class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
   bool _adding = false; // [STATE] The empty form is open
+  String? _category; // [STATE] What the empty form starts with
   PlannedExpense? _editing; // [STATE] The expense being edited
   bool _everyday = false; // [STATE] Everyday's total is being edited
   // [STATE] Everyday is open, by category: from the start when the month is
@@ -5982,8 +6062,24 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
   bool _how = false; // [STATE] How "You'd keep" is worked out is showing
   PlannedExpense? _hot; // [STATE] The row under the pointer
 
+  @override
+  void initState() {
+    super.initState();
+    final category = widget.planCategory;
+    if (category == null) return;
+    // Already in everyday spending: its amount changes there. Otherwise
+    // it's a new expense.
+    if (widget.estimate.spends.any((s) => s.path.join(' > ') == category)) {
+      _categories = true;
+    } else {
+      _adding = true;
+      _category = category;
+    }
+  }
+
   void _close() => setState(() {
     _adding = false;
+    _category = null;
     _editing = null;
     _everyday = false;
     _hot = null;
@@ -6309,6 +6405,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
         if (_adding)
           _ExpenseForm(
             month: widget.month,
+            category: _category,
             categories: widget.categories,
             onCancel: _close,
             onSave: (e) => _replace(null, e),
@@ -6319,6 +6416,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
             child: TextButton.icon(
               onPressed: () => setState(() {
                 _adding = true;
+                _category = null;
                 _editing = null;
                 _everyday = false;
               }), // [STATE]
@@ -7060,6 +7158,7 @@ class _ExpenseForm extends StatefulWidget {
   const _ExpenseForm({
     super.key,
     this.expense,
+    this.category,
     required this.month,
     required this.categories,
     required this.onCancel,
@@ -7068,6 +7167,7 @@ class _ExpenseForm extends StatefulWidget {
   });
 
   final PlannedExpense? expense; // Null = a new one
+  final String? category; // What a new one starts with
   final DateTime month;
   final List<String> categories;
   final VoidCallback onCancel;
@@ -7083,7 +7183,7 @@ class _ExpenseFormState extends State<_ExpenseForm> {
   late final _amount = TextEditingController(
     text: widget.expense?.amount.toStringAsFixed(2),
   );
-  late String _category = widget.expense?.category ?? '';
+  late String _category = widget.expense?.category ?? widget.category ?? '';
   late bool _must = widget.expense?.must ?? false; // [STATE]
   String? _nameError, _categoryError, _amountError; // [STATE]
 
@@ -7656,7 +7756,6 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
     );
     final lowest = widget.detail.lowestDay;
     final before = DateTime(widget.month.year, widget.month.month - 1);
-    final name = DateFormat('MMM').format(before);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -7694,10 +7793,7 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
             TextSpan(
               style: muted,
               children: [
-                TextSpan(
-                  text:
-                      'vs. $name${asOf == null ? '' : ' 1–${asOf.day}'}',
-                ),
+                TextSpan(text: 'vs. ${formatDays(before, through: asOf?.day)}'),
                 for (final c in flow.changes) ...[
                   TextSpan(text: '  ·  ${c.name} '),
                   TextSpan(
@@ -7747,6 +7843,592 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
         onPressed: () => setState(() => _picked = null), // [STATE]
       ),
     );
+  }
+}
+
+/// What moved the month's discretionary spending since the month before, one
+/// line per category on a shared dollar scale: a ring where it was, and its
+/// icon where it is now. A click tells the why, and takes it to the plan.
+class BiggestChanges extends StatefulWidget {
+  const BiggestChanges({
+    super.key,
+    required this.changes,
+    required this.month,
+    required this.planMonth,
+    required this.planned,
+    this.asOf,
+    this.onPlan,
+  });
+
+  final MonthChanges changes;
+  final DateTime month; // Its 1st day
+  final DateTime? asOf; // Given = the month is still under way
+  final DateTime planMonth; // The next one to plan
+  final double? Function(String category) planned; // Already in that plan
+  final ValueChanged<String>? onPlan; // Null = nothing to plan from here
+
+  @override
+  State<BiggestChanges> createState() => _BiggestChangesState();
+}
+
+class _BiggestChangesState extends State<BiggestChanges> {
+  // [LAYOUT] The names, the amounts, and the icon at the end of each line
+  static const _nameWidth = 188.0, _amountWidth = 104.0, _mark = 28.0;
+  static const _rowHeight = 48.0;
+
+  String? _picked; // [STATE] The category clicked; null = the month
+  bool _all = false; // [STATE] Every purchase of it is showing
+  bool _more = false; // [STATE] Past the biggest ones
+
+  void _pick(String? name) => setState(() {
+    _picked = name;
+    _all = false;
+  }); // [STATE]
+
+  static String _signed(double v) =>
+      '${v < 0 ? '−' : '+'}${formatDollars(v.abs())}';
+
+  /// Less spent is good news and more isn't. Extra principal is neither: it
+  /// pays down a loan.
+  static Color _tone(BuildContext context, CategoryChange c) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    return c.category == null
+        ? Theme.of(context).colorScheme.onSurfaceVariant
+        : c.change > 0
+        ? palette.bad
+        : palette.good;
+  }
+
+  /// Round steps for the scale: four or five of them reach [most].
+  static double _stepFor(double most) {
+    for (final step in const [10.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0]) {
+      if (most <= step * 5) return step;
+    }
+    return (most / 5 / 1000).ceil() * 1000.0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final changes = widget.changes;
+    final shown = _more ? changes.notable : changes.biggest;
+    final hidden = changes.notable.length - changes.biggest.length;
+    final rest = changes.restOf(shown);
+    final before = DateTime(widget.month.year, widget.month.month - 1);
+    final then = formatDays(before, through: widget.asOf?.day);
+    final now = formatDays(widget.month, through: widget.asOf?.day);
+    final selected = shown.where((c) => c.name == _picked).firstOrNull;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const CardTitle('Biggest changes'),
+        const SizedBox(height: 8),
+        if (shown.isEmpty)
+          Text(
+            'Your spending is about the same as in $then',
+            style: textTheme.bodyMedium,
+          )
+        else ...[
+          // THE ANSWER: the month, or the category clicked
+          if (selected == null)
+            _month(context, then)
+          else
+            _category(context, selected, then),
+          const SizedBox(height: 20),
+
+          // WHAT THE MARKS MEAN
+          Wrap(
+            spacing: 16,
+            runSpacing: 4,
+            children: [
+              for (final (icon, label) in [
+                (Icons.circle_outlined, then),
+                (Icons.circle, now),
+              ])
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 10, color: colors.onSurfaceVariant),
+                    const SizedBox(width: 6),
+                    Text(label, style: textTheme.labelSmall),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _chart(context, shown, selected, then, now),
+          // THE OTHERS: what they add up to, and the way to see them
+          if (rest.abs() >= 1 || hidden > 0) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: rest.abs() < 1
+                      ? const SizedBox()
+                      : Text(
+                          'Everything else: ${formatDollars(rest.abs())} '
+                          '${rest > 0 ? 'more' : 'less'}',
+                          style: muted,
+                        ),
+                ),
+                if (hidden > 0)
+                  TextButton(
+                    style: _small,
+                    onPressed: () => setState(() => _more = !_more), // [STATE]
+                    child: Text(_more ? 'Show less' : 'Show $hidden more'),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  /// A headline with its action, a line under it, then its numbers.
+  Widget _answer(
+    BuildContext context, {
+    required String headline,
+    required InlineSpan note,
+    required List<(String, String)> facts,
+    List<Widget> actions = const [],
+  }) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // [LAYOUT] As tall with a button as without: the chart stays put
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 32),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  headline,
+                  style: textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              ...actions,
+            ],
+          ),
+        ),
+        Text.rich(note, style: muted),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 40,
+          runSpacing: 8,
+          children: [
+            for (final (label, value) in facts)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: muted,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    value,
+                    style: textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// THE MONTH: the change as a whole, and its two sides
+  Widget _month(BuildContext context, String then) {
+    final changes = widget.changes;
+    final total = changes.total;
+    return _answer(
+      context,
+      headline: total.abs() < 1
+          ? 'You spent the same, on different things'
+          : 'You spent ${formatDollars(total.abs())} '
+                '${total > 0 ? 'more' : 'less'}',
+      note: TextSpan(text: 'on discretionary expenses than in $then'),
+      facts: [
+        ('Went up', formatDollars(changes.wentUp)),
+        ('Went down', formatDollars(changes.wentDown)),
+      ],
+    );
+  }
+
+  /// ONE CATEGORY: how much, why, and its purchases
+  Widget _category(BuildContext context, CategoryChange c, String then) {
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    // With nothing this month, the ones it had before
+    final list = c.purchases.isEmpty ? c.earlier : c.purchases;
+    const most = 3;
+    final day = DateFormat('MMM d');
+    String money(double v) => formatBalance(v);
+    String average(double total, int times) =>
+        times == 0 ? '—' : formatDollars(total / times);
+    final category = c.category;
+    final onPlan = widget.onPlan;
+    final planned = category == null ? null : widget.planned(category);
+    final planMonth = DateFormat('MMMM').format(widget.planMonth);
+
+    return _answer(
+      context,
+      headline: '${c.name} · ${money(c.now)}',
+      note: TextSpan(
+        children: [
+          TextSpan(
+            text:
+                '${formatDollars(c.change.abs())} '
+                '${c.change > 0 ? 'more' : 'less'}',
+            style: TextStyle(
+              color: _tone(context, c),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          TextSpan(
+            text:
+                ' than in $then'
+                '${c.reason == null ? '' : ', mostly from ${c.reason}'}',
+          ),
+        ],
+      ),
+      facts: [
+        if (category != null) ...[
+          ('Purchases', '${c.times} · ${c.timesBefore} in $then'),
+          if (c.times > 0 && c.timesBefore > 0)
+            (
+              'Average',
+              '${average(c.now + c.returned, c.times)} · '
+                  '${average(c.before + _returnedBefore(c), c.timesBefore)} '
+                  'in $then',
+            ),
+          if (c.returned > 0) ('Returned', formatDollars(c.returned)),
+        ],
+        for (final p in _all ? list : list.take(most))
+          (
+            p.label.isEmpty
+                ? day.format(p.date)
+                : '${day.format(p.date)} · ${_short(p.label)}',
+            money(p.amount),
+          ),
+      ],
+      actions: [
+        if (list.length > most)
+          TextButton(
+            style: _small,
+            onPressed: () => setState(() => _all = !_all), // [STATE]
+            child: Text(_all ? 'Top $most' : 'All ${list.length}'),
+          ),
+        if (category != null && onPlan != null) ...[
+          const SizedBox(width: 8),
+          // Already planned: say it, and go there
+          if (planned != null)
+            TextButton.icon(
+              style: _small,
+              onPressed: () => onPlan(category),
+              icon: Icon(
+                Icons.event_available_outlined,
+                size: 18,
+                color: colors.primary,
+              ),
+              label: Text(
+                "${formatWholeDollars(planned)} in $planMonth's plan",
+              ),
+            )
+          else
+            FilledButton.tonalIcon(
+              style: _small,
+              onPressed: () => onPlan(category),
+              icon: const Icon(Icons.edit_calendar_outlined, size: 18),
+              label: Text('Plan it for $planMonth'),
+            ),
+        ],
+        const SizedBox(width: 4),
+        IconButton(
+          tooltip: 'Back to all changes',
+          iconSize: 18,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+          style: IconButton.styleFrom(
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          icon: const Icon(Icons.close_rounded),
+          onPressed: () => _pick(null),
+        ),
+      ],
+    );
+  }
+
+  // [STYLING] Buttons as tall as the headline's row
+  static const _small = ButtonStyle(
+    minimumSize: WidgetStatePropertyAll(Size(0, 32)),
+    maximumSize: WidgetStatePropertyAll(Size(double.infinity, 32)),
+    padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  );
+
+  static double _returnedBefore(CategoryChange c) =>
+      c.earlier.fold(0.0, (sum, p) => sum + math.max(0, -p.amount));
+
+  /// A description that fits over its amount.
+  static String _short(String label) =>
+      label.length <= 24 ? label : '${label.substring(0, 23).trimRight()}…';
+
+  /// THE CHART: every line on the same scale, with its dollars below
+  Widget _chart(
+    BuildContext context,
+    List<CategoryChange> shown,
+    CategoryChange? selected,
+    String then,
+    String now,
+  ) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant);
+    final most = shown.fold(
+      0.0,
+      (m, c) => math.max(m, math.max(c.now, c.before)),
+    );
+    final step = _stepFor(most);
+    final steps = math.max(1, (most / step).ceil());
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // [LAYOUT] The scale starts and ends half an icon in, so a mark at
+        // either end stays clear of the names and the amounts
+        final track = math.max(
+          _mark * 2,
+          constraints.maxWidth - _nameWidth - _amountWidth - 24,
+        );
+        final length = track - _mark;
+        double at(double amount) =>
+            _mark / 2 + (amount / (step * steps)).clamp(0.0, 1.0) * length;
+
+        // Each icon travels once from where it was to where it is
+        return TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: 1),
+          duration: Duration(milliseconds: reduce ? 0 : 700),
+          curve: Curves.easeOutCubic,
+          builder: (context, t, _) => Stack(
+            children: [
+              // THE SCALE
+              for (var i = 0; i <= steps; i++) ...[
+                Positioned(
+                  left: _nameWidth + at(step * i) - 0.5,
+                  top: 0,
+                  bottom: 20,
+                  width: 1,
+                  child: ColoredBox(
+                    color: i == 0
+                        ? colors.outlineVariant
+                        : colors.surfaceContainerHigh,
+                  ),
+                ),
+                Positioned(
+                  left: _nameWidth + at(step * i) - 30,
+                  bottom: 0,
+                  width: 60,
+                  child: Text(
+                    formatShortDollars(step * i),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    style: muted,
+                  ),
+                ),
+              ],
+              Padding(
+                padding: const EdgeInsets.only(bottom: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final c in shown)
+                      _row(
+                        context,
+                        c,
+                        from: at(c.before),
+                        to: at(c.before + (c.now - c.before) * t),
+                        track: track,
+                        dim: selected != null && !identical(c, selected),
+                        then: then,
+                        now: now,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _row(
+    BuildContext context,
+    CategoryChange c, {
+    required double from,
+    required double to,
+    required double track,
+    required bool dim,
+    required String then,
+    required String now,
+  }) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final tone = _tone(context, c);
+    const middle = _rowHeight / 2;
+    const tabular = [FontFeature.tabularFigures()];
+
+    return Tooltip(
+      message:
+          '$then: ${formatBalance(c.before)}\n$now: ${formatBalance(c.now)}',
+      child: Material(
+        type: MaterialType.transparency, // [LAYOUT] The ripple stays visible
+        child: InkWell(
+          // The same line again: back to the month
+          onTap: () => _pick(c.name == _picked ? null : c.name),
+          borderRadius: BorderRadius.circular(8),
+          child: Opacity(
+            opacity: dim ? 0.35 : 1, // [STYLING] The others step back
+            child: SizedBox(
+              height: _rowHeight,
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: _nameWidth,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            c.name,
+                            style: textTheme.titleSmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            _times(c),
+                            style: muted,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: track,
+                    child: Stack(
+                      children: [
+                        // The distance between them is the change
+                        Positioned(
+                          left: math.min(from, to),
+                          top: middle - 2,
+                          width: (to - from).abs(),
+                          height: 4,
+                          child: ColoredBox(color: tone),
+                        ),
+                        Positioned(
+                          left: from - 6,
+                          top: middle - 6,
+                          child: Container(
+                            width: 12,
+                            height: 12,
+                            decoration: BoxDecoration(
+                              color: colors.surfaceContainerLowest, // The card's
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: colors.onSurfaceVariant,
+                                width: 2,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: to - _mark / 2,
+                          top: middle - _mark / 2,
+                          child: Container(
+                            width: _mark,
+                            height: _mark,
+                            decoration: BoxDecoration(
+                              color: tone,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              c.category == null
+                                  ? categoryIcon(c.group)
+                                  : spendIcon(c.name, c.group),
+                              size: 16,
+                              color: colors.surfaceContainerLowest,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Spacer(),
+                  SizedBox(
+                    width: _amountWidth,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          formatBalance(c.now),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.titleSmall?.copyWith(
+                            fontFeatures: tabular,
+                          ),
+                        ),
+                        Text(
+                          _signed(c.change),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: tone,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: tabular,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// How often, now and before: "22 purchases, 24 before".
+  static String _times(CategoryChange c) {
+    if (c.category == null) return 'Paid to your loan';
+    if (c.times == 0) return 'None, ${c.timesBefore} before';
+    final now = '${c.times} purchase${c.times == 1 ? '' : 's'}';
+    return c.timesBefore == 0
+        ? '$now, new this month'
+        : '$now, ${c.timesBefore} before';
   }
 }
 
@@ -11502,8 +12184,7 @@ class PaceChart extends StatelessWidget {
 // SECTION 3: THIS MONTH
 // ============================================================
 
-/// One month selector controlling both cards: Spending plan and
-/// Expenses overview always show the same month.
+/// The month's spending plan, with its own month selector.
 class ThisMonthSection extends StatefulWidget {
   const ThisMonthSection({
     super.key,
@@ -11541,8 +12222,6 @@ class _ThisMonthSectionState extends State<ThisMonthSection> {
     final older = index < keys.length - 1 ? keys[index + 1] : null;
     final inProgress =
         month == DateTime(widget.updatedOn.year, widget.updatedOn.month);
-    // Last month, for the comparison
-    final previous = widget.months[DateTime(month.year, month.month - 1)];
 
     return Column(
       crossAxisAlignment:
@@ -11590,28 +12269,7 @@ class _ThisMonthSectionState extends State<ThisMonthSection> {
             ),
           ),
         const SizedBox(height: 12),
-        IntrinsicHeight(
-          // [LAYOUT] Both cards get the same height
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: AppCard(child: SpendingPlanView(detail: detail)),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: AppCard(
-                  child: ExpensesOverview(
-                    detail: detail,
-                    month: month,
-                    previous: previous,
-                    asOf: inProgress ? widget.updatedOn : null,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+        AppCard(child: SpendingPlanView(detail: detail)),
       ],
     );
   }
@@ -11669,9 +12327,13 @@ class SpendingPlanView extends StatelessWidget {
         ),
         const SizedBox(height: 16),
 
-        // RING with what's left in the center
+        // [LAYOUT] The ring, and its parts beside it
         Center(
-          child: SizedBox(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+        // RING with what's left in the center
+          SizedBox(
             width: 160,
             height: 160,
             child: Stack(
@@ -11707,10 +12369,15 @@ class SpendingPlanView extends StatelessWidget {
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 16),
+        const SizedBox(width: 48),
 
         // BREAKDOWN: also serves as the legend
+        Flexible(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
         _row(textTheme, firstName, firstAmount, firstColor),
         _row(textTheme, secondName, secondAmount, secondColor),
         if (transfers != 0)
@@ -11726,6 +12393,13 @@ class SpendingPlanView extends StatelessWidget {
           over ? 'Over budget' : 'Left to spend',
           left.abs(),
           over ? palette.deficit : palette.available,
+        ),
+              ],
+            ),
+          ),
+        ),
+            ],
+          ),
         ),
       ],
     );
@@ -11759,415 +12433,3 @@ class SpendingPlanView extends StatelessWidget {
     );
   }
 }
-
-/// Where the month's money went, answer first: the total and how it compares
-/// with last month (the same days, while the month is under way), then the
-/// categories, largest first. Click one to open it: category → subcategory
-/// → purchases. Pills filter essential or discretionary spending.
-class ExpensesOverview extends StatefulWidget {
-  const ExpensesOverview({
-    super.key,
-    required this.detail,
-    required this.month,
-    this.previous,
-    this.asOf,
-  });
-
-  final MonthDetail detail;
-  final DateTime month; // The month shown
-  final MonthDetail? previous; // Last month, to compare
-  final DateTime? asOf; // Set while the month is under way: the newest record
-
-  @override
-  State<ExpensesOverview> createState() => _ExpensesOverviewState();
-}
-
-class _ExpensesOverviewState extends State<ExpensesOverview> {
-  static const _shownFirst = 5; // Categories before "more"
-
-  bool? _essential; // [STATE] The filter: null = all
-  bool _showAll = false; // [STATE] Every category, or the first five
-  final _open = <String>{}; // [STATE] Opened rows: "Food", "Food > Lunch"
-
-  void _toggle(String key) => setState(() {
-    if (!_open.remove(key)) _open.add(key); // [STATE]
-  });
-
-  /// "$1,234.50", with a real minus sign for a refund.
-  static String _money(double v) =>
-      '${v < 0 ? '−' : ''}${formatDollars(v.abs())}';
-
-  /// "+$47" or "−$27": a change in whole dollars.
-  static String _change(double v) {
-    final whole = NumberFormat.simpleCurrency(
-      locale: 'en_US',
-      decimalDigits: 0,
-    ).format(v.abs());
-    return '${v < 0 ? '−' : '+'}$whole';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppColors.of(context); // [STYLING] Colors by meaning
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-    final colors = Theme.of(context).colorScheme; // [STYLING]
-    const tabular = [FontFeature.tabularFigures()];
-    final muted = textTheme.bodySmall?.copyWith(
-      color: colors.onSurfaceVariant,
-      fontFeatures: tabular,
-    );
-
-    final detail = widget.detail;
-    final canFilter = detail.purchases.isNotEmpty && detail.hasEssentials;
-    final breakdown = spendingBreakdown(
-      detail,
-      before: widget.previous,
-      throughDay: widget.asOf?.day,
-      essential: canFilter ? _essential : null,
-    );
-    final groups = breakdown.groups;
-    final difference = breakdown.difference;
-
-    // What it's compared with: "Nov 1–23", or "November" for a full month
-    final last = DateTime(widget.month.year, widget.month.month - 1);
-    final lastDay = DateTime(last.year, last.month + 1, 0).day;
-    final compared = widget.asOf == null
-        ? DateFormat('MMMM').format(last)
-        : '${DateFormat('MMM').format(last)} 1–${math.min(widget.asOf!.day, lastDay)}';
-
-    // [STYLING] Red and green only for a change that matters: $50 or more
-    Color changeColor(double v) => v.abs() < 50
-        ? colors.onSurfaceVariant
-        : v > 0
-        ? palette.bad
-        : palette.good;
-
-    final largest = groups.isEmpty ? 0.0 : groups.first.amount;
-    final shown = _showAll ? groups : groups.take(_shownFirst).toList();
-    final rest = groups.skip(shown.length).toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const CardTitle('Expenses overview'),
-        const SizedBox(height: 8),
-
-        // THE ANSWER: the total, and what changed
-        Text(
-          _money(breakdown.total),
-          style: textTheme.headlineMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-            fontFeatures: tabular,
-          ),
-        ),
-        if (difference != null)
-          Text.rich(
-            TextSpan(
-              style: muted,
-              children: [
-                TextSpan(
-                  text:
-                      '${_change(difference.abs()).substring(1)} '
-                      '${difference >= 0 ? 'more' : 'less'}',
-                  style: TextStyle(
-                    color: changeColor(difference),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                TextSpan(text: ' than $compared'),
-                if (breakdown.driver case final driver?)
-                  TextSpan(text: ' · mostly $driver'),
-              ],
-            ),
-          )
-        else
-          Text(
-            widget.asOf == null ? 'Spent this month' : 'Spent so far this month',
-            style: muted,
-          ),
-
-        // THE FILTER
-        if (canFilter) ...[
-          const SizedBox(height: 12),
-          Wrap(
-            key: const ValueKey('expense-filter'),
-            spacing: 4,
-            children: [
-              for (final (value, label) in const [
-                (null, 'All'),
-                (true, 'Essential'),
-                (false, 'Discretionary'),
-              ])
-                ChoiceChip(
-                  label: Text(label),
-                  selected: value == _essential,
-                  onSelected: (_) =>
-                      setState(() => _essential = value), // [STATE]
-                  showCheckmark: false,
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  labelStyle: textTheme.labelMedium,
-                  side: BorderSide.none,
-                  shape: const StadiumBorder(),
-                ),
-            ],
-          ),
-        ],
-        const SizedBox(height: 12),
-
-        // THE CATEGORIES, largest first
-        if (groups.isEmpty)
-          Text('No expenses this month', style: textTheme.bodyMedium),
-        for (final group in shown) ...[
-          const Divider(height: 1),
-          _row(
-            context,
-            open: group.items.isEmpty ? null : _open.contains(group.name),
-            onTap: () => _toggle(group.name),
-            icon: categoryIcon(group.name),
-            name: group.name,
-            share: largest <= 0
-                ? 0
-                : (group.amount / largest).clamp(0.0, 1.0).toDouble(),
-            amount: _money(group.amount),
-            change: group.difference == null ? '' : _change(group.difference!),
-            changeColor: changeColor(group.difference ?? 0),
-          ),
-          if (_open.contains(group.name)) _detail(context, group, muted),
-        ],
-        if (rest.isNotEmpty || (_showAll && groups.length > _shownFirst)) ...[
-          const Divider(height: 1),
-          InkWell(
-            onTap: () => setState(() => _showAll = !_showAll), // [STATE]
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Row(
-                children: [
-                  const SizedBox(width: 32),
-                  Expanded(
-                    child: Text(
-                      _showAll ? 'Show less' : '${rest.length} more',
-                      style: muted,
-                    ),
-                  ),
-                  if (!_showAll)
-                    Text(
-                      _money(rest.fold(0.0, (sum, g) => sum + g.amount)),
-                      style: muted,
-                    ),
-                  const SizedBox(width: 8),
-                  Icon(
-                    _showAll ? Icons.expand_less : Icons.expand_more,
-                    size: 18,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  /// One category: icon, name over a thin bar, amount, change, arrow.
-  Widget _row(
-    BuildContext context, {
-    required bool? open, // Null when there's nothing to open
-    required VoidCallback onTap,
-    required IconData icon,
-    required String name,
-    required double share, // Of the largest category
-    required String amount,
-    required String change,
-    required Color changeColor,
-  }) {
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-    final colors = Theme.of(context).colorScheme; // [STYLING]
-    const tabular = [FontFeature.tabularFigures()];
-    return InkWell(
-      onTap: open == null ? null : onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9),
-        child: Row(
-          children: [
-            Icon(icon, size: 20, color: colors.onSurfaceVariant),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name,
-                    style: textTheme.bodyMedium?.copyWith(
-                      fontWeight: open == true ? FontWeight.w600 : null,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 5),
-                  // Its size against the largest category
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(2),
-                    child: SizedBox(
-                      height: 4,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (share > 0)
-                            Expanded(
-                              flex: math.max(1, (share * 1000).round()),
-                              child: ColoredBox(color: colors.primary),
-                            ),
-                          if (share < 1)
-                            Expanded(
-                              flex: math.max(1, ((1 - share) * 1000).round()),
-                              child: ColoredBox(
-                                color: colors.surfaceContainerHigh,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            SizedBox(
-              width: 80,
-              child: Text(
-                amount,
-                textAlign: TextAlign.right,
-                maxLines: 1,
-                softWrap: false,
-                style: textTheme.titleSmall?.copyWith(fontFeatures: tabular),
-              ),
-            ),
-            const SizedBox(width: 8),
-            SizedBox(
-              width: 56,
-              child: Text(
-                change,
-                textAlign: TextAlign.right,
-                maxLines: 1,
-                softWrap: false,
-                style: textTheme.bodySmall?.copyWith(
-                  color: changeColor,
-                  fontFeatures: tabular,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            SizedBox(
-              width: 18,
-              child: open == null
-                  ? null
-                  : Icon(
-                      open ? Icons.expand_more : Icons.chevron_right,
-                      size: 18,
-                      color: colors.onSurfaceVariant,
-                    ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// An opened category: its subcategories, each opening to its purchases.
-  /// A category with no subcategories shows its purchases right away.
-  Widget _detail(BuildContext context, SpendGroup group, TextStyle? muted) {
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-    final colors = Theme.of(context).colorScheme; // [STYLING]
-    final dayFormat = DateFormat('MMM d');
-
-    Widget line(String label, double amount, {TextStyle? style}) => Row(
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: style,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Text(
-          _money(amount),
-          style: style?.copyWith(
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-      ],
-    );
-    List<Widget> purchases(SpendItem item, double indent) => [
-      for (final p in item.purchases)
-        Padding(
-          padding: EdgeInsets.fromLTRB(indent, 3, 0, 3),
-          child: line(
-            '${dayFormat.format(p.date)} · ${p.label}',
-            p.amount,
-            style: muted,
-          ),
-        ),
-    ];
-
-    final single =
-        group.items.length == 1 && group.items.single.name == group.name;
-    return Container(
-      margin: const EdgeInsets.only(left: 32, bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow, // [STYLING] A quiet panel
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (single)
-            ...purchases(group.items.single, 0)
-          else
-            for (final item in group.items)
-              ...() {
-                final key = '${group.name} > ${item.name}';
-                final open = _open.contains(key);
-                return [
-                  // [LAYOUT] Its own Material: the ripple shows on the panel
-                  Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      onTap: () => _toggle(key),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 5),
-                        child: Row(
-                          children: [
-                            Icon(
-                              open ? Icons.expand_more : Icons.chevron_right,
-                              size: 16,
-                              color: colors.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: line(
-                                item.name,
-                                item.amount,
-                                style: textTheme.bodyMedium?.copyWith(
-                                  fontWeight: open ? FontWeight.w600 : null,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (open) ...purchases(item, 22),
-                ];
-              }(),
-        ],
-      ),
-    );
-  }
-}
-

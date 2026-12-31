@@ -137,131 +137,165 @@ class Purchase {
   final bool essential;
 }
 
-/// One subcategory of a [SpendGroup], with its purchases, largest first.
-class SpendItem {
-  const SpendItem(this.name, this.amount, this.purchases);
-
-  final String name; // "Tops"
-  final double amount;
-  final List<Purchase> purchases;
-}
-
-/// One category of the month's spending, with its subcategories.
-class SpendGroup {
-  const SpendGroup(this.name, this.amount, {this.difference, this.items = const []});
-
-  final String name; // "Clothing"
-  final double amount;
-  final double? difference; // Against last month; null when not compared
-  final List<SpendItem> items; // Largest first; empty when only totals exist
-}
-
-/// A month's spending by category, compared with the month before.
-class SpendingBreakdown {
-  const SpendingBreakdown({
-    required this.groups,
-    required this.total,
-    this.difference,
-    this.driver,
+/// How one category's discretionary spending moved since the month before.
+class CategoryChange {
+  const CategoryChange({
+    required this.name,
+    required this.group,
+    required this.purchases,
+    required this.earlier,
+    this.category,
   });
 
-  final List<SpendGroup> groups; // Largest first
-  final double total;
-  final double? difference; // Against last month
-  final String? driver; // The category behind half or more of the difference
+  final String name; // "Clothing", or "Lunch"
+  final String group; // Its top-level category: "Food"
+  final List<Purchase> purchases; // This month's, largest first
+  final List<Purchase> earlier; // The month before's, largest first
+
+  /// The category to plan it with, as in the Sheet. Null for extra
+  /// principal, which isn't a purchase.
+  final String? category;
+
+  static double _sum(List<Purchase> list) =>
+      list.fold(0.0, (sum, p) => sum + p.amount);
+
+  double get now => _sum(purchases);
+  double get before => _sum(earlier);
+  double get change => now - before;
+
+  /// How many times, without returns.
+  int get times => purchases.where((p) => p.amount > 0).length;
+  int get timesBefore => earlier.where((p) => p.amount > 0).length;
+
+  /// What came back this month.
+  double get returned =>
+      purchases.fold(0.0, (sum, p) => sum + math.max(0, -p.amount));
+
+  /// What explains most of the change: how many purchases, or their size.
+  String? get reason {
+    if (category == null || times == 0 || timesBefore == 0) return null;
+    final byCount = (times - timesBefore) * before / timesBefore;
+    if (byCount * change > 0 && byCount.abs() >= change.abs() / 2) {
+      return times > timesBefore ? 'more purchases' : 'fewer purchases';
+    }
+    return change > 0 ? 'larger purchases' : 'smaller purchases';
+  }
 }
 
-/// Groups [month]'s spending by category, largest first. Loans are a
-/// category too (payment and extra principal), so the totals match the
-/// essential and discretionary totals everywhere else in the app.
-///
-/// [before] is last month: while the month is under way, only its days up to
-/// [throughDay] count, so the comparison is fair. [essential] keeps only
-/// essential (true) or discretionary (false) spending; null keeps all.
-SpendingBreakdown spendingBreakdown(
-  MonthDetail month, {
-  MonthDetail? before,
-  int? throughDay,
-  bool? essential,
-}) {
-  List<Purchase> kept(MonthDetail m, {int? through}) => [
-    for (final p in m.purchases)
-      if ((essential == null || p.essential == essential) &&
-          (through == null || p.date.day <= through))
-        p,
+/// What moved the month's discretionary spending, against the month before.
+class MonthChanges {
+  const MonthChanges(this.all);
+
+  /// Every category that moved, the biggest change first.
+  final List<CategoryChange> all;
+
+  static const _worthShowing = 20.0; // Less than this isn't news
+  static const _most = 6;
+
+  List<CategoryChange> get notable => [
+    for (final c in all)
+      if (c.change.abs() >= _worthShowing) c,
   ];
-  Map<String, double> totals(MonthDetail m, {int? through}) {
-    final result = <String, double>{};
-    if (m.purchases.isEmpty) {
-      // Only category totals are known
-      for (final c in m.allExpenses) {
-        result[c.name] = (result[c.name] ?? 0) + c.amount;
-      }
-    } else {
-      for (final p in kept(m, through: through)) {
-        result[p.path.first] = (result[p.path.first] ?? 0) + p.amount;
-      }
-    }
-    return result;
+
+  /// The first ones to show.
+  List<CategoryChange> get biggest => notable.take(_most).toList();
+
+  List<CategoryChange> get _up => [
+    for (final c in all)
+      if (c.change > 0) c,
+  ];
+
+  double get total => all.fold(0.0, (sum, c) => sum + c.change);
+  double get wentUp => _up.fold(0.0, (sum, c) => sum + c.change);
+  double get wentDown => wentUp - total;
+
+  /// What the categories not [shown] add up to.
+  double restOf(List<CategoryChange> shown) =>
+      total - shown.fold(0.0, (sum, c) => sum + c.change);
+}
+
+/// Compares [month]'s discretionary spending with the month [before], by
+/// category. While the month is under way, only the days up to [throughDay]
+/// count. Null when either month has no dated purchases.
+///
+/// A category made of small, frequent purchases (Food) splits into what's
+/// inside it (Lunch, Coffee): they often move in opposite directions, and
+/// the total would hide it.
+MonthChanges? monthChanges(
+  MonthDetail month,
+  MonthDetail? before, {
+  int? throughDay,
+}) {
+  if (before == null || month.purchases.isEmpty || before.purchases.isEmpty) {
+    return null;
+  }
+  final now = [
+    for (final p in month.purchases)
+      if (!p.essential) p,
+  ];
+  final then = [
+    for (final p in before.purchases)
+      if (!p.essential && (throughDay == null || p.date.day <= throughDay)) p,
+  ];
+
+  final paid = <String, List<double>>{}; // Group → what each purchase cost
+  for (final p in [...now, ...then]) {
+    if (p.amount > 0) (paid[p.path.first] ??= []).add(p.amount);
+  }
+  bool splits(String group) {
+    final amounts = paid[group] ?? const [];
+    return amounts.isNotEmpty &&
+        amounts.fold(0.0, (sum, v) => sum + v) / amounts.length < everydayLimit;
   }
 
-  final now = totals(month);
-  // Totals alone can't be cut at a day: no comparison then
-  final comparable =
-      before != null &&
-      before.purchases.isEmpty == month.purchases.isEmpty &&
-      (throughDay == null || before.purchases.isNotEmpty);
-  final then = comparable ? totals(before, through: throughDay) : null;
+  String keyOf(Purchase p) => switch (p.path.first) {
+    // Loans: extra principal, whichever loan it went to
+    'Loans' => 'Loans > ${p.path.last}',
+    final group => splits(group) ? p.path.join(' > ') : group,
+  };
+  final keys = {for (final p in now) keyOf(p), for (final p in then) keyOf(p)};
+  final lastNames = [for (final k in keys) k.split(' > ').last];
 
-  List<SpendItem> itemsOf(String group) {
-    final byItem = <String, List<Purchase>>{};
-    for (final p in kept(month)) {
-      if (p.path.first != group) continue;
-      final name = p.path.length > 1 ? p.path.skip(1).join(' › ') : group;
-      (byItem[name] ??= []).add(p);
-    }
-    return [
-      for (final e in byItem.entries)
-        SpendItem(
-          e.key,
-          e.value.fold(0.0, (sum, p) => sum + p.amount),
-          e.value..sort((a, b) => b.amount.compareTo(a.amount)),
-        ),
-    ]..sort((a, b) => b.amount.compareTo(a.amount));
-  }
+  List<Purchase> of(List<Purchase> list, String key) => [
+    for (final p in list)
+      if (keyOf(p) == key) p,
+  ]..sort((a, b) => b.amount.compareTo(a.amount));
 
-  final groups = [
-    for (final e in now.entries)
-      SpendGroup(
-        e.key,
-        e.value,
-        difference: then == null ? null : e.value - (then[e.key] ?? 0),
-        items: itemsOf(e.key),
+  final changes = <CategoryChange>[];
+  for (final key in keys) {
+    final parts = key.split(' > ');
+    final last = parts.last;
+    // "Other" says nothing by itself, and a name can't be used twice
+    final clear =
+        last != 'Other' && lastNames.where((n) => n == last).length == 1;
+    final purchases = of(now, key);
+    final earlier = of(then, key);
+    // With only one category inside, that's the one to plan
+    final inside = {
+      for (final p in [...purchases, ...earlier]) p.path.join(' > '),
+    };
+    changes.add(
+      CategoryChange(
+        name: clear || parts.length == 1 ? last : '${parts.first} · $last',
+        group: parts.first,
+        category: parts.first == 'Loans'
+            ? null
+            : inside.length == 1
+            ? inside.single
+            : key,
+        purchases: purchases,
+        earlier: earlier,
       ),
-  ]..sort((a, b) {
-      final byAmount = b.amount.compareTo(a.amount);
-      return byAmount != 0 ? byAmount : a.name.compareTo(b.name);
-    });
-  double sum(Map<String, double> m) => m.values.fold(0.0, (a, b) => a + b);
-  final total = sum(now);
-  if (then == null) return SpendingBreakdown(groups: groups, total: total);
-
-  // The driver: the category that moved most in the total's direction
-  final difference = total - sum(then);
-  String? driver;
-  var most = 0.0;
-  for (final name in {...now.keys, ...then.keys}) {
-    final moved = (now[name] ?? 0) - (then[name] ?? 0);
-    if (moved.sign == difference.sign && moved.abs() > most) {
-      most = moved.abs();
-      driver = name;
-    }
+    );
   }
-  return SpendingBreakdown(
-    groups: groups,
-    total: total,
-    difference: difference,
-    driver: most > 0 && most >= difference.abs() / 2 ? driver : null,
+  return MonthChanges(
+    [
+      for (final c in changes)
+        if (c.change.abs() >= 0.005) c,
+    ]..sort((a, b) {
+        final bySize = b.change.abs().compareTo(a.change.abs());
+        return bySize != 0 ? bySize : a.name.compareTo(b.name);
+      }),
   );
 }
 
@@ -2079,6 +2113,23 @@ class PlannedExpense {
     must: must ?? this.must,
     on: on ?? this.on,
   );
+}
+
+/// What [month]'s plan has for [category] and what's inside it. Null when
+/// it isn't in the plan.
+double? plannedFor(
+  List<PlannedExpense> expenses,
+  String category,
+  DateTime month,
+) {
+  final found = [
+    for (final e in expenses)
+      if (e.month == month &&
+          e.on &&
+          (e.category == category || e.category.startsWith('$category > ')))
+        e.amount,
+  ];
+  return found.isEmpty ? null : found.reduce((a, b) => a + b);
 }
 
 /// Discretionary purchases below this are everyday spending: coffee, lunch,

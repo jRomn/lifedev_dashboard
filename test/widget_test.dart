@@ -179,6 +179,7 @@ void main() {
     // Savings rate: the Cash flow card and its vital sign
     expect(find.text('Savings rate'), findsNWidgets(2));
     expect(find.text('Spending plan'), findsOneWidget);
+    expect(find.text('Expenses overview'), findsNothing); // Now in Cash Flow
 
     // Health badge: small, under "Where I stand", above the net worth card
     expect(find.text('Financial health'), findsOneWidget);
@@ -1162,16 +1163,15 @@ void main() {
     expect(find.text('No earlier data to compare'), findsNothing);
   });
 
-  testWidgets('One month selector changes both cards in This month', (
+  testWidgets('The month selector changes the spending plan', (
     tester,
   ) async {
     await pumpApp(tester);
 
     await pickMonth(tester, formatMonthLabel(DateTime(2026, 10)));
 
-    // October's sample spending: Spent $1,786.65; all expenses $4,802.40.
+    // October's sample spending
     expect(find.text('\$1,786.65'), findsOneWidget);
-    expect(find.text('\$4,802.40'), findsOneWidget);
   });
 
   testWidgets('Statement groups essentials, then discretionary income', (
@@ -1285,74 +1285,162 @@ void main() {
     bought(11, 28, ['Clothing', 'Tops'], 900), // After the 10th
   ]);
 
-  test('Where it goes: categories, the fair comparison, the filter', () {
-    final all = spendingBreakdown(
-      december,
-      before: novemberBefore,
-      throughDay: 10,
-    );
-    expect(all.groups.map((g) => g.name), ['Housing', 'Loans', 'Clothing']);
-    expect(all.total, 3910); // 2,440 + 930 + 540
-    expect(all.difference, 440); // November 1–10 only: 3,470
-    expect(all.driver, 'Clothing');
-    final clothing = all.groups.last;
-    expect(clothing.difference, 440);
-    expect(clothing.items.map((i) => (i.name, i.amount)), [
-      ('Tops', 340.0),
-      ('Footwear', 200.0),
+  test('Biggest changes: a fair comparison, by category', () {
+    // Through the 10th: November's 28th doesn't count yet. Extra principal
+    // didn't change, and the essentials stay out.
+    final soFar = monthChanges(december, novemberBefore, throughDay: 10)!;
+    final clothing = soFar.all.single;
+    expect(clothing.name, 'Clothing'); // Large purchases: one category
+    expect(clothing.category, 'Clothing');
+    expect((clothing.now, clothing.before, clothing.change), (540, 100, 440));
+    expect((clothing.times, clothing.timesBefore), (3, 1)); // Not the refund
+    expect(clothing.returned, 40);
+    expect(clothing.reason, 'larger purchases');
+    expect(clothing.purchases.first.amount, 240); // The largest first
+
+    // The whole month, and nothing to compare with
+    expect(monthChanges(december, novemberBefore)!.total, -460);
+    expect(monthChanges(december, null), isNull);
+
+    // Small purchases: what's inside Food, each its own way
+    List<Purchase> times(int month, String name, int count, double amount) => [
+      for (var day = 1; day <= count; day++)
+        bought(month, day, ['Food', name], amount),
+    ];
+    final food = monthChanges(
+      monthOf([
+        ...times(12, 'Breakfast', 9, 10),
+        ...times(12, 'Lunch', 2, 16),
+        ...times(12, 'Coffee', 4, 6),
+        ...times(12, 'Snacks', 1, 5),
+      ]),
+      monthOf([
+        ...times(11, 'Lunch', 6, 16),
+        ...times(11, 'Coffee', 8, 6),
+      ]),
+    )!;
+    expect(food.biggest.map((c) => (c.name, c.change)), [
+      ('Breakfast', 90.0),
+      ('Lunch', -64.0),
+      ('Coffee', -24.0),
     ]);
-    expect(clothing.items.first.purchases.map((p) => p.amount), [200, 140]);
-
-    // A full month compares with all of the month before
-    expect(spendingBreakdown(december, before: novemberBefore).difference, -460);
-
-    // The filters add up to the same totals as the rest of the app
-    expect(
-      spendingBreakdown(december, essential: true).total,
-      december.essentialTotal,
-    );
-    expect(
-      spendingBreakdown(december, essential: false).total,
-      december.discretionarySpendTotal,
-    );
-    expect(spendingBreakdown(december).difference, isNull); // Nothing to compare
+    expect(food.biggest[1].category, 'Food > Lunch');
+    expect(food.biggest[1].reason, 'fewer purchases');
+    // Up less down is the total, and so is what shows with the rest
+    expect((food.wentUp, food.wentDown, food.total), (95, 88, 7));
+    expect(food.restOf(food.biggest), 5); // The snacks: too small to show
   });
 
-  testWidgets('Expenses overview: opens to subcategories, then purchases', (
-    tester,
-  ) async {
+  testWidgets('Biggest changes: the why, then into the plan', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final plans = MemoryPlanStore();
+    final sample = sampleSnapshot();
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: SingleChildScrollView(
-            child: AppCard(
-              child: ExpensesOverview(
-                detail: december,
-                month: DateTime(2026, 12),
-                previous: novemberBefore,
-                asOf: DateTime(2026, 12, 10),
-              ),
+          body: CashFlowScreen(
+            data: FinanceSnapshot(
+              accounts: sample.accounts,
+              netWorthHistory: const [],
+              days: sample.days,
+              monthlyTotals: sample.monthlyTotals,
+              projectionMonth: sample.projectionMonth,
+              projection: sample.projection,
+              categories: const [
+                'Clothing > Tops',
+                'Food > Breakfast',
+                'Food > Lunch',
+              ],
+              months: {
+                DateTime(2026, 12): monthOf([
+                  bought(12, 4, ['Clothing', 'Tops'], 250),
+                  for (final day in [2, 3, 4])
+                    bought(12, day, ['Food', 'Breakfast'], 12),
+                  bought(12, 5, ['Food', 'Lunch'], 15),
+                ]),
+                DateTime(2026, 11): monthOf([
+                  bought(11, 5, ['Clothing', 'Tops'], 100),
+                  for (final day in [2, 3, 4, 20])
+                    bought(11, day, ['Food', 'Lunch'], 16),
+                ]),
+              },
+              updatedOn: DateTime(2026, 12, 10),
             ),
+            onReload: () {},
+            plans: plans,
+            onOpenTarget: () {},
           ),
         ),
       ),
     );
-    expect(find.text('\$3,910.00'), findsOneWidget);
-    expect(find.textContaining('than Nov 1–10 · mostly Clothing'), findsOneWidget);
-    expect(find.text('Tops'), findsNothing);
+    await tester.pumpAndSettle();
+    Finder inCard(String text) => find.descendant(
+      of: find.byType(BiggestChanges),
+      matching: find.text(text),
+    );
+    Future<void> tap(Finder what) async {
+      await tester.ensureVisible(what);
+      await tester.pumpAndSettle();
+      await tester.tap(what);
+      await tester.pumpAndSettle();
+    }
 
-    await tester.tap(find.text('Clothing')); // Category → subcategories
-    await tester.pumpAndSettle();
-    expect(find.text('Tops'), findsOneWidget);
-    expect(find.text('Dec 4 · Tops 4'), findsNothing);
-    await tester.tap(find.text('Tops')); // Subcategory → purchases
-    await tester.pumpAndSettle();
-    expect(find.text('Dec 4 · Tops 4'), findsOneWidget);
+    // The rest of the screen is still there, and this comes after Money flow
+    expect(find.byType(MoneyFlowCard), findsOneWidget);
+    expect(find.byType(CashFlowStatement), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byType(BiggestChanges)).dy,
+      greaterThan(tester.getBottomLeft(find.byType(MoneyFlowCard)).dy),
+    );
 
-    await tester.tap(find.text('Discretionary')); // The filter
-    await tester.pumpAndSettle();
-    expect(find.text('Housing'), findsNothing);
-    expect(find.text('\$1,005.00'), findsOneWidget); // 465 + 540
+    // The month: 150 + 36 up, 33 down
+    expect(inCard(r'You spent $153.00 more'), findsOneWidget);
+    expect(inCard(r'$186.00'), findsOneWidget);
+    expect(inCard(r'−$33.00'), findsOneWidget);
+    expect(inCard('3 purchases, new this month'), findsOneWidget);
+    expect(inCard('1 purchase, 3 before'), findsOneWidget); // Not the 20th
+
+    // A click tells the why, and the same line again goes back
+    await tap(inCard('Clothing'));
+    expect(inCard(r'Clothing · $250.00'), findsOneWidget);
+    expect(inCard('Dec 4 · Tops 4'), findsOneWidget);
+    await tap(inCard('Clothing'));
+    expect(inCard(r'You spent $153.00 more'), findsOneWidget);
+
+    // Lunch is in everyday spending: its amount changes there
+    await tap(inCard('Lunch'));
+    await tap(inCard('Plan it for January'));
+    expect(find.text('January 2027'), findsOneWidget);
+    expect(find.byKey(const ValueKey('expense-name')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(PlannedSpendingCard),
+        matching: find.text('Lunch'),
+      ),
+      findsOneWidget,
+    );
+
+    // Clothing is a new expense, with its category already in
+    await tap(find.byTooltip('Previous month'));
+    await tap(inCard('Clothing'));
+    await tap(inCard('Plan it for January'));
+    expect(find.text('Clothing > Tops'), findsWidgets);
+    await tester.enterText(find.byKey(const ValueKey('expense-name')), 'Shirt');
+    await tester.enterText(
+      find.byKey(const ValueKey('expense-amount')),
+      '100',
+    );
+    await tap(find.widgetWithText(FilledButton, 'Add'));
+    final saved = (await plans.loadExpenses()).single;
+    expect((saved.name, saved.category), ('Shirt', 'Clothing > Tops'));
+
+    // Back in December, it says it's planned
+    await tap(find.byTooltip('Previous month'));
+    await tap(inCard('Clothing'));
+    expect(inCard(r"$100 in January's plan"), findsOneWidget);
+    expect(inCard('Plan it for January'), findsNothing);
   });
 
   testWidgets('This month: the arrows step between months', (tester) async {
@@ -1365,7 +1453,7 @@ void main() {
 
     await tester.tap(previous);
     await tester.pumpAndSettle();
-    expect(find.text('\$4,802.40'), findsOneWidget); // October's expenses
+    expect(find.text('\$1,786.65'), findsOneWidget); // October's spending
     expect(find.text('As of Nov 27'), findsNothing); // October is complete
 
     await tester.tap(find.byTooltip('Next month'));
@@ -3215,7 +3303,7 @@ void main() {
     expect(november.purchases.length, 5);
     expect(november.purchases.first.label, 'Rent');
     expect(
-      spendingBreakdown(november).total,
+      november.purchases.fold(0.0, (sum, p) => sum + p.amount),
       november.essentialTotal + november.discretionarySpendTotal,
     );
 
