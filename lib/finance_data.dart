@@ -814,14 +814,21 @@ FinanceSnapshot buildSnapshot(
     final spends = <String, CategorySpend>{}; // Path → this month's amount
     final loanPaid = <String, double>{}; // Loan → regular payments
     final loanExtra = <String, double>{}; // Loan → extra principal
-    final otherIncome = <String, double>{}; // "Relocation" → amount in
+    final otherIncome = <CategoryTotal>[]; // Each one, by day and description
+    final moves = <CategoryTotal>[]; // Each transfer, the same way
+    // "Dec 27 · Pay Yourself Back credit": where the money came from or went
+    CategoryTotal entry(Transaction t) => CategoryTotal(
+      '${DateFormat('MMM d').format(t.date)} · '
+      '${t.description.isEmpty ? t.leaf : t.description}',
+      t.amount,
+    );
     final transfers = <String, double>{}; // "Savings" → amount out
     final oneTime = <OneTimePurchase>[]; // Big single purchases
     final purchases = <Purchase>[]; // Every one, for "where it goes"
 
     for (final t in transactions.where((t) => inMonth(t.date))) {
       if (t.type == CategoryType.income) {
-        otherIncome[t.leaf] = (otherIncome[t.leaf] ?? 0) + t.amount;
+        otherIncome.add(entry(t));
         continue;
       }
       if (t.type == CategoryType.transfer) {
@@ -829,6 +836,7 @@ FinanceSnapshot buildSnapshot(
         // balance (to savings, from another bank) show on the statement.
         if (!isInternal(t)) {
           transfers[t.leaf] = (transfers[t.leaf] ?? 0) + t.amount;
+          moves.add(entry(t));
         }
         continue;
       }
@@ -938,7 +946,8 @@ FinanceSnapshot buildSnapshot(
       savingsGoal: savingsGoal,
       categorySpends: inSheetOrder(spends.values),
       loans: loans,
-      otherIncome: totalsOf(otherIncome),
+      otherIncome: otherIncome,
+      transferEntries: moves,
       transfers: totalsOf(transfers),
       oneTimePurchases: oneTime,
       purchases: purchases,

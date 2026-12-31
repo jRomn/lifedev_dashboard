@@ -1,6 +1,6 @@
 import 'dart:ui' show Color, Offset, PointerDeviceKind, Size;
 
-import 'package:fl_chart/fl_chart.dart' show LineChart, LineChartBarData;
+import 'package:fl_chart/fl_chart.dart' show BarChart, LineChart, LineChartBarData;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart' show TextInputAction;
 import 'package:flutter/widgets.dart'
@@ -318,6 +318,85 @@ void main() {
     await tester.tap(back);
     await tester.pumpAndSettle();
     expect(find.textContaining('vs. Sep'), findsOneWidget);
+  });
+
+  testWidgets('Money flow: each part of Expenses opens to its own', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: MoneyFlowCard(
+              month: DateTime(2026, 12),
+              detail: MonthDetail(
+                paychecks: testPaychecks,
+                startingBalance: 1000,
+                fixedExpenses: const [],
+                variableExpenses: const [],
+                otherIncome: const [CategoryTotal('Dec 27 · Card credit', 261)],
+                categorySpends: const [
+                  CategorySpend(['Housing', 'Rent'], 2000, essential: true),
+                  CategorySpend(['Food', 'Groceries'], 400, essential: true),
+                  CategorySpend(['Clothing', 'Tops'], 1500),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The middle of a part of the bar: 0 = discretionary, 1 = essential
+    Future<void> tapPart(int part) async {
+      final chart = find.byType(BarChart);
+      final data = tester.widget<BarChart>(chart).data;
+      final box = tester.getRect(chart);
+      final i = data.barGroups.indexWhere(
+        (g) => g.barRods.first.rodStackItems.isNotEmpty,
+      );
+      final item = data.barGroups[i].barRods.first.rodStackItems[part];
+      final middle = (item.fromY + item.toY) / 2;
+      await tester.tapAt(
+        Offset(
+          box.left + box.width / data.barGroups.length * (i + 0.5),
+          // Between the room for the block names and the bars' names
+          box.top +
+              28 +
+              (data.maxY - middle) /
+                  (data.maxY - data.minY) *
+                  (box.height - 68),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await tapPart(1);
+    expect(find.text(r'Essential expenses · $2,400.00'), findsOneWidget);
+    expect(find.text('Rent'), findsOneWidget);
+    expect(find.text('Groceries'), findsOneWidget);
+    expect(find.text('Clothing'), findsNothing); // It isn't essential
+
+    await tapPart(0); // From one part to the other
+    expect(find.text(r'Discretionary expenses · $1,500.00'), findsOneWidget);
+    expect(find.text('Clothing'), findsOneWidget);
+    expect(find.text('Rent'), findsNothing);
+
+    // Its name: the whole bar, in its two parts
+    await tester.tap(find.byKey(const ValueKey('flow-Expenses')));
+    await tester.pumpAndSettle();
+    expect(find.text(r'Expenses · $3,900.00'), findsOneWidget);
+    expect(find.text('Essential'), findsOneWidget);
+
+    // Other income says where it came from
+    await tester.tap(find.byKey(const ValueKey('flow-Other')));
+    await tester.pumpAndSettle();
+    expect(find.text(r'Other income · $261.00'), findsOneWidget);
+    expect(find.text('Dec 27 · Card credit'), findsOneWidget);
   });
 
   testWidgets('Planned spending: next month, added and kept', (tester) async {
@@ -2370,6 +2449,7 @@ void main() {
     for (final step in cashFlowSteps(essentialsMonth())) {
       if (step.parts.isEmpty) continue; // A balance
       expect(sumOf(step.parts), closeTo(step.amount, 0.001));
+      expect(sumOf(step.essentialParts), closeTo(step.essentialPart, 0.001));
     }
   });
 
@@ -3383,6 +3463,8 @@ void main() {
     // money to savings and from another bank are.
     expect(october.spentTotal, 120); // Groceries on the card and in cash
     expect(october.otherIncomeTotal, 500);
+    expect(october.otherIncome.single.name, 'Oct 10 · Cartus');
+    expect(sumOf(october.transferEntries), -100); // The same, one by one
     expect(october.transfers.map((t) => t.name), ['Other accounts', 'Savings']);
     expect(october.transfersTotal, -100); // 250 in, 150 out
 

@@ -443,6 +443,7 @@ class MonthDetail {
     this.loans = const [],
     this.otherIncome = const [],
     this.transfers = const [],
+    this.transferEntries = const [],
     this.oneTimePurchases = const [],
     this.purchases = const [],
     this.lowestDay,
@@ -493,6 +494,10 @@ class MonthDetail {
   /// Money moved to or from accounts outside the available balance, such as
   /// savings or a business. Positive = moved out; negative = moved in.
   final List<CategoryTotal> transfers;
+
+  /// The same transfers one by one, by day and description. Empty when only
+  /// the totals are known.
+  final List<CategoryTotal> transferEntries;
 
   double get categorySpendsTotal =>
       categorySpends.fold(0.0, (sum, s) => sum + s.amount);

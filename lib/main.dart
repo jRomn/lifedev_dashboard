@@ -5854,6 +5854,8 @@ class FlowStep {
     this.kind, {
     this.stage = 0,
     this.essentialPart = 0,
+    this.essentialParts = const [],
+    this.discretionaryParts = const [],
     this.parts = const [],
     this.allRequired = false,
   });
@@ -5861,6 +5863,9 @@ class FlowStep {
   final bool allRequired; // All of it must be paid: gray, like the deductions
 
   final List<CategoryTotal> parts; // What's inside; empty = a balance
+
+  /// For Expenses: what's inside each of the bar's two parts.
+  final List<CategoryTotal> essentialParts, discretionaryParts;
 
   final String label;
   final double amount; // Positive, except a change, which keeps its sign
@@ -5977,6 +5982,24 @@ List<FlowStep> cashFlowSteps(
         FlowKind.outflow,
         stage: 2,
         essentialPart: month.essentialSpendsTotal,
+        essentialParts: [
+          for (final g in groupExpenses([
+            for (final s in month.categorySpends)
+              if (s.essential) s,
+          ]))
+            // "Rent" says more than "Housing" when it's all there is
+            CategoryTotal(
+              g.items.length == 1 ? g.items.single.name : g.name,
+              g.total,
+            ),
+        ],
+        discretionaryParts: [
+          for (final g in groupExpenses([
+            for (final s in month.categorySpends)
+              if (!s.essential) s,
+          ]))
+            CategoryTotal(g.name, g.total),
+        ],
         parts: [
           for (final g in groupExpenses(month.categorySpends))
             CategoryTotal(g.name, g.total),
@@ -5989,7 +6012,9 @@ List<FlowStep> cashFlowSteps(
         month.transfersTotal > 0 ? FlowKind.outflow : FlowKind.inflow,
         stage: 2,
         parts: [
-          for (final t in month.transfers)
+          for (final t in month.transferEntries.isEmpty
+              ? month.transfers
+              : month.transferEntries)
             CategoryTotal(
               t.name,
               month.transfersTotal > 0 ? t.amount : -t.amount,
@@ -7646,6 +7671,13 @@ class MoneyFlowCard extends StatefulWidget {
 
 class _MoneyFlowCardState extends State<MoneyFlowCard> {
   String? _picked; // [STATE] The bar clicked, by name; null = the month
+  // [STATE] The part of Expenses clicked: essential, or not; null = all of it
+  bool? _essential;
+
+  void _pick(String? label, [bool? essential]) => setState(() {
+    _picked = label;
+    _essential = essential;
+  }); // [STATE]
 
   @override
   Widget build(BuildContext context) {
@@ -7678,10 +7710,11 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
           steps: steps,
           projected: widget.projected,
           selected: selected >= 0 ? selected : null,
-          // The same bar again: back to the month
-          onSelect: (i) => setState(
-            () => _picked = i == selected ? null : steps[i].label,
-          ), // [STATE]
+          selectedEssential: _essential,
+          // The same bar, or part, again: back to the month
+          onSelect: (i, essential) => i == selected && essential == _essential
+              ? _pick(null)
+              : _pick(steps[i].label, essential),
         ),
       ],
     );
@@ -7693,6 +7726,8 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
     required String headline,
     required Color color,
     required List<(String, String)> facts,
+    Map<String, String> hints = const {}, // Fact → what it means, on hover
+    String? note, // A line under the numbers
     Widget? trailing,
   }) {
     final textTheme = Theme.of(context).textTheme; // [STYLING]
@@ -7722,22 +7757,37 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
           runSpacing: 8,
           children: [
             for (final (label, value) in facts)
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(label, style: muted),
-                  Text(
-                    value,
-                    style: textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+              Tooltip(
+                message: hints[label] ?? '',
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 300),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        label,
+                        style: muted,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        value,
+                        style: textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
           ],
         ),
+        if (note != null) ...[
+          const SizedBox(height: 8),
+          Text(note, style: muted),
+        ],
       ],
     );
   }
@@ -7780,12 +7830,16 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
             // The month's ends can't hide its tightest day
             if (lowest != null)
               (
-                'Lowest balance',
-                '${lowest.amount < 0 ? '−' : ''}'
-                    '${formatDollars(lowest.amount.abs())}'
-                    ' · ${DateFormat('MMM d').format(lowest.date)}',
+                'The least you had',
+                '${formatBalance(lowest.amount)} '
+                    'on ${DateFormat('MMM d').format(lowest.date)}',
               ),
           ],
+          hints: const {
+            'The least you had':
+                'Your checking and cash, less what you owed on the card,\n'
+                'on the day of the month when it was lowest',
+          },
         ),
         if (flow.changes.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -7818,14 +7872,37 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
   Widget _step(BuildContext context, FlowStep step) {
     final colors = Theme.of(context).colorScheme; // [STYLING]
     const shown = 5;
+    final split = step.essentialPart > 0;
+    final essential = split ? _essential : null;
     final parts = [
-      for (final p in step.parts)
+      for (final p in switch (essential) {
+        true => step.essentialParts,
+        false => step.discretionaryParts,
+        // All of Expenses: its two parts, as in the bar
+        null when split => [
+          CategoryTotal('Essential', step.essentialPart),
+          CategoryTotal('Discretionary', step.amount - step.essentialPart),
+        ],
+        null => step.parts,
+      })
         if (p.amount != 0) p,
     ]..sort((a, b) => b.amount.compareTo(a.amount));
     final rest = parts.skip(shown).toList();
     return _answer(
       context,
-      headline: '${step.label} · ${formatDollars(step.amount)}',
+      headline: switch (essential) {
+        true => 'Essential expenses · ${formatDollars(step.essentialPart)}',
+        false =>
+          'Discretionary expenses · '
+              '${formatDollars(step.amount - step.essentialPart)}',
+        null =>
+          '${step.label == 'Other' ? 'Other income' : step.label} · '
+              '${formatDollars(step.amount)}',
+      },
+      // The statement counts the loan with the expenses: say where it is here
+      note: split && widget.detail.loansTotal > 0
+          ? 'Loans have their own bar'
+          : null,
       color: colors.onSurface,
       facts: [
         for (final p in parts.take(shown)) (p.name, formatDollars(p.amount)),
@@ -7840,7 +7917,7 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
         icon: const Icon(Icons.close_rounded),
-        onPressed: () => setState(() => _picked = null), // [STATE]
+        onPressed: () => _pick(null),
       ),
     );
   }
@@ -8475,6 +8552,7 @@ class WaterfallChart extends StatelessWidget {
     super.key,
     required this.steps,
     this.selected,
+    this.selectedEssential,
     this.onSelect,
     this.projected = false,
   });
@@ -8483,7 +8561,11 @@ class WaterfallChart extends StatelessWidget {
 
   final List<FlowStep> steps;
   final int? selected; // The bar whose parts are showing; the others dim
-  final ValueChanged<int>? onSelect; // A click on a bar or its name
+  // With Expenses selected: its essential part, the other one, or both (null)
+  final bool? selectedEssential;
+  // A click on a bar or its name. In Expenses, also the part clicked: a click
+  // on the name is for both
+  final void Function(int step, bool? essential)? onSelect;
 
   /// "$11.3k", "$925": short enough to sit under a bar.
   static String _short(double value) => formatShortDollars(value);
@@ -8541,16 +8623,20 @@ class WaterfallChart extends StatelessWidget {
       }
     }
 
-    void select(int i) {
-      if (steps[i].parts.isNotEmpty) onSelect?.call(i);
+    void select(int i, [bool? essential]) {
+      if (steps[i].parts.isNotEmpty) onSelect?.call(i, essential);
     }
     // [STYLING] With a bar selected, the others step back
-    Color shade(int i, Color color) =>
-        color.withValues(
-          alpha:
-              (projected ? 0.4 : 1.0) *
-              (selected == null || selected == i ? 1.0 : 0.3),
-        );
+    // [STYLING] So does the other part of Expenses
+    Color shade(int i, Color color, {bool? essential}) {
+      final lit =
+          selected == null ||
+          selected == i &&
+              (essential == null ||
+                  selectedEssential == null ||
+                  essential == selectedEssential);
+      return color.withValues(alpha: (projected ? 0.4 : 1.0) * (lit ? 1 : 0.3));
+    }
 
     // What a bar's share is measured against: gross pay for the deductions,
     // take-home and other income for the spending
@@ -8737,7 +8823,19 @@ class WaterfallChart extends StatelessWidget {
                         // A click shows what's inside the bar, on top
                         touchCallback: (event, response) {
                           final i = response?.spot?.touchedBarGroupIndex;
-                          if (event is FlTapUpEvent && i != null) select(i);
+                          if (event is! FlTapUpEvent || i == null) return;
+                          // The parts, as listed in the bar below: 0 =
+                          // discretionary, 1 = essential
+                          select(
+                            i,
+                            steps[i].essentialPart <= 0
+                                ? null
+                                : switch (response?.spot?.touchedStackItemIndex) {
+                                    0 => false,
+                                    1 => true,
+                                    _ => null,
+                                  },
+                          );
                         },
                         mouseCursorResolver: (event, response) {
                           final i = response?.spot?.touchedBarGroupIndex;
@@ -8818,12 +8916,20 @@ class WaterfallChart extends StatelessWidget {
                                         BarChartRodStackItem(
                                           tos[i],
                                           froms[i] - steps[i].essentialPart,
-                                          shade(i, palette.flowSpending),
+                                          shade(
+                                            i,
+                                            palette.flowSpending,
+                                            essential: false,
+                                          ),
                                         ),
                                         BarChartRodStackItem(
                                           froms[i] - steps[i].essentialPart,
                                           froms[i],
-                                          shade(i, palette.flowDeduction),
+                                          shade(
+                                            i,
+                                            palette.flowDeduction,
+                                            essential: true,
+                                          ),
                                         ),
                                       ]
                                     : const [],
