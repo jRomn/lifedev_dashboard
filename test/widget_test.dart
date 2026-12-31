@@ -2385,6 +2385,50 @@ void main() {
       expect(closing.pending.single.expense!.name, 'Oil change');
     });
 
+    test("a plan doesn't change by itself when its month begins", () {
+      MonthDetail spent(int month, double lunch) => MonthDetail(
+        paychecks: const [],
+        startingBalance: 1000,
+        fixedExpenses: const [],
+        variableExpenses: [CategoryTotal('Food', lunch)],
+        categorySpends: [CategorySpend(const ['Food', 'Lunch'], lunch)],
+        purchases: [
+          Purchase(DateTime(2026, month, 9), const ['Food', 'Lunch'], lunch),
+        ],
+      );
+      FinanceSnapshot on(DateTime day, Map<DateTime, MonthDetail> months) {
+        final sample = sampleSnapshot();
+        return FinanceSnapshot(
+          accounts: sample.accounts,
+          netWorthHistory: const [],
+          days: sample.days,
+          monthlyTotals: sample.monthlyTotals,
+          months: months,
+          projectionMonth: sample.projectionMonth,
+          projection: sample.projection,
+          updatedOn: day,
+        );
+      }
+
+      final november = {DateTime(2026, 11): spent(11, 20)};
+      final december = {DateTime(2026, 12): spent(12, 45), ...november};
+      // Planned on Dec 31, with November
+      final before = PlannedMonth.of(
+        on(DateTime(2026, 12, 31), december),
+        january,
+        basedOn: 1,
+      );
+      expect(before.everydayPlanned, closeTo(20, 0.001));
+      expect(before.estimate.latest!.month, 11);
+      // On Jan 2, still November: December doesn't take its place
+      final after = PlannedMonth.of(
+        on(DateTime(2027, 1, 2), {january: spent(13, 5), ...december}),
+        january,
+        basedOn: 1,
+      );
+      expect(after.everydayPlanned, closeTo(20, 0.001));
+    });
+
     test('planning the next month leaves this one as it was planned', () {
       final february = DateTime(2027, 2);
       var numbers = <String, double>{'everydayBasedOn': 1, 'matchPercent': 4};
@@ -2689,7 +2733,9 @@ void main() {
 
     await show([item('Boots', 204.95), item('Shirt', 88)]);
     expect(find.text(r'$997.05 left'), findsOneWidget);
-    expect(find.text(r'$1,287.17'), findsOneWidget); // You'd keep
+    expect(find.text(r'of your $2,000 target'), findsOneWidget);
+    expect(find.text(r'$1,287.17'), findsOneWidget);
+    expect(find.text("You'd keep for January"), findsOneWidget);
     expect(find.text(r'$1,290.00'), findsOneWidget); // After everyday
     expect(find.text(r'$1,085.05'), findsOneWidget); // After the boots
     expect(find.text(r'$997.05'), findsOneWidget); // After the last

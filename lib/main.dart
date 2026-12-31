@@ -5887,17 +5887,6 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
               FilledButton.tonal(
                 onPressed: widget.onOpenTarget,
                 child: const Text('Set target'),
-              )
-            else
-              TextButton.icon(
-                onPressed: widget.onOpenTarget,
-                iconAlignment: IconAlignment.end,
-                icon: const Icon(Icons.chevron_right_rounded, size: 18),
-                label: Text('Target ${formatWholeDollars(target)}'),
-                // [LAYOUT] Its arrow ends where the bar and the amounts do
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.only(left: 12),
-                ),
               ),
           ],
         ),
@@ -5923,11 +5912,30 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
+                  // A click goes to where the target is set
                   if (target != null)
-                    Text(
-                      'of your ${formatWholeDollars(target)} for '
-                      '${DateFormat('MMMM').format(widget.month)}',
-                      style: muted,
+                    Tooltip(
+                      message: 'Change your target',
+                      child: InkWell(
+                        onTap: widget.onOpenTarget,
+                        borderRadius: BorderRadius.circular(4),
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              const TextSpan(text: 'of your '),
+                              TextSpan(
+                                text: formatWholeDollars(target),
+                                style: TextStyle(
+                                  color: colors.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const TextSpan(text: ' target'),
+                            ],
+                          ),
+                          style: muted,
+                        ),
+                      ),
                     ),
                 ],
               ),
@@ -5955,7 +5963,13 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(underWay ? 'Kept so far' : "You'd keep", style: muted),
+                        Text(
+                          underWay
+                              ? 'Kept so far'
+                              : "You'd keep for "
+                                    '${DateFormat('MMMM').format(widget.month)}',
+                          style: muted,
+                        ),
                         if (!underWay)
                           Icon(
                             _how
@@ -6216,8 +6230,14 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
     );
   }
 
-  static String _basis(int months) =>
-      months == 1 ? 'Last month' : 'Average of $months months';
+  /// The months behind the estimate. A single one goes by its name: "last
+  /// month" could be read as the one under way.
+  String _basis(int months) => months > 1
+      ? 'Average of $months months'
+      : switch (widget.estimate.latest) {
+          final latest? => 'Same as ${DateFormat('MMMM').format(latest)}',
+          null => 'Last month',
+        };
 
   /// One line: icon, name and category, then its flag, what's left to the
   /// target after it, its amount, and its switch. [lit] = an item is about

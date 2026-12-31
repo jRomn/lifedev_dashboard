@@ -2071,8 +2071,10 @@ class EverydayEstimate {
     this.amount = 0,
     this.planned = 0,
     this.spends = const [],
+    this.latest,
   });
 
+  final DateTime? latest; // A day of the newest month behind it
   final double amount;
   final double planned; // Left out: its categories are planned one by one
   final List<CategorySpend> spends; // What [amount] is made of, by category
@@ -2119,6 +2121,7 @@ EverydayEstimate everydaySpending(
   return EverydayEstimate(
     amount: totals.values.fold(0.0, (sum, v) => sum + v),
     planned: planned,
+    latest: recent.firstOrNull?.purchases.first.date,
     spends: [
       for (final e in totals.entries) CategorySpend(e.key.split(' > '), e.value),
     ],
@@ -2644,6 +2647,10 @@ class PlannedMonth {
     final ended = month.isBefore(
       DateTime(data.updatedOn.year, data.updatedOn.month),
     );
+    // A month is planned while the one before is under way. Its estimate
+    // stays on the months that were complete then: a plan doesn't change by
+    // itself when its month begins
+    final planning = DateTime(month.year, month.month - 1);
     final estimate = everydaySpending(
       data,
       months: basedOn,
@@ -2652,7 +2659,9 @@ class PlannedMonth {
         for (final e in mine)
           if (e.on || ended) e.category,
       },
-      before: month,
+      before: completeMonths(data, before: planning).isEmpty
+          ? month
+          : planning,
     );
     final everyday =
         mine.where((e) => e.isEveryday).firstOrNull?.amount ?? estimate.amount;
