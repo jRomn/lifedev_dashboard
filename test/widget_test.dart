@@ -2946,6 +2946,31 @@ void main() {
     expect(parseDate('27.11.2026'), isNull);
   });
 
+  test('An entry dated next month waits for it', () {
+    FinanceSnapshot on(DateTime today) => buildSnapshot({
+      'Categories': tableFrom(
+        'Category,Type\nTransfers > Other accounts,transfer\n',
+      ),
+      'Transactions': tableFrom(
+        'Date,Amount,Category,Description,Account,Tags\n'
+        '2027-01-02,-150,Transfers > Other accounts,From PayPal,,\n',
+      ),
+      'Paychecks': tableFrom(
+        'Pay date,Item,Group,Amount\n2026-12-24,Gross pay,gross,3000\n',
+      ),
+    }, today: today);
+    final january = DateTime(2027);
+
+    final before = on(DateTime(2026, 12, 31));
+    expect(before.months.containsKey(january), isFalse); // Still a forecast
+    expect(before.lastEntry, DateTime(2026, 12, 24));
+    expect(before.notices.where((n) => n.contains('later month')), hasLength(1));
+
+    final after = on(DateTime(2027, 1, 2));
+    expect(after.months.containsKey(january), isTrue);
+    expect(after.notices.where((n) => n.contains('later month')), isEmpty);
+  });
+
   test('Cuts at risk: over, or slipping at this pace', () {
     final january = DateTime(2027);
     MonthDetail spent(double coffee, double lunch, double parking) =>

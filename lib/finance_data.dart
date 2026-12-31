@@ -477,6 +477,28 @@ FinanceSnapshot buildSnapshot(
   };
   final savingsGoal = parseAmount(settings['savings_goal'] ?? '') ?? 500;
 
+  // Entries dated in a later month wait for it: that month is still a
+  // forecast, and one entry can't stand for all of it
+  if (today != null) {
+    final nextMonth = DateTime(today.year, today.month + 1);
+    bool later(DateTime d) => !d.isBefore(nextMonth);
+    final waiting =
+        transactions.where((t) => later(t.date)).length +
+        paychecks.where((p) => later(p.payDate)).length +
+        balances.where((b) => later(b.date)).length;
+    transactions.removeWhere((t) => later(t.date));
+    paychecks.removeWhere((p) => later(p.payDate));
+    balances.removeWhere((b) => later(b.date));
+    if (waiting > 0) {
+      problems.add(
+        waiting == 1
+            ? '1 entry is dated in a later month: it counts from then'
+            : '$waiting entries are dated in a later month: they count '
+                  'from then',
+      );
+    }
+  }
+
   // THE NEWEST DATE: "Updated ..." and the start of the projection
   final allDates = [
     ...transactions.map((t) => t.date),
