@@ -7879,6 +7879,7 @@ class _BiggestChangesState extends State<BiggestChanges> {
   String? _picked; // [STATE] The category clicked; null = the month
   bool _all = false; // [STATE] Every purchase of it is showing
   bool _more = false; // [STATE] Past the biggest ones
+  String? _hot; // [STATE] The line under the pointer
 
   void _pick(String? name) => setState(() {
     _picked = name;
@@ -7978,7 +7979,7 @@ class _BiggestChangesState extends State<BiggestChanges> {
                   TextButton(
                     style: _small,
                     onPressed: () => setState(() => _more = !_more), // [STATE]
-                    child: Text(_more ? 'Show less' : 'Show $hidden more'),
+                    child: Text(_more ? 'Show less' : 'See $hidden others'),
                   ),
               ],
             ),
@@ -8102,17 +8103,20 @@ class _BiggestChangesState extends State<BiggestChanges> {
           TextSpan(
             text:
                 ' than in $then'
-                '${c.reason == null ? '' : ', mostly from ${c.reason}'}',
+                '${c.reason == null ? '' : ', mostly because ${c.reason}'}',
           ),
         ],
       ),
       facts: [
         if (category != null) ...[
-          ('Purchases', '${c.times} · ${c.timesBefore} in $then'),
+          (
+            c.noun == 'charge' ? 'Charges' : 'Purchases',
+            '${c.times} vs. ${c.timesBefore} in $then',
+          ),
           if (c.times > 0 && c.timesBefore > 0)
             (
               'Average',
-              '${average(c.now + c.returned, c.times)} · '
+              '${average(c.now + c.returned, c.times)} vs. '
                   '${average(c.before + _returnedBefore(c), c.timesBefore)} '
                   'in $then',
             ),
@@ -8225,6 +8229,7 @@ class _BiggestChangesState extends State<BiggestChanges> {
           duration: Duration(milliseconds: reduce ? 0 : 700),
           curve: Curves.easeOutCubic,
           builder: (context, t, _) => Stack(
+            clipBehavior: Clip.none,
             children: [
               // THE SCALE
               for (var i = 0; i <= steps; i++) ...[
@@ -8244,7 +8249,7 @@ class _BiggestChangesState extends State<BiggestChanges> {
                   bottom: 0,
                   width: 60,
                   child: Text(
-                    formatShortDollars(step * i),
+                    formatWholeDollars(step * i),
                     textAlign: TextAlign.center,
                     maxLines: 1,
                     style: muted,
@@ -8302,9 +8307,37 @@ class _BiggestChangesState extends State<BiggestChanges> {
         child: InkWell(
           // The same line again: back to the month
           onTap: () => _pick(c.name == _picked ? null : c.name),
+          onHover: (over) => setState(() {
+            if (over) {
+              _hot = c.name;
+            } else if (_hot == c.name) {
+              _hot = null;
+            }
+          }), // [STATE]
+          // [STYLING] The line draws its own highlight, below
+          hoverColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          splashColor: Colors.transparent,
           borderRadius: BorderRadius.circular(8),
-          child: Opacity(
-            opacity: dim ? 0.35 : 1, // [STYLING] The others step back
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // [LAYOUT] A little wider than the line, so the words have air
+              if (c.name == _hot || c.name == _picked)
+                Positioned(
+                  left: -8,
+                  right: -8,
+                  top: 0,
+                  bottom: 0,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colors.primary.withValues(alpha: 0.07),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+              Opacity(
+            opacity: dim ? 0.45 : 1, // [STYLING] The others step back
             child: SizedBox(
               height: _rowHeight,
               child: Row(
@@ -8411,10 +8444,11 @@ class _BiggestChangesState extends State<BiggestChanges> {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
                 ],
               ),
             ),
+              ),
+            ],
           ),
         ),
       ),
@@ -8425,9 +8459,9 @@ class _BiggestChangesState extends State<BiggestChanges> {
   static String _times(CategoryChange c) {
     if (c.category == null) return 'Paid to your loan';
     if (c.times == 0) return 'None, ${c.timesBefore} before';
-    final now = '${c.times} purchase${c.times == 1 ? '' : 's'}';
+    final now = '${c.times} ${c.noun}${c.times == 1 ? '' : 's'}';
     return c.timesBefore == 0
-        ? '$now, new this month'
+        ? '$now, none before'
         : '$now, ${c.timesBefore} before';
   }
 }

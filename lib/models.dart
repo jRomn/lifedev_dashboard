@@ -176,10 +176,13 @@ class CategoryChange {
     if (category == null || times == 0 || timesBefore == 0) return null;
     final byCount = (times - timesBefore) * before / timesBefore;
     if (byCount * change > 0 && byCount.abs() >= change.abs() / 2) {
-      return times > timesBefore ? 'more purchases' : 'fewer purchases';
+      return 'there were ${times > timesBefore ? 'more' : 'fewer'} ${noun}s';
     }
-    return change > 0 ? 'larger purchases' : 'smaller purchases';
+    return 'each one cost ${change > 0 ? 'more' : 'less'}';
   }
+
+  /// What one of them is called: interest isn't something you buy.
+  String get noun => group == 'Financial' ? 'charge' : 'purchase';
 }
 
 /// What moved the month's discretionary spending, against the month before.
@@ -243,6 +246,8 @@ MonthChanges? monthChanges(
     if (p.amount > 0) (paid[p.path.first] ??= []).add(p.amount);
   }
   bool splits(String group) {
+    // Interest, taxes and fees have nothing to do with each other
+    if (group == 'Financial') return true;
     final amounts = paid[group] ?? const [];
     return amounts.isNotEmpty &&
         amounts.fold(0.0, (sum, v) => sum + v) / amounts.length < everydayLimit;

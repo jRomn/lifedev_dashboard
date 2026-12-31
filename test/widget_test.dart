@@ -1294,7 +1294,7 @@ void main() {
     expect((clothing.now, clothing.before, clothing.change), (540, 100, 440));
     expect((clothing.times, clothing.timesBefore), (3, 1)); // Not the refund
     expect(clothing.returned, 40);
-    expect(clothing.reason, 'larger purchases');
+    expect(clothing.reason, 'each one cost more');
     expect(clothing.purchases.first.amount, 240); // The largest first
 
     // The whole month, and nothing to compare with
@@ -1324,7 +1324,7 @@ void main() {
       ('Coffee', -24.0),
     ]);
     expect(food.biggest[1].category, 'Food > Lunch');
-    expect(food.biggest[1].reason, 'fewer purchases');
+    expect(food.biggest[1].reason, 'there were fewer purchases');
     // Up less down is the total, and so is what shows with the rest
     expect((food.wentUp, food.wentDown, food.total), (95, 88, 7));
     expect(food.restOf(food.biggest), 5); // The snacks: too small to show
@@ -1398,7 +1398,7 @@ void main() {
     expect(inCard(r'You spent $153.00 more'), findsOneWidget);
     expect(inCard(r'$186.00'), findsOneWidget);
     expect(inCard(r'−$33.00'), findsOneWidget);
-    expect(inCard('3 purchases, new this month'), findsOneWidget);
+    expect(inCard('3 purchases, none before'), findsOneWidget);
     expect(inCard('1 purchase, 3 before'), findsOneWidget); // Not the 20th
 
     // A click tells the why, and the same line again goes back
