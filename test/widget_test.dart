@@ -1489,7 +1489,7 @@ void main() {
 
     // Lunch is in everyday spending: its amount changes there
     await tap(inCard('Lunch'));
-    await tap(inCard('Plan it for January'));
+    await tap(inCard(r"$64 in January's plan"));
     expect(find.text('January 2027'), findsOneWidget);
     expect(find.byKey(const ValueKey('expense-name')), findsNothing);
     expect(
@@ -1499,6 +1499,24 @@ void main() {
       ),
       findsOneWidget,
     );
+
+    // December stays as a reference, and follows while the user types
+    Finder inReference(String text) => find.descendant(
+      of: find.byType(PlanReference),
+      matching: find.text(text),
+    );
+    expect(inReference("December's biggest changes"), findsOneWidget);
+    expect(inReference(r'$250.00 in December'), findsOneWidget);
+    expect(inReference('Plan it'), findsNWidgets(2)); // Clothing, breakfast
+    expect(inReference(r'$64.00'), findsOneWidget); // Lunch
+    await tester.enterText(
+      find.byKey(const ValueKey('limit-Food > Lunch')),
+      '20',
+    );
+    await tester.pump(const Duration(milliseconds: 400)); // No Enter needed
+    await tester.pumpAndSettle();
+    expect(inReference(r'$20.00'), findsOneWidget);
+    expect(inReference(r'+$5.00'), findsOneWidget); // 15 in December
 
     // Clothing is a new expense, with its category already in
     await tap(find.byTooltip('Previous month'));
@@ -1511,14 +1529,27 @@ void main() {
       '100',
     );
     await tap(find.widgetWithText(FilledButton, 'Add'));
-    final saved = (await plans.loadExpenses()).single;
+    final saved = (await plans.loadExpenses()).where((e) => e.isItem).single;
     expect((saved.name, saved.category), ('Shirt', 'Clothing > Tops'));
+    expect(inReference(r'$100.00'), findsOneWidget);
+    expect(inReference(r'−$150.00'), findsOneWidget);
+
+    // A click on it opens the same item, not a second one
+    await tap(inReference('Clothing'));
+    expect(find.byKey(const ValueKey('expense-name')), findsOneWidget);
+    expect(find.text('Shirt'), findsOneWidget); // In the form
+    expect(find.widgetWithText(FilledButton, 'Save'), findsOneWidget);
+
+    // The way to plan stays on top while the page scrolls
 
     // Back in December, it says it's planned
     await tap(find.byTooltip('Previous month'));
     await tap(inCard('Clothing'));
     expect(inCard(r"$100 in January's plan"), findsOneWidget);
     expect(inCard('Plan it for January'), findsNothing);
+    await tester.ensureVisible(find.byType(CashFlowStatement));
+    await tester.pumpAndSettle();
+    expect(find.text('Plan January').hitTestable(), findsOneWidget);
   });
 
   testWidgets('This month: the arrows step between months', (tester) async {
@@ -2931,7 +2962,7 @@ void main() {
     // The bar's parts, named under it
     expect(find.text(r'Everyday $710'), findsOneWidget);
     expect(find.text(r'Your items $293'), findsOneWidget);
-    expect(find.text(r'Left $997'), findsOneWidget);
+    expect(find.text(r'Room for surprises $997'), findsOneWidget);
     expect(
       find.byTooltip(r'Purchases under $50, without $30.00 in your items'),
       findsOneWidget,
@@ -2944,6 +2975,7 @@ void main() {
     expect(find.text(r'$6,893.52'), findsOneWidget);
     expect(find.text(r'−$4,603.40'), findsOneWidget); // Essentials
     expect(find.text(r'−$1,002.95'), findsOneWidget); // Discretionary
+    expect(find.text(r'$290.12'), findsOneWidget); // With the room used up
     await tester.tap(find.byKey(const ValueKey('keep')));
     await tester.pumpAndSettle();
 

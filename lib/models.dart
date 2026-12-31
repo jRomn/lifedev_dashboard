@@ -152,9 +152,12 @@ class CategoryChange {
   final List<Purchase> purchases; // This month's, largest first
   final List<Purchase> earlier; // The month before's, largest first
 
-  /// The category to plan it with, as in the Sheet. Null for extra
-  /// principal, which isn't a purchase.
+  /// The category to plan it with, as in the Sheet. Null when it holds
+  /// several loans.
   final String? category;
+
+  /// Extra principal: it pays down a loan, so it isn't a purchase.
+  bool get isLoan => group == 'Loans';
 
   static double _sum(List<Purchase> list) =>
       list.fold(0.0, (sum, p) => sum + p.amount);
@@ -173,7 +176,7 @@ class CategoryChange {
 
   /// What explains most of the change: how many purchases, or their size.
   String? get reason {
-    if (category == null || times == 0 || timesBefore == 0) return null;
+    if (isLoan || times == 0 || timesBefore == 0) return null;
     final byCount = (times - timesBefore) * before / timesBefore;
     if (byCount * change > 0 && byCount.abs() >= change.abs() / 2) {
       return 'there were ${times > timesBefore ? 'more' : 'fewer'} ${noun}s';
@@ -283,10 +286,10 @@ MonthChanges? monthChanges(
       CategoryChange(
         name: clear || parts.length == 1 ? last : '${parts.first} · $last',
         group: parts.first,
-        category: parts.first == 'Loans'
-            ? null
-            : inside.length == 1
+        category: inside.length == 1
             ? inside.single
+            : parts.first == 'Loans'
+            ? null
             : key,
         purchases: purchases,
         earlier: earlier,
@@ -2125,23 +2128,6 @@ class PlannedExpense {
   );
 }
 
-/// What [month]'s plan has for [category] and what's inside it. Null when
-/// it isn't in the plan.
-double? plannedFor(
-  List<PlannedExpense> expenses,
-  String category,
-  DateTime month,
-) {
-  final found = [
-    for (final e in expenses)
-      if (e.month == month &&
-          e.on &&
-          (e.category == category || e.category.startsWith('$category > ')))
-        e.amount,
-  ];
-  return found.isEmpty ? null : found.reduce((a, b) => a + b);
-}
-
 /// Discretionary purchases below this are everyday spending: coffee, lunch,
 /// parking. Bigger ones are worth planning one by one.
 const everydayLimit = 50.0;
@@ -2818,6 +2804,25 @@ class PlannedMonth {
   double get total => placed
       .where((p) => p.counted)
       .fold(0.0, (sum, p) => sum + p.amount);
+
+  /// What the plan has for [category] and what's inside it: the items, and
+  /// its share of everyday spending. Null when it has nothing for it; zero
+  /// when the user cut it to nothing.
+  double? amountFor(String category) {
+    bool inside(String path) =>
+        path == category || path.startsWith('$category > ');
+    final usual = estimate.amount;
+    final amounts = [
+      for (final p in placed)
+        if (p.expense case final e? when p.counted && inside(e.category))
+          p.amount,
+      for (final s in estimate.spends)
+        if (inside(s.path.join(' > ')))
+          // The user's own total is shared the way the forecast does
+          usual > 0 ? s.amount * everydayPlanned / usual : s.amount,
+    ];
+    return amounts.isEmpty ? null : amounts.reduce((a, b) => a + b);
+  }
 
   double? get left => target == null ? null : target! - total;
   double get keep => detail.endingBalance - detail.startingBalance;
