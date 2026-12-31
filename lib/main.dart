@@ -7560,8 +7560,7 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const CardTitle('Money flow'),
-        const SizedBox(height: 8),
+        // THE ANSWER is the card's header; the chart has its own title below
         // [LAYOUT] A steady height, so the chart stays put on a click: with a
         // month to compare, room for its line
         ConstrainedBox(
@@ -7572,7 +7571,9 @@ class _MoneyFlowCardState extends State<MoneyFlowCard> {
               ? _step(context, steps[selected])
               : _month(context),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 20),
+        const CardTitle('Money flow'),
+        const SizedBox(height: 8),
         WaterfallChart(
           steps: steps,
           projected: widget.projected,

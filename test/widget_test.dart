@@ -250,6 +250,11 @@ void main() {
     await tester.tap(find.text('Cash Flow'));
     await tester.pumpAndSettle();
     expect(find.text('Money flow'), findsOneWidget);
+    // The answer is the header; the title sits on top of the chart
+    expect(
+      tester.getTopLeft(find.text('Money flow')).dy,
+      greaterThan(tester.getTopLeft(find.text('Money in').first).dy),
+    );
 
     // Close the sidebar: the menu hides with it.
     await tester.tap(find.byTooltip('Close sidebar'));
