@@ -385,6 +385,7 @@ class _HomeShellState extends State<HomeShell> {
       final sync = await syncFromGoogleSheets(folder);
       loaded = await loadFinanceData(
         folder,
+        today: DateTime.now(),
         notices: [if (sync != null && !sync.ok) sync.message],
         syncStatus: sync == null
             ? null
@@ -765,7 +766,7 @@ class StoryStrip extends StatelessWidget {
 
     final today = data.updatedOn;
     final thisMonth = DateTime(today.year, today.month);
-    final nextMonth = DateTime(today.year, today.month + 1);
+    final nextMonth = data.monthToPlan;
     PlannedMonth plan(DateTime month) => PlannedMonth.of(
       data,
       month,
@@ -775,15 +776,19 @@ class StoryStrip extends StatelessWidget {
     );
     // The month that just ended, until the user closes it: it comes first
     final lastMonth = DateTime(today.year, today.month - 1);
-    final ended =
-        data.months.containsKey(lastMonth) &&
+    final ended = data.months.containsKey(lastMonth) ? plan(lastMonth) : null;
+    final toClose =
+        ended != null &&
+            ended.hasPlan &&
             !isMonthClosed(saved.numbers, lastMonth)
-        ? plan(lastMonth)
+        ? ended
         : null;
-    final toClose = ended != null && ended.hasPlan ? ended : null;
     final coming = plan(nextMonth);
+    // With nothing entered this month yet, last month is still the news
     final now = toClose != null
-        ? _over(context, toClose)
+        ? _over(context, toClose, close: true)
+        : ended != null && !data.months.containsKey(thisMonth)
+        ? _over(context, ended, close: false)
         : _now(
             context,
             data.months.containsKey(thisMonth) ? plan(thisMonth) : null,
@@ -921,8 +926,12 @@ class StoryStrip extends StatelessWidget {
     );
   }
 
-  /// The month that ended: what it left, and the way to close it.
-  Widget _over(BuildContext context, PlannedMonth plan) {
+  /// The month that ended: what it left, and the way to [close] it.
+  Widget _over(
+    BuildContext context,
+    PlannedMonth plan, {
+    required bool close,
+  }) {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final name = DateFormat('MMMM').format(plan.month);
@@ -945,13 +954,13 @@ class StoryStrip extends StatelessWidget {
             ? '${formatWholeDollars(spent)} spent of '
                   '${formatWholeDollars(target)}'
             : '${formatWholeDollars(spent)} spent',
-        if (pending > 0)
+        if (close && pending > 0)
           pending == 1 ? "1 item didn't happen" : "$pending items didn't happen",
       ],
-      action: 'Close $name',
-      highlighted: true,
+      action: close ? 'Close $name' : 'See where it went',
+      highlighted: close,
       first: true,
-      onTap: () => onPlan(plan.month),
+      onTap: close ? () => onPlan(plan.month) : onMonth,
     );
   }
 
@@ -1419,16 +1428,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   Map<String, double> _numbers = const {};
   final _planCard = GlobalKey(); // Planned spending, to scroll to it
 
-  DateTime get _thisMonth {
-    final today = widget.data.updatedOn;
-    return DateTime(today.year, today.month);
-  }
-
-  /// The month after the one under way: the one to plan.
-  DateTime get _nextMonth {
-    final today = widget.data.updatedOn;
-    return DateTime(today.year, today.month + 1);
-  }
+  DateTime get _thisMonth => widget.data.thisMonth;
 
   /// Opens a month, down to its Planned spending.
   void _plan(DateTime month) {
@@ -1543,7 +1543,10 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   Widget build(BuildContext context) {
     final data = widget.data;
     final thisMonth = _thisMonth;
-    final nextMonth = _nextMonth;
+    final nextMonth = DateTime(thisMonth.year, thisMonth.month + 1);
+    final toPlan = data.monthToPlan;
+    // The way back from the plan: the newest month with entries
+    final newest = data.months.keys.firstOrNull;
     // Every month with records, and this one and the next as a forecast
     final keys = [
       if (data.months.isNotEmpty)
@@ -1650,17 +1653,17 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       ),
                     ),
                     const Spacer(),
-                    if (month != nextMonth)
+                    if (month != toPlan)
                       FilledButton.icon(
-                        onPressed: () => _plan(nextMonth),
+                        onPressed: () => _plan(toPlan),
                         icon: const Icon(Icons.edit_calendar_outlined, size: 18),
-                        label: Text('Plan ${DateFormat('MMMM').format(nextMonth)}'),
+                        label: Text('Plan ${DateFormat('MMMM').format(toPlan)}'),
                       )
-                    else if (keys.contains(thisMonth))
+                    else if (newest != null)
                       TextButton(
-                        onPressed: () => setState(() => _month = thisMonth),
+                        onPressed: () => setState(() => _month = newest),
                         child: Text(
-                          'Back to ${DateFormat('MMMM').format(thisMonth)}',
+                          'Back to ${DateFormat('MMMM').format(newest)}',
                         ),
                       ),
                   ],
@@ -5821,7 +5824,8 @@ class PlannedSpendingCard extends StatefulWidget {
 class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
   bool _adding = false; // [STATE] The empty form is open
   PlannedExpense? _editing; // [STATE] The expense being edited
-  bool _everyday = false; // [STATE] Everyday spending is being edited
+  bool _everyday = false; // [STATE] Everyday's total is being edited
+  bool _categories = false; // [STATE] Everyday is open, by category
   bool _how = false; // [STATE] How "You'd keep" is worked out is showing
   PlannedExpense? _hot; // [STATE] The row under the pointer
 
@@ -5842,6 +5846,21 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
       if (old == null) ?now,
     ]);
   }
+
+  /// Sets the user's amounts for some of everyday's categories; null goes
+  /// back to the usual one. They take the place of an own total.
+  void _limit(Map<String, double?> amounts) => widget.onChanged([
+    for (final e in widget.expenses)
+      if (!e.isEveryday && !(e.isLimit && amounts.containsKey(e.category))) e,
+    for (final e in amounts.entries)
+      if (e.value case final amount?)
+        PlannedExpense(
+          name: '',
+          category: e.key,
+          amount: amount,
+          month: widget.month,
+        ),
+  ]);
 
   /// Drops [e] in [at]'s place: below it when it came from above.
   void _drop(PlannedExpense e, PlannedExpense at) {
@@ -5922,7 +5941,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                         child: Text.rich(
                           TextSpan(
                             children: [
-                              const TextSpan(text: 'of your '),
+                              const TextSpan(text: 'for your '),
                               TextSpan(
                                 text: formatWholeDollars(target),
                                 style: TextStyle(
@@ -5952,6 +5971,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
+                    Text(underWay ? 'Kept so far' : "You'd keep", style: muted),
                     Text(
                       '${keep < 0 ? '−' : ''}${formatDollars(keep.abs())}',
                       style: textTheme.titleLarge?.copyWith(
@@ -5964,10 +5984,8 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          underWay
-                              ? 'Kept so far'
-                              : "You'd keep for "
-                                    '${DateFormat('MMMM').format(widget.month)}',
+                          '${underWay ? 'in' : 'for'} '
+                          '${DateFormat('MMMM').format(widget.month)}',
                           style: muted,
                         ),
                         if (!underWay)
@@ -6089,18 +6107,22 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
           if (p.expense == null && _everyday)
             _EverydayForm(
               amount: own?.amount ?? widget.estimate.amount,
-              groups: widget.estimate.groups,
               onCancel: _close,
               onReset: own == null ? null : () => _replace(own, null),
-              onSave: (amount) => _replace(
-                own,
-                PlannedExpense(
-                  name: 'Everyday spending',
-                  category: '',
-                  amount: amount,
-                  month: widget.month,
-                ),
-              ),
+              onSave: (amount) {
+                _close();
+                widget.onChanged([
+                  // One total in place of the categories' own amounts
+                  for (final e in widget.expenses)
+                    if (e.isItem) e,
+                  PlannedExpense(
+                    name: 'Everyday spending',
+                    category: '',
+                    amount: amount,
+                    month: widget.month,
+                  ),
+                ]);
+              },
             )
           else if (p.expense != null && identical(p.expense, _editing))
             _ExpenseForm(
@@ -6121,8 +6143,15 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
               builder: (context, coming, _) =>
                   _row(context, p, lit: coming.isNotEmpty),
             )
-          else
+          else ...[
             _row(context, p),
+            if (_categories && widget.estimate.spends.isNotEmpty)
+              _EverydayCategories(
+                estimate: widget.estimate,
+                actual: widget.actual,
+                onLimit: _limit,
+              ),
+          ],
         const SizedBox(height: 4),
         if (_adding)
           _ExpenseForm(
@@ -6251,6 +6280,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
     final underWay = widget.actual != null;
     final own = widget.expenses.where((x) => x.isEveryday).firstOrNull;
     final planned = e?.amount ?? own?.amount ?? widget.estimate.amount;
+    final cut = widget.estimate.cut;
     final target = widget.target;
     final after = (target ?? 0) - p.start - p.amount;
     final ink = p.counted ? null : colors.outline; // Off: everything quiet
@@ -6263,6 +6293,9 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
         : '${formatDollars(p.spent)} spent';
     final note = [
       e?.category ?? (own != null ? 'Your number' : _basis(widget.basedOn)),
+      // What the user changed in its categories
+      if (e == null && own == null && cut.abs() >= 0.5)
+        '${formatWholeDollars(cut.abs())} ${cut > 0 ? 'less' : 'more'}',
       ?progress,
     ].join(' · ');
     final next = DateFormat('MMMM').format(
@@ -6332,9 +6365,15 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                 Expanded(
                   child: InkWell(
                     onTap: () => setState(() {
-                      _adding = false;
-                      _everyday = e == null;
-                      _editing = e;
+                      if (e != null) {
+                        _adding = false;
+                        _everyday = false;
+                        _editing = e;
+                      } else if (widget.estimate.spends.isEmpty) {
+                        _everyday = true; // Nothing to open: just its total
+                      } else {
+                        _categories = !_categories;
+                      }
                     }), // [STATE]
                     borderRadius: BorderRadius.circular(8),
                     child: Column(
@@ -6414,12 +6453,28 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                 ),
                 const SizedBox(width: 16),
 
-                // ON or OFF: see the month without it
+                // ON or OFF: see the month without it. Everyday opens instead
                 SizedBox(
                   width: 40,
                   height: 28,
                   child: e == null
-                      ? null
+                      ? widget.estimate.spends.isEmpty
+                            ? null
+                            : IconButton(
+                                key: const ValueKey('everyday-open'),
+                                padding: EdgeInsets.zero,
+                                tooltip: _categories
+                                    ? 'Close'
+                                    : 'Change its categories',
+                                icon: Icon(
+                                  _categories
+                                      ? Icons.expand_less_rounded
+                                      : Icons.expand_more_rounded,
+                                ),
+                                onPressed: () => setState(
+                                  () => _categories = !_categories,
+                                ), // [STATE]
+                              )
                       : Semantics(
                           label: 'Count ${e.name}',
                           child: FittedBox(
@@ -7004,19 +7059,16 @@ class _ExpenseFormState extends State<_ExpenseForm> {
   }
 }
 
-/// Everyday spending: what the estimate is made of, and the user's own amount
-/// instead of it.
+/// Everyday spending: the user's own total instead of the estimate.
 class _EverydayForm extends StatefulWidget {
   const _EverydayForm({
     required this.amount,
-    required this.groups,
     required this.onCancel,
     required this.onSave,
     this.onReset,
   });
 
   final double amount;
-  final List<CategoryTotal> groups; // The estimate's, largest first
   final VoidCallback onCancel;
   final ValueChanged<double> onSave;
   final VoidCallback? onReset; // Null = it already is the usual one
@@ -7073,12 +7125,240 @@ class _EverydayFormState extends State<_EverydayForm> {
           TextButton(onPressed: widget.onCancel, child: const Text('Cancel')),
           if (widget.onReset case final reset?)
             TextButton(onPressed: reset, child: const Text('Use the estimate')),
-          for (final g in widget.groups)
-            Chip(
-              label: Text('${g.name} ${formatDollars(g.amount)}'),
-              visualDensity: VisualDensity.compact,
+        ],
+      ),
+    );
+  }
+}
+
+/// Everyday spending opened: its groups, and the categories inside each. An
+/// amount changes in place, and a group's switch leaves all of it out. While
+/// the month is under way, each one also says what's been spent.
+class _EverydayCategories extends StatelessWidget {
+  const _EverydayCategories({
+    required this.estimate,
+    required this.onLimit,
+    this.actual,
+  });
+
+  final EverydayEstimate estimate; // With the user's amounts
+  final MonthDetail? actual; // Given = the month is under way
+  final ValueChanged<Map<String, double?>> onLimit; // Null = the usual one
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    String key(CategorySpend s) => s.path.join(' > ');
+    double usual(CategorySpend s) =>
+        estimate.usual.isEmpty ? s.amount : estimate.usual[key(s)] ?? 0;
+
+    // Largest first by what's usual, so nothing moves while it's changed
+    final groups = <String, List<CategorySpend>>{};
+    for (final s in estimate.spends) {
+      groups.putIfAbsent(s.path.first, () => []).add(s);
+    }
+    double usualOf(List<CategorySpend> list) =>
+        list.fold(0.0, (sum, s) => sum + usual(s));
+    final ordered = groups.entries.toList()
+      ..sort((a, b) => usualOf(b.value).compareTo(usualOf(a.value)));
+    for (final g in ordered) {
+      g.value.sort((a, b) => usual(b).compareTo(usual(a)));
+    }
+
+    // What was spent this month, by category
+    final spent = <String, double>{};
+    for (final c in actual?.categorySpends ?? const <CategorySpend>[]) {
+      spent[key(c)] = (spent[key(c)] ?? 0) + c.amount;
+    }
+
+    Widget line({
+      required double indent,
+      required Widget name,
+      String? note,
+      required Widget amount,
+      Widget? end,
+    }) => SizedBox(
+      height: 40,
+      child: Row(
+        children: [
+          SizedBox(width: indent),
+          Expanded(child: name),
+          if (note != null)
+            Flexible(
+              child: Text(
+                note,
+                style: muted,
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          const SizedBox(width: 16),
+          SizedBox(width: 100, child: amount), // [LAYOUT] Under the amounts
+          const SizedBox(width: 16),
+          SizedBox(width: 40, height: 24, child: end),
+          const SizedBox(width: 28), // [LAYOUT] Under the drag handles
+        ],
+      ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final g in ordered) ...[
+            const Divider(height: 1, indent: 44),
+            line(
+              indent: 44, // Under the names
+              name: Text(
+                g.key,
+                style: textTheme.titleSmall,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              amount: Text(
+                formatDollars(g.value.fold(0.0, (sum, s) => sum + s.amount)),
+                textAlign: TextAlign.right,
+                style: textTheme.titleSmall?.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              end: Semantics(
+                label: 'Count ${g.key}',
+                child: FittedBox(
+                  child: Switch(
+                    key: ValueKey('group-${g.key}'),
+                    value: g.value.any((s) => s.amount > 0),
+                    onChanged: (on) => onLimit({
+                      for (final s in g.value) key(s): on ? null : 0.0,
+                    }),
+                  ),
+                ),
+              ),
+            ),
+            for (final s in g.value)
+              line(
+                indent: 60,
+                name: Text(
+                  s.path.length > 1 ? s.path.skip(1).join(' › ') : s.path.first,
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: s.amount > 0 ? null : colors.outline,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                note: [
+                  if (actual != null)
+                    '${formatDollars(math.max(0.0, spent[key(s)] ?? 0))} spent',
+                  if ((usual(s) - s.amount).abs() >= 0.005)
+                    'usually ${formatDollars(usual(s))}',
+                ].join(' · '),
+                amount: _AmountField(
+                  key: ValueKey('limit-${key(s)}'),
+                  amount: s.amount,
+                  onChanged: (amount) => onLimit({
+                    // The usual amount isn't a change
+                    key(s): (amount - usual(s)).abs() < 0.005 ? null : amount,
+                  }),
+                ),
+              ),
+          ],
+          if (estimate.usual.isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 44, top: 4),
+                child: TextButton(
+                  onPressed: () => onLimit({
+                    for (final s in estimate.spends) key(s): null,
+                  }),
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                  child: const Text('Back to the usual amounts'),
+                ),
+              ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// An amount in a list, changed in place: it counts on Enter, or on leaving
+/// it. Something that isn't an amount goes back to what it was.
+class _AmountField extends StatefulWidget {
+  const _AmountField({super.key, required this.amount, required this.onChanged});
+
+  final double amount;
+  final ValueChanged<double> onChanged;
+
+  @override
+  State<_AmountField> createState() => _AmountFieldState();
+}
+
+class _AmountFieldState extends State<_AmountField> {
+  late final _text = TextEditingController(text: _shown);
+  late final _focus = FocusNode()..addListener(_moved);
+
+  String get _shown => widget.amount.toStringAsFixed(2);
+
+  @override
+  void didUpdateWidget(_AmountField old) {
+    super.didUpdateWidget(old);
+    // Changed from outside: its group's switch, or back to the usual
+    if (old.amount != widget.amount && !_focus.hasFocus) _text.text = _shown;
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _moved() {
+    if (_focus.hasFocus) {
+      // Ready to type over it
+      _text.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _text.text.length,
+      );
+    } else {
+      _commit();
+    }
+  }
+
+  void _commit() {
+    // Emptied means nothing this month
+    final typed = _text.text.trim();
+    final amount = typed.isEmpty ? 0.0 : parseAmount(typed);
+    if (amount == null || amount < 0 || amount == widget.amount) {
+      _text.text = _shown;
+      return;
+    }
+    if (amount.toStringAsFixed(2) == _shown) return; // Not touched
+    _text.text = amount.toStringAsFixed(2);
+    widget.onChanged(amount);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    return TextField(
+      controller: _text,
+      focusNode: _focus,
+      onSubmitted: (_) => _focus.unfocus(), // Leaving it saves it
+      textAlign: TextAlign.right,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      style: textTheme.bodyMedium?.copyWith(
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+      decoration: const InputDecoration(
+        isDense: true,
+        prefixText: '\$ ',
+        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       ),
     );
   }
@@ -8856,7 +9136,7 @@ class PageHeader extends StatelessWidget {
               Text('  ·  ', style: muted),
             ],
             Text(
-              'Updated ${DateFormat('MMM d, yyyy').format(data.updatedOn)}',
+              'Updated ${DateFormat('MMM d, yyyy').format(data.lastEntry ?? data.updatedOn)}',
               style: muted,
             ),
             IconButton(

@@ -743,6 +743,7 @@ class FinanceSnapshot {
     required this.projectionMonth,
     required this.projection,
     required this.updatedOn,
+    this.lastEntry,
     this.isSample = false,
     this.notices = const [],
     this.syncStatus,
@@ -762,7 +763,16 @@ class FinanceSnapshot {
   final List<PeriodTotals> days; // Each day since the 1st of last month
   final DateTime projectionMonth; // The month being projected
   final MonthDetail projection; // Its projection, starting from today
-  final DateTime updatedOn; // Date of the newest record
+  final DateTime updatedOn; // How far into this month the data goes
+  final DateTime? lastEntry; // Date of the newest record
+
+  /// The calendar's month: the one under way.
+  DateTime get thisMonth => DateTime(updatedOn.year, updatedOn.month);
+
+  /// The month to plan: the next one, or this one while it has no entries.
+  DateTime get monthToPlan => months.containsKey(thisMonth)
+      ? DateTime(updatedOn.year, updatedOn.month + 1)
+      : thisMonth;
   final bool isSample; // true = sample data, not your files
   final List<String> notices; // Problems found while reading the files
   final String? syncStatus; // "Synced 10:42 AM"; null when sync is off
@@ -2031,7 +2041,8 @@ List<Tracking> trackingHistoryFromCsv(String text) {
 // ============================================================
 
 /// One expense in mind for a month. With no [category] it's the user's own
-/// amount for everyday spending, replacing the usual one.
+/// amount for everyday spending, replacing the usual one; with no [name],
+/// their own amount for one of its categories.
 class PlannedExpense {
   const PlannedExpense({
     required this.name,
@@ -2050,6 +2061,11 @@ class PlannedExpense {
   final bool on; // false = kept on the list, but not counted
 
   bool get isEveryday => category.isEmpty;
+
+  /// The user's number for one of everyday spending's categories: no name.
+  bool get isLimit => name.isEmpty && category.isNotEmpty;
+
+  bool get isItem => !isEveryday && !isLimit;
 
   PlannedExpense copyWith({bool? must, bool? on, DateTime? month}) => PlannedExpense(
     name: name,
@@ -2072,9 +2088,35 @@ class EverydayEstimate {
     this.planned = 0,
     this.spends = const [],
     this.latest,
+    this.usual = const {},
   });
 
   final DateTime? latest; // A day of the newest month behind it
+
+  /// Each category's amount from the data, when the user changed some.
+  final Map<String, double> usual;
+
+  /// The estimate with the user's own amounts, by category.
+  EverydayEstimate withLimits(Map<String, double> limits) {
+    if (limits.isEmpty) return this;
+    final before = {for (final s in spends) s.path.join(' > '): s.amount};
+    final now = {...before, ...limits};
+    return EverydayEstimate(
+      amount: now.values.fold(0.0, (sum, v) => sum + v),
+      planned: planned,
+      latest: latest,
+      usual: before,
+      spends: [
+        for (final e in now.entries) CategorySpend(e.key.split(' > '), e.value),
+      ],
+    );
+  }
+
+  /// How much less than usual the user means to spend; negative = more.
+  double get cut => usual.isEmpty
+      ? 0
+      : usual.values.fold(0.0, (sum, v) => sum + v) - amount;
+
   final double amount;
   final double planned; // Left out: its categories are planned one by one
   final List<CategorySpend> spends; // What [amount] is made of, by category
@@ -2163,9 +2205,9 @@ List<PlacedExpense> placeExpenses(
 }) {
   final ordered = [
     for (final e in expenses)
-      if (!e.isEveryday && e.must) e,
+      if (e.isItem && e.must) e,
     for (final e in expenses)
-      if (!e.isEveryday && !e.must) e,
+      if (e.isItem && !e.must) e,
   ];
 
   // What was paid, by category
@@ -2291,6 +2333,7 @@ MonthDetail forecastMonthDetail(
         chosen.add(CategorySpend(const ['Everyday'], p.amount));
       } else {
         for (final c in everyday) {
+          if (c.amount <= 0) continue; // Cut to nothing
           chosen.add(CategorySpend(c.path, c.amount * p.amount / usual));
         }
       }
@@ -2651,18 +2694,22 @@ class PlannedMonth {
     // stays on the months that were complete then: a plan doesn't change by
     // itself when its month begins
     final planning = DateTime(month.year, month.month - 1);
+    // Dropping an item once the month is over doesn't change the estimate
+    final listed = {
+      for (final e in mine)
+        if (e.isItem && (e.on || ended)) e.category,
+    };
     final estimate = everydaySpending(
       data,
       months: basedOn,
-      // Dropping an item once the month is over doesn't change the estimate
-      except: {
-        for (final e in mine)
-          if (e.on || ended) e.category,
-      },
+      except: listed,
       before: completeMonths(data, before: planning).isEmpty
           ? month
           : planning,
-    );
+    ).withLimits({
+      for (final e in mine)
+        if (e.isLimit && !listed.contains(e.category)) e.category: e.amount,
+    });
     final everyday =
         mine.where((e) => e.isEveryday).firstOrNull?.amount ?? estimate.amount;
     final target = tracking == null || month.isBefore(tracking.startMonth)

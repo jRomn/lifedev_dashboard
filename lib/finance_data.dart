@@ -483,9 +483,19 @@ FinanceSnapshot buildSnapshot(
     ...paychecks.map((p) => p.payDate),
     ...balances.map((b) => b.date),
   ];
-  final updatedOn = allDates.isEmpty
-      ? (today ?? DateTime.now())
+  final newest = allDates.isEmpty
+      ? null
       : allDates.reduce((a, b) => a.isAfter(b) ? a : b);
+  // The calendar says which month it is, and the entries how far into it the
+  // data goes. On the 1st, before anything is entered, it's a new month
+  final updatedOn = switch ((newest, today)) {
+    (final newest?, null) => newest,
+    (final newest?, final today?)
+        when newest.year == today.year && newest.month == today.month =>
+      newest,
+    (_, final today?) => DateTime(today.year, today.month, today.day),
+    (null, null) => DateTime.now(),
+  };
 
   /// An account's latest balance record on or before [date], or null if none.
   _BalanceRecord? latestBalance(String account, DateTime date) {
@@ -1047,6 +1057,7 @@ FinanceSnapshot buildSnapshot(
     projection: projection,
     syncStatus: syncStatus,
     updatedOn: updatedOn,
+    lastEntry: newest,
     notices: problems,
   );
 }

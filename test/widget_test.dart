@@ -2,8 +2,9 @@ import 'dart:ui' show Color, Offset, PointerDeviceKind, Size;
 
 import 'package:fl_chart/fl_chart.dart' show LineChart, LineChartBarData;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart' show TextInputAction;
 import 'package:flutter/widgets.dart'
-    show ColoredBox, SingleChildScrollView, TextStyle, ValueKey;
+    show ColoredBox, SingleChildScrollView, StatefulBuilder, TextStyle, ValueKey;
 import 'package:material_ui/material_ui.dart'
     show ChoiceChip, DropdownButton, FilledButton, Icons, MaterialApp, MenuItemButton, Scaffold, SegmentedButton, Switch, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
@@ -2733,9 +2734,10 @@ void main() {
 
     await show([item('Boots', 204.95), item('Shirt', 88)]);
     expect(find.text(r'$997.05 left'), findsOneWidget);
-    expect(find.text(r'of your $2,000 target'), findsOneWidget);
+    expect(find.text(r'for your $2,000 target'), findsOneWidget);
     expect(find.text(r'$1,287.17'), findsOneWidget);
-    expect(find.text("You'd keep for January"), findsOneWidget);
+    expect(find.text("You'd keep"), findsOneWidget);
+    expect(find.text('for January'), findsOneWidget);
     expect(find.text(r'$1,290.00'), findsOneWidget); // After everyday
     expect(find.text(r'$1,085.05'), findsOneWidget); // After the boots
     expect(find.text(r'$997.05'), findsOneWidget); // After the last
@@ -2773,6 +2775,85 @@ void main() {
     expect(find.text(r'−$114.95'), findsOneWidget);
     expect(find.text(r'Over $115'), findsOneWidget);
     expect(find.text('Move to February'), findsOneWidget);
+  });
+
+  testWidgets('Everyday spending opens, and each category can change', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final january = DateTime(2027);
+    const usual = EverydayEstimate(
+      amount: 260,
+      spends: [
+        CategorySpend(['Transportation', 'Parking'], 40),
+        CategorySpend(['Transportation', 'Ride share'], 30),
+        CategorySpend(['Food', 'Coffee'], 190),
+      ],
+    );
+    var items = <PlannedExpense>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: StatefulBuilder(
+              builder: (context, setState) => PlannedSpendingCard(
+                month: january,
+                expenses: items,
+                estimate: usual.withLimits({
+                  for (final e in items)
+                    if (e.isLimit) e.category: e.amount,
+                }),
+                basedOn: 1,
+                onBasedOn: (_) {},
+                takeHome: 5000,
+                netChange: 1000,
+                categories: const [],
+                target: 2000,
+                onChanged: (list) => setState(() => items = list),
+                onMove: (_) {},
+                onOpenTarget: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text(r'$1,740.00 left'), findsOneWidget);
+    expect(find.text('Parking'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('everyday-open')));
+    await tester.pumpAndSettle();
+    expect(find.text('Parking'), findsOneWidget);
+
+    // All of Transportation out, with its switch
+    final group = find.byKey(const ValueKey('group-Transportation'));
+    await tester.tap(group);
+    await tester.pumpAndSettle();
+    expect(find.text(r'$1,810.00 left'), findsOneWidget);
+    expect(items.map((e) => e.amount), [0, 0]);
+
+    // Coffee down to 140: it counts on Enter
+    await tester.enterText(
+      find.byKey(const ValueKey('limit-Food > Coffee')),
+      '140',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text(r'$1,860.00 left'), findsOneWidget);
+    expect(find.textContaining(r'$120 less'), findsOneWidget);
+    expect(find.text(r'usually $190.00'), findsOneWidget);
+
+    // Kept in the file, apart from the items
+    final back = expensesFromCsv(expensesToCsv(items));
+    expect(back.every((e) => e.isLimit && !e.isItem), isTrue);
+    expect(placeExpenses(back, everyday: 140), hasLength(1));
+
+    // And back
+    await tester.tap(find.text('Back to the usual amounts'));
+    await tester.pumpAndSettle();
+    expect(find.text(r'$1,740.00 left'), findsOneWidget);
+    expect(items, isEmpty);
   });
 
   test('Left to spend uses the same pieces as the statement', () {
@@ -2862,6 +2943,25 @@ void main() {
     expect(parseDate('2026-11-27'), DateTime(2026, 11, 27));
     expect(parseDate('11/27/2026'), DateTime(2026, 11, 27));
     expect(parseDate('27.11.2026'), isNull);
+  });
+
+  test('The calendar says which month it is, not the newest entry', () {
+    FinanceSnapshot on(DateTime today) => buildSnapshot({
+      'Paychecks': tableFrom(
+        'Pay date,Item,Group,Amount\n2026-12-24,Gross pay,gross,3000\n',
+      ),
+    }, today: today);
+
+    final december = on(DateTime(2026, 12, 31, 7, 30));
+    expect(december.updatedOn, DateTime(2026, 12, 24)); // As far as it goes
+    expect(december.monthToPlan, DateTime(2027));
+
+    // New Year's morning, with nothing entered yet
+    final january = on(DateTime(2027, 1, 1, 7, 30));
+    expect(january.updatedOn, DateTime(2027));
+    expect(january.lastEntry, DateTime(2026, 12, 24));
+    expect(january.monthToPlan, DateTime(2027)); // Still January's plan
+    expect(completeMonths(january), hasLength(1)); // December is over
   });
 
   test('Net cash flow is the change in Accessible money', () {
