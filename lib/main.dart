@@ -855,6 +855,15 @@ class StoryStrip extends StatelessWidget {
                     ],
                   ),
           ),
+          const SizedBox(height: 12),
+          const Divider(height: 1),
+          NeedsAttention(
+            data: data,
+            cuts: data.months.containsKey(thisMonth)
+                ? cutsAtRisk(plan(thisMonth), today)
+                : const [],
+            onPlan: () => onPlan(thisMonth),
+          ),
         ],
       ),
     );
@@ -1066,6 +1075,143 @@ class StoryStrip extends StatelessWidget {
       ],
       action: 'See your path',
       onTap: () => onGoal(next.name),
+    );
+  }
+}
+
+/// The bottom of the header: what the user should look at today, worst first,
+/// or that there's nothing. A cut that's slipping, a balance the entries
+/// don't explain, or entries that stopped.
+class NeedsAttention extends StatelessWidget {
+  const NeedsAttention({
+    super.key,
+    required this.data,
+    required this.cuts,
+    required this.onPlan,
+  });
+
+  final FinanceSnapshot data;
+  final List<CutAtRisk> cuts;
+  final VoidCallback onPlan; // This month's Planned spending
+
+  static const _quietDays = 7; // No entries for longer than this: say so
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final today = data.today ?? data.updatedOn;
+    final left = DateTime(today.year, today.month + 1, 0).day - today.day;
+    final toGo = switch (left) {
+      0 => 'last day of the month',
+      1 => '1 day to go',
+      _ => '$left days to go',
+    };
+    String day(DateTime d) => DateFormat('MMM d').format(d);
+
+    final last = data.lastEntry;
+    final items = <({Color color, String what, String why, bool plan})>[
+      for (final c in cuts)
+        (
+          color: c.over ? palette.bad : palette.watch,
+          what:
+              '${c.name}: ${formatWholeDollars(c.spent)} of '
+              '${formatWholeDollars(c.limit)}',
+          why: c.over
+              ? '${formatWholeDollars(c.spent - c.limit)} over, $toGo'
+              : '$toGo. At this pace, ${formatWholeDollars(c.pace)}',
+          plan: true,
+        ),
+      for (final g in data.gaps)
+        (
+          color: palette.watch,
+          what:
+              '${g.account} ${g.isLiability ? 'owes' : 'has'} '
+              '${formatDollars(g.amount.abs())} '
+              '${g.amount > 0 ? 'more' : 'less'} than your entries say',
+          why: 'Look between ${day(g.from)} and ${day(g.to)}',
+          plan: false,
+        ),
+      if (last != null && today.difference(last).inDays > _quietDays)
+        (
+          color: palette.watch,
+          what: 'No entries since ${day(last)}',
+          why: 'These numbers stop there',
+          plan: false,
+        ),
+    ];
+
+    Widget line({
+      required IconData icon,
+      required Color color,
+      required String what,
+      String? why,
+      VoidCallback? onTap,
+    }) => InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: what,
+                      style: why == null
+                          ? textTheme.bodyMedium?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            )
+                          : textTheme.titleSmall,
+                    ),
+                    if (why != null)
+                      TextSpan(
+                        text: '   $why',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            if (onTap != null)
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: colors.primary,
+              ),
+          ],
+        ),
+      ),
+    );
+
+    if (items.isEmpty) {
+      return line(
+        icon: Icons.check_circle_outline_rounded,
+        color: palette.good,
+        what: 'Nothing needs your attention',
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 10),
+        Text('Needs attention', style: textTheme.titleMedium),
+        for (final item in items)
+          line(
+            icon: Icons.error_outline_rounded,
+            color: item.color,
+            what: item.what,
+            why: item.why,
+            onTap: item.plan ? onPlan : null,
+          ),
+      ],
     );
   }
 }
@@ -5825,7 +5971,10 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
   bool _adding = false; // [STATE] The empty form is open
   PlannedExpense? _editing; // [STATE] The expense being edited
   bool _everyday = false; // [STATE] Everyday's total is being edited
-  bool _categories = false; // [STATE] Everyday is open, by category
+  // [STATE] Everyday is open, by category: from the start when the month is
+  // under way and there are cuts to follow
+  late bool _categories =
+      widget.actual != null && widget.estimate.usual.isNotEmpty;
   bool _how = false; // [STATE] How "You'd keep" is worked out is showing
   PlannedExpense? _hot; // [STATE] The row under the pointer
 
@@ -7147,6 +7296,7 @@ class _EverydayCategories extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
@@ -7177,6 +7327,7 @@ class _EverydayCategories extends StatelessWidget {
       required double indent,
       required Widget name,
       String? note,
+      bool over = false,
       required Widget amount,
       Widget? end,
     }) => SizedBox(
@@ -7189,7 +7340,7 @@ class _EverydayCategories extends StatelessWidget {
             Flexible(
               child: Text(
                 note,
-                style: muted,
+                style: over ? muted?.copyWith(color: palette.bad) : muted,
                 textAlign: TextAlign.right,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -7256,6 +7407,7 @@ class _EverydayCategories extends StatelessWidget {
                   if ((usual(s) - s.amount).abs() >= 0.005)
                     'usually ${formatDollars(usual(s))}',
                 ].join(' · '),
+                over: (spent[key(s)] ?? 0) > s.amount + 0.5,
                 amount: _AmountField(
                   key: ValueKey('limit-${key(s)}'),
                   amount: s.amount,

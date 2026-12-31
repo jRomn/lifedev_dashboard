@@ -151,6 +151,7 @@ void main() {
 
     // The story comes first
     expect(find.byType(StoryStrip), findsOneWidget);
+    expect(find.text('Nothing needs your attention'), findsOneWidget);
 
     // Where I stand: Net worth | Accessible, the pills, and the split
     expect(find.text('Net worth'), findsNWidgets(2)); // Figure + pill
@@ -2943,6 +2944,104 @@ void main() {
     expect(parseDate('2026-11-27'), DateTime(2026, 11, 27));
     expect(parseDate('11/27/2026'), DateTime(2026, 11, 27));
     expect(parseDate('27.11.2026'), isNull);
+  });
+
+  test('Cuts at risk: over, or slipping at this pace', () {
+    final january = DateTime(2027);
+    MonthDetail spent(double coffee, double lunch, double parking) =>
+        MonthDetail(
+          paychecks: const [],
+          startingBalance: 1000,
+          fixedExpenses: const [],
+          variableExpenses: const [],
+          categorySpends: [
+            CategorySpend(const ['Food', 'Coffee'], coffee),
+            CategorySpend(const ['Food', 'Lunch'], lunch),
+            CategorySpend(const ['Transportation', 'Parking'], parking),
+          ],
+        );
+    final estimate = const EverydayEstimate(
+      amount: 340,
+      spends: [
+        CategorySpend(['Food', 'Coffee'], 190),
+        CategorySpend(['Food', 'Lunch'], 110),
+        CategorySpend(['Transportation', 'Parking'], 40),
+      ],
+    ).withLimits({'Food > Coffee': 140, 'Transportation > Parking': 0});
+    List<CutAtRisk> on(int day, MonthDetail detail) => cutsAtRisk(
+      PlannedMonth(
+        month: january,
+        expenses: const [],
+        estimate: estimate,
+        placed: const [],
+        everydayPlanned: estimate.amount,
+        detail: detail,
+      ),
+      DateTime(2027, 1, day),
+    );
+
+    // On track, and lunch isn't a cut however much it takes
+    expect(on(15, spent(60, 300, 0)), isEmpty);
+    // Early on, a few coffees aren't a trend
+    expect(on(2, spent(20, 0, 0)), isEmpty);
+    // Slipping: 110 by the 19th goes on to about 179
+    final slipping = on(19, spent(110, 0, 0)).single;
+    expect(slipping.name, 'Coffee');
+    expect(slipping.over, isFalse);
+    expect(slipping.pace, closeTo(179.47, 0.01));
+    // Parking was planned at nothing
+    expect(on(19, spent(60, 0, 7)).single.over, isTrue);
+  });
+
+  test('A balance the entries do not explain is found', () {
+    List<BalanceGap> gaps(String balance) => buildSnapshot({
+      'Accounts': tableFrom(
+        'Account,Institution,Kind,Type\nChecking,Bank,checking,asset\n',
+      ),
+      'Categories': tableFrom('Category,Type\nFood > Groceries,variable\n'),
+      'Transactions': tableFrom(
+        'Date,Amount,Category,Description,Account,Tags\n'
+        '2026-12-08,100,Food > Groceries,Market,Checking,\n',
+      ),
+      'Balances': tableFrom(
+        'Date,Account,Balance\n'
+        '2026-12-07,Checking,1000\n'
+        '2026-12-10,Checking,$balance\n',
+      ),
+    }, today: DateTime(2026, 12, 31)).gaps;
+
+    expect(gaps('900'), isEmpty);
+    expect(gaps('899.50'), isEmpty); // Cents
+    final gap = gaps('989.37').single;
+    expect(gap.amount, closeTo(89.37, 0.001));
+    expect(gap.from, DateTime(2026, 12, 7));
+    expect(gap.to, DateTime(2026, 12, 10));
+  });
+
+  testWidgets('Needs attention says what to look at', (tester) async {
+    var opened = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NeedsAttention(
+            data: buildSnapshot({
+              'Paychecks': tableFrom(
+                'Pay date,Item,Group,Amount\n2027-01-07,Gross pay,gross,3000\n',
+              ),
+            }, today: DateTime(2027, 1, 19)),
+            cuts: const [
+              CutAtRisk(name: 'Coffee', spent: 110, limit: 140, pace: 179),
+            ],
+            onPlan: () => opened++,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Needs attention'), findsOneWidget);
+    expect(find.textContaining('No entries since Jan 7'), findsOneWidget);
+    expect(find.textContaining('12 days to go'), findsOneWidget);
+    await tester.tap(find.textContaining(r'Coffee: $110 of $140'));
+    expect(opened, 1);
   });
 
   test('The calendar says which month it is, not the newest entry', () {

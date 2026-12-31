@@ -744,6 +744,8 @@ class FinanceSnapshot {
     required this.projection,
     required this.updatedOn,
     this.lastEntry,
+    this.today,
+    this.gaps = const [],
     this.isSample = false,
     this.notices = const [],
     this.syncStatus,
@@ -765,6 +767,8 @@ class FinanceSnapshot {
   final MonthDetail projection; // Its projection, starting from today
   final DateTime updatedOn; // How far into this month the data goes
   final DateTime? lastEntry; // Date of the newest record
+  final DateTime? today; // The calendar's date when the data was read
+  final List<BalanceGap> gaps; // Balances the entries don't explain
 
   /// The calendar's month: the one under way.
   DateTime get thisMonth => DateTime(updatedOn.year, updatedOn.month);
@@ -2757,6 +2761,68 @@ class PlannedMonth {
   double? get left => target == null ? null : target! - total;
   double get keep => detail.endingBalance - detail.startingBalance;
   int get items => placed.skip(1).where((p) => p.counted).length;
+}
+
+/// A balance that the entries since the one before don't explain.
+class BalanceGap {
+  const BalanceGap({
+    required this.account,
+    required this.amount,
+    required this.from,
+    required this.to,
+    this.isLiability = false,
+  });
+
+  final String account;
+  final double amount; // Recorded − expected
+  final DateTime from, to; // The entry to look for is between these
+  final bool isLiability; // The balance is what's owed
+}
+
+/// A category the user means to spend less in, and how it's going.
+class CutAtRisk {
+  const CutAtRisk({
+    required this.name,
+    required this.spent,
+    required this.limit,
+    required this.pace,
+  });
+
+  final String name; // "Coffee Shops"
+  final double spent;
+  final double limit; // The user's amount
+  final double pace; // The month's total if it goes on like this
+
+  bool get over => spent > limit + 0.5; // Cents aren't news
+}
+
+/// The cuts in [plan] that won't hold at the current pace, the furthest off
+/// first. [asOf] is how far into the month the entries go. A cut says nothing
+/// until half of it is spent: one coffee on the 2nd isn't a trend.
+List<CutAtRisk> cutsAtRisk(PlannedMonth plan, DateTime asOf) {
+  final days = DateTime(asOf.year, asOf.month + 1, 0).day;
+  final spent = <String, double>{};
+  for (final c in plan.detail.categorySpends) {
+    final path = c.path.join(' > ');
+    spent[path] = (spent[path] ?? 0) + c.amount;
+  }
+  final result = <CutAtRisk>[];
+  for (final s in plan.estimate.spends) {
+    final path = s.path.join(' > ');
+    final usual = plan.estimate.usual[path];
+    if (usual == null || s.amount >= usual - 0.005) continue; // Not a cut
+    final soFar = math.max(0.0, spent[path] ?? 0);
+    final cut = CutAtRisk(
+      name: s.path.last,
+      spent: soFar,
+      limit: s.amount,
+      pace: soFar / asOf.day * days,
+    );
+    final slipping = soFar >= s.amount / 2 && cut.pace > s.amount * 1.1;
+    if (soFar > 0.5 && (cut.over || slipping)) result.add(cut);
+  }
+  return result
+    ..sort((a, b) => (b.pace - b.limit).compareTo(a.pace - a.limit));
 }
 
 /// How a finished month went against its plan: everyday spending, each item,

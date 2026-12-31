@@ -580,6 +580,44 @@ FinanceSnapshot buildSnapshot(
     return record.balance + movesBetween(account, record.date, date);
   }
 
+  /// The balances recorded this month that the entries don't explain: a
+  /// missing entry, or a wrong amount, account or date.
+  List<BalanceGap> gapsIn(DateTime month) {
+    final gaps = <BalanceGap>[];
+    for (final account in isLiability.keys.where(isSpendable)) {
+      final records = [
+        for (final b in balances)
+          if (b.account == account && !b.date.isAfter(updatedOn)) b,
+      ]..sort((a, b) => a.date.compareTo(b.date));
+      var amount = 0.0;
+      DateTime? from, to;
+      for (var i = 1; i < records.length; i++) {
+        final (before, now) = (records[i - 1], records[i]);
+        if (now.date.isBefore(month) || before.estimated) continue;
+        final gap =
+            now.balance -
+            before.balance -
+            movesBetween(account, before.date, now.date);
+        if (gap.abs() < 1) continue; // Cents aren't worth a look
+        amount += gap;
+        from ??= before.date;
+        to = now.date;
+      }
+      // Two that cancel out: a purchase recorded a day late
+      if (from == null || to == null || amount.abs() < 1) continue;
+      gaps.add(
+        BalanceGap(
+          account: account,
+          amount: amount,
+          from: from,
+          to: to,
+          isLiability: isLiability[account]!,
+        ),
+      );
+    }
+    return gaps;
+  }
+
   /// What you actually have at the end of [date]: checking + cash − what's
   /// owed on credit cards. Null when none of them has a balance yet.
   double? availableOn(DateTime date) {
@@ -1058,6 +1096,10 @@ FinanceSnapshot buildSnapshot(
     syncStatus: syncStatus,
     updatedOn: updatedOn,
     lastEntry: newest,
+    today: today == null
+        ? null
+        : DateTime(today.year, today.month, today.day),
+    gaps: gapsIn(DateTime(updatedOn.year, updatedOn.month)),
     notices: problems,
   );
 }
