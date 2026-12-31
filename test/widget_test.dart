@@ -1069,12 +1069,26 @@ void main() {
     expect(mine.monthlyNet, closeTo(483, 0.01)); // 7,240 − 4,257 − 2,500
   });
 
-  testWidgets('Cash flow: MTD by default, and each range has its chart', (
+  test('A balance of nothing has no sign', () {
+    expect(formatBalance(-0.0), r'$0.00');
+    expect(formatBalance(-0.001), r'$0.00');
+    expect(formatBalance(-608.84), r'−$608.84');
+    expect(formatBalance(143), r'$143.00'); // A credit on the card
+  });
+
+  testWidgets('Cash flow: 6M by default, and each range has its chart', (
     tester,
   ) async {
     await pumpApp(tester);
 
+    // The trend first: this month is already in the header
+    expect(find.byType(MirroredCashFlowChart), findsOneWidget);
+
     // MTD: the pace chart, compared with the same days of last month.
+    await tester.ensureVisible(find.text('MTD'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('MTD'));
+    await tester.pumpAndSettle();
     expect(find.byType(PaceChart), findsOneWidget);
     expect(find.text('Nov 1 – 27'), findsOneWidget);
     expect(find.textContaining('vs Oct 1 – 27'), findsWidgets);

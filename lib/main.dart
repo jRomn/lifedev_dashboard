@@ -251,6 +251,10 @@ String formatDollars(double amount) {
   ).format(amount);
 }
 
+/// A balance with its sign: "−$608.84", and a plain "$0.00" for nothing.
+String formatBalance(double amount) =>
+    '${amount <= -0.005 ? '−' : ''}${formatDollars(amount.abs())}';
+
 /// Whole dollars, for labels: 1085.99 → "$1,086".
 String formatWholeDollars(double amount) => NumberFormat.simpleCurrency(
   locale: 'en_US',
@@ -10638,9 +10642,7 @@ class MoneySplit extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  g == MoneyGroup.owed && total > 0
-                      ? '−${formatDollars(total)}'
-                      : formatDollars(total),
+                  formatBalance(g == MoneyGroup.owed ? -total : total),
                   style: textTheme.titleSmall?.copyWith(
                     color: g == MoneyGroup.locked ? null : colorOf(g),
                   ),
@@ -10667,9 +10669,11 @@ class MoneySplit extends StatelessWidget {
                   const SizedBox(width: 8),
                   Text(
                     // A card balance is taken from Accessible
-                    a.isLiability && g == MoneyGroup.accessible
-                        ? '−${formatDollars(a.amount)}'
-                        : formatDollars(a.amount),
+                    formatBalance(
+                      a.isLiability && g == MoneyGroup.accessible
+                          ? -a.amount
+                          : a.amount,
+                    ),
                     style: textTheme.bodySmall,
                   ),
                 ],
@@ -10762,7 +10766,19 @@ class CashFlowCard extends StatefulWidget {
 }
 
 class _CashFlowCardState extends State<CashFlowCard> {
-  CashFlowRange _range = CashFlowRange.monthToDate; // [STATE] Selected range
+  // [STATE] Selected range: the trend, once a month is complete. This month
+  // is already in the header
+  late CashFlowRange _range = _hasHistory
+      ? CashFlowRange.sixMonths
+      : CashFlowRange.monthToDate;
+
+  bool get _hasHistory {
+    final today = widget.days.isEmpty
+        ? DateTime.now()
+        : widget.days.last.start;
+    final thisMonth = DateTime(today.year, today.month);
+    return widget.months.any((m) => m.start.isBefore(thisMonth));
+  }
 
   @override
   Widget build(BuildContext context) {
