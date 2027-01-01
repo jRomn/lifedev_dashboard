@@ -2952,6 +2952,111 @@ class PlannedMonth {
   int get items => placed.skip(1).where((p) => p.counted).length;
 }
 
+/// How a month under way is going against its target.
+enum MonthPace {
+  started, // Too early to say
+  onTrack,
+  fast, // Ahead of the calendar
+  over, // Past the target, counting what's planned
+}
+
+/// Is the month on its way? What was spent against what the target allows by
+/// now. Planned items aren't judged by the day: one is allowed in full once
+/// it's bought. The rest of the target is spread over the month's days.
+class MonthProgress {
+  const MonthProgress({
+    required this.pace,
+    required this.target,
+    required this.spent,
+    required this.left,
+    required this.expected,
+    required this.unplanned,
+    this.cause,
+  });
+
+  /// [asOf] is how far into the month the entries go. Null without a target.
+  static MonthProgress? of(PlannedMonth plan, DateTime asOf) {
+    final target = plan.target;
+    if (target == null || target <= 0) return null;
+    final time =
+        asOf.day / DateTime(asOf.year, asOf.month + 1, 0).day; // 0–1
+    final spent = plan.detail.discretionarySpendTotal;
+    final left = target - plan.total;
+
+    var items = 0.0; // Set aside for the list
+    var bought = 0.0; // What's paid of it, up to what was planned
+    var unplanned = 0.0; // Paid past the plan, in any part of it
+    final listed = <String, double>{}; // Category → its items' amount
+    for (final p in plan.placed) {
+      final e = p.expense;
+      final amount = e == null ? plan.everydayPlanned : (e.on ? e.amount : 0.0);
+      unplanned += math.max(0.0, p.spent - amount);
+      if (e == null) continue;
+      items += amount;
+      bought += math.min(p.spent, amount);
+      listed[e.category] = (listed[e.category] ?? 0) + amount;
+    }
+    final expected = bought + math.max(0.0, target - items) * time;
+    final ahead = spent - expected;
+
+    // What's behind it: the category furthest past its share
+    final usual = {
+      for (final s in plan.estimate.spends) s.path.join(' > '): s.amount,
+    };
+    final past = <String, double>{};
+    void add(List<String> path, double amount) {
+      final key = path.join(' > ');
+      final daily = usual[key];
+      final extra = amount - (listed[key] ?? (daily ?? 0) * time);
+      if (extra <= 0) return;
+      // "Coffee Shops" when it's a habit, "Clothing" when it isn't
+      final name = daily != null || path.first == 'Loans'
+          ? path.last
+          : path.first;
+      past[name] = (past[name] ?? 0) + extra;
+    }
+
+    for (final s in plan.detail.categorySpends) {
+      if (!s.essential) add(s.path, s.amount);
+    }
+    for (final l in plan.detail.loans) {
+      add(['Loans', l.name, 'Extra principal'], l.extraPrincipal);
+    }
+    final gap = left < -0.5 ? -left : ahead; // What it has to explain
+    final most = past.entries.fold<MapEntry<String, double>?>(
+      null,
+      (a, e) => a == null || e.value > a.value ? e : a,
+    );
+
+    return MonthProgress(
+      pace: left < -0.5
+          ? MonthPace.over
+          : asOf.day <= 3
+          ? MonthPace.started
+          // A little ahead isn't news
+          : ahead > target * 0.05
+          ? MonthPace.fast
+          : MonthPace.onTrack,
+      target: target,
+      spent: spent,
+      left: left,
+      expected: expected,
+      unplanned: unplanned,
+      cause: most != null && most.value >= gap / 2 ? most.key : null,
+    );
+  }
+
+  final MonthPace pace;
+  final double target;
+  final double spent;
+  final double left; // Of the target, counting what's planned
+  final double expected; // What the target allows by now
+  final double unplanned; // Spent past the plan
+  final String? cause; // The category behind most of it
+
+  double get ahead => spent - expected;
+}
+
 /// A balance that the entries since the one before don't explain.
 class BalanceGap {
   const BalanceGap({
@@ -3694,6 +3799,16 @@ class MoneyPath {
   RoadStop? get next {
     final i = nextStop(stops);
     return i == null ? null : stops[i];
+  }
+
+  /// The month the next goal would be reached with [extra] more money: what
+  /// was spent without a plan, to see whether it moved the date. Null = not
+  /// within the forecast.
+  DateTime? nextReachedWith(double extra) {
+    final amount = next?.amount ?? 0;
+    if (amount <= 0) return null;
+    if (basis.endOfMonth + extra >= amount) return basis.thisMonth;
+    return ahead.where((m) => m.balance + extra >= amount).firstOrNull?.month;
   }
 }
 

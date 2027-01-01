@@ -3414,6 +3414,131 @@ void main() {
     expect(opened, 1);
   });
 
+  test('Is the month on track? Its target against the calendar', () {
+    final january = DateTime(2027);
+    final boots = PlannedExpense(
+      name: 'Boots',
+      category: 'Clothing > Footwear',
+      amount: 200,
+      month: january,
+    );
+    // A target of $2,000. Everyday is $300: coffee
+    MonthProgress on(int day, Map<List<String>, double> spent) {
+      final detail = MonthDetail(
+        paychecks: const [],
+        startingBalance: 5000,
+        fixedExpenses: const [],
+        variableExpenses: const [],
+        categorySpends: [
+          for (final e in spent.entries) CategorySpend(e.key, e.value),
+        ],
+      );
+      return MonthProgress.of(
+        PlannedMonth(
+          month: january,
+          expenses: [boots],
+          estimate: const EverydayEstimate(
+            amount: 300,
+            spends: [
+              CategorySpend(['Food', 'Coffee'], 300),
+            ],
+          ),
+          placed: placeExpenses(
+            [boots],
+            everyday: 300,
+            target: 2000,
+            actual: detail,
+          ),
+          detail: detail,
+          everydayPlanned: 300,
+          target: 2000,
+        ),
+        DateTime(2027, 1, day),
+      )!;
+    }
+
+    // Too early to say
+    expect(on(1, {const ['Food', 'Coffee']: 20}).pace, MonthPace.started);
+
+    // The boots on the 5th: planned, so it isn't going fast
+    final bought = on(5, {const ['Clothing', 'Footwear']: 200});
+    expect(bought.pace, MonthPace.onTrack);
+    expect(bought.expected, closeTo(200 + 1800 * 5 / 31, 0.001));
+    expect(bought.unplanned, 0);
+
+    // The same on something that wasn't planned
+    final coat = on(5, {const ['Clothing', 'Outerwear']: 600});
+    expect(coat.pace, MonthPace.fast);
+    expect(coat.cause, 'Clothing');
+    expect(coat.unplanned, 300); // Past the 300 of everyday spending
+    // By the 20th there was time for it
+    expect(
+      on(20, {const ['Clothing', 'Outerwear']: 600}).pace,
+      MonthPace.onTrack,
+    );
+
+    // A habit goes by its own name
+    expect(on(5, {const ['Food', 'Coffee']: 450}).cause, 'Coffee');
+
+    // Past the target says so, even on the first day
+    final over = on(1, {const ['Travel', 'Flights']: 2100});
+    expect(over.pace, MonthPace.over);
+    expect(over.left, -300); // The boots are still planned
+  });
+
+  testWidgets("The story's first step says how the month is going", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final data = sampleSnapshot(); // November 27
+    Future<void> show(double target) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: StoryStrip(
+              data: data,
+              saved: (
+                // Enough for what was bought: nothing is out of the plan
+                expenses: [
+                  PlannedExpense(
+                    name: '',
+                    category: '',
+                    amount: 5000,
+                    month: DateTime(2026, 11),
+                  ),
+                ],
+                numbers: const {},
+                tracking: Tracking(
+                  started: DateTime(2026, 11),
+                  expected: const {},
+                  discretionaryTarget: target,
+                ),
+                goals: null,
+                plans: const [],
+              ),
+              path: MoneyPath.of(data),
+              onMonth: () {},
+              onPlan: (_) {},
+              onGoal: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await show(10000);
+    expect(find.textContaining('On track'), findsOneWidget);
+    expect(find.text('Today'), findsOneWidget); // The mark on the bar
+    expect(find.text('Nothing needs your attention'), findsOneWidget);
+
+    // Past it: the amount, and the line below doesn't contradict it
+    await show(100);
+    expect(find.textContaining('over your target'), findsWidgets);
+    expect(find.text('Nothing needs your attention'), findsNothing);
+  });
+
   test('The calendar says which month it is, not the newest entry', () {
     FinanceSnapshot on(DateTime today) => buildSnapshot({
       'Paychecks': tableFrom(

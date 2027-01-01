@@ -817,23 +817,24 @@ class StoryStrip extends StatelessWidget {
         ? ended
         : null;
     final coming = plan(nextMonth);
+    final underWay = data.months.containsKey(thisMonth)
+        ? plan(thisMonth)
+        : null;
+    final progress = underWay == null
+        ? null
+        : MonthProgress.of(underWay, today);
     // With nothing entered this month yet, last month is still the news
     final now = toClose != null
         ? _over(context, toClose, close: true)
         : ended != null && !data.months.containsKey(thisMonth)
         ? _over(context, ended, close: false)
-        : _now(
-            context,
-            data.months.containsKey(thisMonth) ? plan(thisMonth) : null,
-            thisMonth,
-          );
+        : _now(context, underWay, thisMonth, progress);
     // One step stands out: the one to act on
     final next = _coming(context, coming, highlighted: toClose == null);
     // What gets the user closer to the goal: the month under way or, on its
     // last day, the next one
-    final ahead =
-        data.months.containsKey(thisMonth) && daysLeftIn(data.day) > 0
-        ? (month: thisMonth, adds: restOfMonth(data, plan(thisMonth)))
+    final ahead = underWay != null && daysLeftIn(data.day) > 0
+        ? (month: thisMonth, adds: restOfMonth(data, underWay))
         : (month: nextMonth, adds: coming.keep);
     final goal = _goal(context, ahead);
 
@@ -884,13 +885,14 @@ class StoryStrip extends StatelessWidget {
                     ],
                   ),
           ),
-          const SizedBox(height: 12),
-          const Divider(height: 1),
           NeedsAttention(
             data: data,
-            cuts: data.months.containsKey(thisMonth)
-                ? cutsAtRisk(plan(thisMonth), today)
-                : const [],
+            cuts: underWay == null ? const [] : cutsAtRisk(underWay, today),
+            // It can't say "nothing" while the month above says something
+            calm:
+                progress == null ||
+                progress.pace == MonthPace.started && !_moved(progress) ||
+                progress.pace == MonthPace.onTrack && !_moved(progress),
             onPlan: () => onPlan(thisMonth),
           ),
         ],
@@ -954,10 +956,14 @@ class StoryStrip extends StatelessWidget {
     );
   }
 
-  /// This month: what was kept, or what's left of its target.
-  Widget _now(BuildContext context, PlannedMonth? plan, DateTime month) {
+  /// This month: how it's going against its target, or what was kept.
+  Widget _now(
+    BuildContext context,
+    PlannedMonth? plan,
+    DateTime month,
+    MonthProgress? progress,
+  ) {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
-    final colors = Theme.of(context).colorScheme; // [STYLING]
     final label = '${DateFormat('MMMM').format(month)} so far';
     if (plan == null) {
       return _StoryStep(
@@ -969,9 +975,8 @@ class StoryStrip extends StatelessWidget {
       );
     }
     final flow = CashFlowSummary.of(plan.detail);
-    final target = plan.target;
-    if (target == null || target <= 0) {
-      final kept = flow.net >= 0;
+    if (progress == null) {
+      final kept = flow.net >= 0; // Without a target, what it kept so far
       return _StoryStep(
         icon: Icons.waterfall_chart,
         label: label,
@@ -993,31 +998,88 @@ class StoryStrip extends StatelessWidget {
         onTap: onMonth,
       );
     }
-    final left = target - plan.total;
-    final spent = plan.detail.discretionarySpendTotal;
+    return _pace(context, label, progress);
+  }
+
+  /// Am I on track? The answer, its proof (the bar against today), what's
+  /// left, and what it does to the goal. When something's wrong, it says what.
+  Widget _pace(BuildContext context, String label, MonthProgress p) {
+    final palette = AppColors.of(context); // [STYLING] Colors by meaning
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final (number, words, color) = switch (p.pace) {
+      MonthPace.over => (
+        formatWholeDollars(-p.left),
+        'over your target',
+        palette.bad,
+      ),
+      MonthPace.fast => ('Going fast', '', palette.watch),
+      _ when _moved(p) => (
+        formatWholeDollars(p.unplanned),
+        "you didn't plan",
+        palette.watch,
+      ),
+      MonthPace.started => ('Just started', '', null),
+      MonthPace.onTrack => ('On track', '', palette.good),
+    };
+    final target = formatWholeDollars(p.target);
+    final left = '${formatWholeDollars(p.left)} left of $target after your plans';
+    final goal = _goalDate(p);
+    // The entries may stop before today: the mark says where
+    final upTo = data.updatedOn;
+    final today =
+        upTo.month == data.day.month && upTo.day == data.day.day;
+    final day = DateFormat('MMM d').format(upTo);
+    final ahead =
+        '${formatWholeDollars(p.ahead)} ahead of ${today ? 'today' : day}'
+        '${p.cause == null ? '' : ', mostly ${p.cause}'}';
     return _StoryStep(
       icon: Icons.waterfall_chart,
       label: label,
-      number: formatWholeDollars(left.abs()),
-      words: left >= 0 ? 'free to choose' : 'over your target',
-      color: left >= 0 ? null : palette.bad,
-      parts: [
-        (spent / target, left >= 0 ? colors.primary : palette.bad),
-        // Planned, not paid yet
-        (
-          (plan.total - spent) / target,
-          colors.primary.withValues(alpha: 0.35),
-        ),
-      ],
-      notes: [
-        '${formatWholeDollars(spent)} spent of ${formatWholeDollars(target)}',
-        flow.net >= 0
-            ? '${formatWholeDollars(flow.net)} kept so far'
-            : '${formatWholeDollars(-flow.net)} more went out so far',
-      ],
+      number: number,
+      words: words,
+      color: color,
+      parts: [(p.spent / p.target, color ?? colors.primary)],
+      mark: (
+        share: (p.expected / p.target).clamp(0.0, 1.0).toDouble(),
+        label: today ? 'Today' : day,
+      ),
+      notes: switch (p.pace) {
+        MonthPace.over => [
+          '${formatWholeDollars(p.spent)} spent of $target'
+              '${p.spent > p.target ? '' : ', and more is planned'}',
+          if (!_moved(p) && p.cause != null) 'Mostly ${p.cause}' else ?goal,
+        ],
+        MonthPace.fast => [left, ahead, if (_moved(p)) ?goal],
+        _ => [left, ?goal],
+      },
       action: 'See where it went',
       onTap: onMonth,
     );
+  }
+
+  /// Whether what wasn't planned moved the next goal to a later month.
+  bool _moved(MonthProgress p) {
+    if (p.unplanned < 1) return false;
+    final planned = path.nextReachedWith(p.unplanned);
+    final now = path.next?.reached; // The date Projection shows
+    return planned != null && (now == null || planned.isBefore(now));
+  }
+
+  /// "Your fund is still set for February", or "Your fund moves to March".
+  String? _goalDate(MonthProgress p) {
+    final next = path.next;
+    if (next == null || next.amount <= 0) return null;
+    final name = next.name.endsWith(_fundName) ? 'Your fund' : next.name;
+    final now = next.reached;
+    if (now == null) return _moved(p) ? '$name is no longer in sight' : null;
+    final today = data.day;
+    final far = (now.year - today.year) * 12 + now.month - today.month >= 12;
+    final when = DateFormat(far ? 'MMMM yyyy' : 'MMMM').format(now);
+    return _moved(p)
+        ? '$name moves to $when'
+        : p.pace == MonthPace.started
+        ? '$name is set for $when'
+        : '$name is still set for $when';
   }
 
   /// The month that ended: what it left, and the way to [close] it.
@@ -1176,10 +1238,12 @@ class NeedsAttention extends StatelessWidget {
     required this.data,
     required this.cuts,
     required this.onPlan,
+    this.calm = true,
   });
 
   final FinanceSnapshot data;
   final List<CutAtRisk> cuts;
+  final bool calm; // false = with nothing to list, it says nothing
   final VoidCallback onPlan; // This month's Planned spending
 
   static const _quietDays = 7; // No entries for longer than this: say so
@@ -1279,18 +1343,22 @@ class NeedsAttention extends StatelessWidget {
       ),
     );
 
-    if (items.isEmpty) {
-      return line(
-        icon: Icons.check_circle_outline_rounded,
-        color: palette.good,
-        what: 'Nothing needs your attention',
-      );
-    }
+    if (items.isEmpty && !calm) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 10),
-        Text('Needs attention', style: textTheme.titleMedium),
+        const SizedBox(height: 12),
+        const Divider(height: 1),
+        if (items.isEmpty)
+          line(
+            icon: Icons.check_circle_outline_rounded,
+            color: palette.good,
+            what: 'Nothing needs your attention',
+          )
+        else ...[
+          const SizedBox(height: 10),
+          Text('Needs attention', style: textTheme.titleMedium),
+        ],
         for (final item in items)
           line(
             icon: Icons.error_outline_rounded,
@@ -1347,6 +1415,7 @@ class _StoryStep extends StatelessWidget {
     this.number,
     this.color,
     this.parts = const [],
+    this.mark,
     this.notes = const [],
     this.highlighted = false,
     this.first = false,
@@ -1358,6 +1427,7 @@ class _StoryStep extends StatelessWidget {
   final String words; // "kept", beside it
   final Color? color; // Of the number, when it has a meaning
   final List<(double share, Color color)> parts; // Of the bar, 0–1
+  final ({double share, String label})? mark; // A line across the bar
   final List<String> notes; // A line each
   final String action;
   final bool highlighted;
@@ -1431,29 +1501,66 @@ class _StoryStep extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          const SizedBox(height: 8),
-          if (slices.isNotEmpty) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: SizedBox(
-                height: 6,
-                child: ColoredBox(
-                  color: highlighted
-                      ? colors.surfaceContainerLowest
-                      : colors.surfaceContainerHighest,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final (flex, color) in slices)
-                        Expanded(flex: flex, child: ColoredBox(color: color)),
-                      if (room > 0) Spacer(flex: room),
-                    ],
+          const SizedBox(height: 4),
+          if (slices.isNotEmpty || mark != null) ...[
+            SizedBox(
+              height: 14,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: SizedBox(
+                      height: 6,
+                      child: ColoredBox(
+                        color: highlighted
+                            ? colors.surfaceContainerLowest
+                            : colors.surfaceContainerHighest,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final (flex, color) in slices)
+                              Expanded(
+                                flex: flex,
+                                child: ColoredBox(color: color),
+                              ),
+                            if (room > 0) Spacer(flex: room),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                  if (mark case final mark?)
+                    Align(
+                      alignment: Alignment(mark.share * 2 - 1, 0),
+                      child: SizedBox(
+                        width: 2,
+                        height: 14,
+                        child: ColoredBox(color: colors.onSurface),
+                      ),
+                    ),
+                ],
               ),
             ),
-            const SizedBox(height: 8),
-          ],
+            // [LAYOUT] The mark's name. The other steps keep its room, so the
+            // notes of the three start on the same line
+            SizedBox(
+              height: 16,
+              child: mark == null
+                  ? null
+                  : Align(
+                      alignment: Alignment(mark!.share * 2 - 1, 0),
+                      child: Text(
+                        mark!.label,
+                        style: textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+            ),
+            const SizedBox(height: 2),
+          ] else
+            const SizedBox(height: 4),
           for (final note in notes) Text(note, style: muted),
           const SizedBox(height: 10),
           // [LAYOUT] At the bottom, so the three actions line up
