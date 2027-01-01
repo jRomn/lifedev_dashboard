@@ -1569,6 +1569,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       data,
       numbers: saved?.numbers ?? const {},
       savedGoals: saved?.goals,
+      expenses: saved?.expenses ?? const [],
+      tracking: saved?.tracking,
       plan: [
         for (final p in saved?.plans ?? const <Plan>[])
           if (p.on) ...p.items,
@@ -2116,6 +2118,7 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
   Tracking? _tracking; // [STATE] The saved forecast being tracked
   List<Tracking> _history = const []; // [STATE] Past ones, newest first
   List<Goal>? _goals; // [STATE] Goals in priority order; null = never saved
+  List<PlannedExpense> _expenses = const []; // [STATE] Every month's
   late final _jump = ValueNotifier<String?>(widget.goal); // A stop to show on the roadmap
 
   @override
@@ -2132,6 +2135,9 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
     });
     widget.plans.loadHistory().then((loaded) {
       if (mounted) setState(() => _history = loaded); // [STATE]
+    });
+    widget.plans.loadExpenses().then((loaded) {
+      if (mounted) setState(() => _expenses = loaded); // [STATE]
     });
     widget.plans.loadGoals().then((loaded) {
       if (mounted && loaded != null) setState(() => _goals = loaded); // [STATE]
@@ -2213,6 +2219,8 @@ class _ProjectionScreenState extends State<ProjectionScreen> {
       numbers: _numbers,
       plan: planItems,
       savedGoals: _goals,
+      expenses: _expenses,
+      tracking: _tracking,
     );
     final basis = path.basis;
     final goals = path.goals;
@@ -3254,7 +3262,13 @@ class MilestoneBadge extends StatelessWidget {
               children: [
                 Icon(icon, size: 15, color: color),
                 const SizedBox(width: 4),
-                Flexible(child: Text(name, style: style)),
+                // "3-month Emergency fund": a name of its own here
+                Flexible(
+                  child: Text(
+                    name.replaceFirst('emergency fund', 'Emergency fund'),
+                    style: style,
+                  ),
+                ),
               ],
             ),
           ),
@@ -6234,10 +6248,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
   String? _typing; // [STATE] Everyday's category to type in, for a moment
   PlannedExpense? _editing; // [STATE] The expense being edited
   bool _everyday = false; // [STATE] Everyday's total is being edited
-  // [STATE] Everyday is open, by category: from the start when the month is
-  // under way and there are cuts to follow
-  late bool _categories =
-      widget.actual != null && widget.estimate.usual.isNotEmpty;
+  bool _categories = false; // [STATE] Everyday is open, by category
   bool _how = false; // [STATE] How "You'd keep" is worked out is showing
   PlannedExpense? _hot; // [STATE] The row under the pointer
 

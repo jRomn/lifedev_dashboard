@@ -973,7 +973,7 @@ void main() {
       ),
     );
     await show('Drops below your 3-month emergency fund in Aug 2027');
-    await tester.tap(find.text('3-month emergency fund')); // Its own badge
+    await tester.tap(find.text('3-month Emergency fund')); // Its own badge
     expect(opened, '3-month emergency fund'); // The stop's name
 
     await show('Runs out of money in Aug 2027');
@@ -1971,6 +1971,14 @@ void main() {
     expect(
       forecastHeadline(forecast(flat, months: 3), flat, within: 'the next year'),
       "At this pace you'll stay below a 3-month emergency fund for the next year.",
+    );
+    // This month comes first: it can get there by itself
+    final soon = flat.withNumbers(const {}, restOfMonth: 1500);
+    expect(soon.endOfMonth, 12500);
+    expect(forecast(soon).first.balance, forecast(flat).first.balance + 1500);
+    expect(
+      forecastHeadline(forecast(soon), soon),
+      "At this pace you'll reach a 3-month emergency fund in December 2026.",
     );
   });
 
@@ -3058,6 +3066,9 @@ void main() {
       february.detail.startingBalance,
       closeTo(4980 + rest, 0.001),
     );
+    // Projection goes on from the same place
+    final path = MoneyPath.of(early, expenses: items);
+    expect(path.basis.restOfMonth, closeTo(rest, 0.001));
     // The boots are still to come out of it
     final without = PlannedMonth.of(
       early,

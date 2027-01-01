@@ -1314,10 +1314,21 @@ class ForecastBasis {
     this.latestNetPay,
     this.months = 3,
     this.discretionaryTop = const [],
+    this.restOfMonth = 0,
   });
 
   final DateTime start; // Today: the forecast begins after this
   final double startBalance; // Accessible money today
+  final double restOfMonth; // What this month still adds to it, or takes
+
+  /// Accessible money when this month ends: where next month begins.
+  double get endOfMonth => startBalance + restOfMonth;
+
+  DateTime get thisMonth => DateTime(start.year, start.month);
+
+  /// Whether this month gets to an [amount] not there yet.
+  bool reachesThisMonth(double amount) =>
+      startBalance < amount && endOfMonth >= amount;
   final double netPay; // Take-home per paycheck (the latest)
   final DateTime? lastPayDate; // Pay repeats every 14 days from here
   final double essentials; // Per month: median of the last 6 complete months
@@ -1330,7 +1341,10 @@ class ForecastBasis {
 
   /// The same basis with the user's own numbers where given (keys:
   /// startBalance, netPay, essentials, otherSpending).
-  ForecastBasis withNumbers(Map<String, double> numbers) => ForecastBasis(
+  ForecastBasis withNumbers(
+    Map<String, double> numbers, {
+    double? restOfMonth,
+  }) => ForecastBasis(
     start: start,
     startBalance: numbers['startBalance'] ?? startBalance,
     netPay: numbers['netPay'] ?? netPay,
@@ -1342,6 +1356,7 @@ class ForecastBasis {
     latestNetPay: latestNetPay,
     months: this.months,
     discretionaryTop: discretionaryTop,
+    restOfMonth: restOfMonth ?? this.restOfMonth,
   );
 
   /// Take-home in a usual month: two paychecks.
@@ -1440,14 +1455,15 @@ ForecastBasis forecastBasis(FinanceSnapshot data, {int months = 3}) {
   );
 }
 
-/// The forecast for the [months] after today, with the [plan]'s items.
+/// The forecast for the [months] after this one, with the [plan]'s items. It
+/// begins where this month will end, not with today's money.
 List<ForecastMonth> forecast(
   ForecastBasis basis, {
   List<PlanItem> plan = const [],
   int months = 12,
 }) {
   final result = <ForecastMonth>[];
-  var balance = basis.startBalance;
+  var balance = basis.endOfMonth;
   for (var i = 1; i <= months; i++) {
     final month = DateTime(basis.start.year, basis.start.month + i);
     final paychecks = basis.paychecksIn(month);
@@ -1497,6 +1513,14 @@ String forecastHeadline(
     return months.last.balance >= basis.startBalance
         ? "At this pace you'll keep growing your Accessible money."
         : "At this pace you'll spend down your Accessible money.";
+  }
+  // This month may get there already
+  for (final n in const [3, 6]) {
+    if (now < n && basis.reachesThisMonth(basis.essentials * n)) {
+      if (n == 3 && basis.reachesThisMonth(basis.essentials * 6)) continue;
+      return "At this pace you'll reach a $n-month emergency fund in "
+          '${when(basis.thisMonth)}.';
+    }
   }
   if (now < 3) {
     return s.threeMonths == null
@@ -1890,7 +1914,7 @@ class Tracking {
     return Tracking(
       started: first,
       // Where the expected line begins: the end of the month before
-      startBalance: offset == 1 ? basis.startBalance : all[offset - 2].balance,
+      startBalance: offset == 1 ? basis.endOfMonth : all[offset - 2].balance,
       discretionaryTarget: basis.otherSpending,
       expected: {for (final m in kept) m.month: m.balance},
       targets: {
@@ -2660,8 +2684,9 @@ class GoalStatus {
 List<GoalStatus> goalStatuses(
   List<Goal> goals,
   double startBalance,
-  List<ForecastMonth> months,
-) {
+  List<ForecastMonth> months, {
+  ForecastBasis? basis, // For a goal that this month reaches
+}) {
   final result = <GoalStatus>[];
   var before = 0.0;
   for (final g in goals) {
@@ -2672,6 +2697,8 @@ List<GoalStatus> goalStatuses(
     DateTime? reached;
     if (startBalance >= cumulative) {
       reached = months.isEmpty ? g.by : months.first.month;
+    } else if (basis != null && basis.reachesThisMonth(cumulative)) {
+      reached = basis.thisMonth;
     } else {
       for (final m in months) {
         if (m.balance >= cumulative) {
@@ -2683,7 +2710,8 @@ List<GoalStatus> goalStatuses(
     final atDate = months
         .where((m) => !m.month.isAfter(g.by))
         .lastOrNull;
-    final balanceAtDate = atDate?.balance ?? startBalance;
+    final balanceAtDate =
+        atDate?.balance ?? basis?.endOfMonth ?? startBalance;
     final monthsLeft = months.where((m) => !m.month.isAfter(g.by)).length;
     final missing = math.max(0.0, cumulative - startBalance);
     final shortBy = math.max(0.0, cumulative - balanceAtDate);
@@ -3192,7 +3220,7 @@ class PlanImpact {
           after[i].balance < floor && without[i].balance >= floor;
       bool falls(int i) =>
           under(i) &&
-          (i == 0 ? basis.startBalance : after[i - 1].balance) >= floor;
+          (i == 0 ? basis.endOfMonth : after[i - 1].balance) >= floor;
       int? firstFall(int from, int to) {
         for (var i = from; i < to; i++) {
           if (falls(i)) return i;
@@ -3233,7 +3261,7 @@ class PlanImpact {
     if (essentials > 0) {
       for (final n in const [1, 3, 6]) {
         final amount = essentials * n;
-        if (basis.startBalance >= amount) continue;
+        if (basis.endOfMonth >= amount) continue;
         final before = reached(without, amount), later = reached(after, amount);
         if (before == later) continue;
         return PlanImpact._(
@@ -3445,7 +3473,9 @@ List<RoadStop> roadmapOf(
       label: n == 1 ? '1 month' : '$n months',
       amount: amount,
       state: today >= amount ? StopState.done : StopState.ahead,
-      reached: months.where((m) => m.balance >= amount).firstOrNull?.month,
+      reached: basis.reachesThisMonth(amount)
+          ? basis.thisMonth
+          : months.where((m) => m.balance >= amount).firstOrNull?.month,
       status: own,
     );
   }
@@ -3531,12 +3561,27 @@ class MoneyPath {
     Map<String, double> numbers = const {},
     List<PlanItem> plan = const [],
     List<Goal>? savedGoals,
+    List<PlannedExpense> expenses = const [], // This month's plan
+    Tracking? tracking,
   }) {
     final fromData = forecastBasis(
       data,
       months: (numbers['basedOn'] ?? 3).round(), // 1, 3 or 6 months
     );
-    final basis = fromData.withNumbers(numbers);
+    // This month first, as it's planned: the forecast goes on from its end
+    final basis = fromData.withNumbers(
+      numbers,
+      restOfMonth: restOfMonth(
+        data,
+        PlannedMonth.of(
+          data,
+          data.thisMonth,
+          expenses: expenses,
+          tracking: tracking,
+          basedOn: everydayMonths(numbers, data.thisMonth),
+        ),
+      ),
+    );
 
     // Goals: saved, or the emergency fund to start with
     final today = data.updatedOn;
@@ -3558,7 +3603,12 @@ class MoneyPath {
       ),
     );
     final ahead = forecast(basis, plan: plan, months: horizon);
-    final statuses = goalStatuses(goals, basis.startBalance, ahead);
+    final statuses = goalStatuses(
+      goals,
+      basis.startBalance,
+      ahead,
+      basis: basis,
+    );
 
     // The 401(k) share of the latest paycheck
     final paychecks = [for (final m in data.months.values) ...m.paychecks]
