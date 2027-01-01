@@ -831,9 +831,11 @@ class StoryStrip extends StatelessWidget {
         ? _over(context, ended, close: false)
         : _now(context, underWay, thisMonth, progress);
     // One step stands out at most: the one to act on
+    final outlook = MonthOutlook.of(coming, path);
     final next = _coming(
       context,
       coming,
+      outlook,
       highlighted: toClose == null && timeToPlan(nextMonth, data.day),
     );
     // What gets the user closer to the goal: the month under way or, on its
@@ -893,11 +895,12 @@ class StoryStrip extends StatelessWidget {
           NeedsAttention(
             data: data,
             cuts: underWay == null ? const [] : cutsAtRisk(underWay, today),
-            // It can't say "nothing" while the month above says something
+            // It can't say "nothing" while a month above says something
             calm:
-                progress == null ||
-                progress.pace == MonthPace.started && !_moved(progress) ||
-                progress.pace == MonthPace.onTrack && !_moved(progress),
+                !(coming.target != null && outlook.warns) &&
+                (progress == null ||
+                    progress.pace == MonthPace.started && !_moved(progress) ||
+                    progress.pace == MonthPace.onTrack && !_moved(progress)),
             onPlan: () => onPlan(thisMonth),
           ),
         ],
@@ -1125,10 +1128,12 @@ class StoryStrip extends StatelessWidget {
     );
   }
 
-  /// Next month: what's free to choose, and the tool to plan it.
+  /// Next month: what's free to choose, what that means for the goal, and the
+  /// tool to plan it.
   Widget _coming(
     BuildContext context,
-    PlannedMonth plan, {
+    PlannedMonth plan,
+    MonthOutlook outlook, {
     required bool highlighted,
   }) {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
@@ -1157,19 +1162,26 @@ class StoryStrip extends StatelessWidget {
         onTap: () => onPlan(plan.month),
       );
     }
-    final left = target - plan.total;
+    final (number, words, color) = outlook.over
+        ? (
+            formatWholeDollars(-outlook.left),
+            'over your target',
+            palette.bad,
+          )
+        : outlook.effect == GoalEffect.delayed
+        ? ('Delays ${_goalName()}', '', palette.watch)
+        : outlook.hasRoom
+        ? (formatWholeDollars(outlook.left), 'free to choose', null)
+        : ('Fully planned', '', null);
     return _StoryStep(
       icon: Icons.edit_calendar_outlined,
       label: name,
-      number: formatWholeDollars(left.abs()),
-      words: left >= 0 ? 'free to choose' : 'over your target',
-      color: left >= 0 ? null : palette.bad,
+      number: number,
+      words: words,
+      color: color,
       parts: [
         (plan.everyday / target, palette.flowDeduction),
-        (
-          (plan.total - plan.everyday) / target,
-          left >= 0 ? colors.primary : palette.bad,
-        ),
+        ((plan.total - plan.everyday) / target, color ?? colors.primary),
       ],
       // The bar's parts by name, as in Planned spending
       caption: [
@@ -1178,15 +1190,50 @@ class StoryStrip extends StatelessWidget {
           'Your items ${formatWholeDollars(plan.total - plan.everyday)}',
       ].join(' · '),
       notes: [
-        'of ${formatWholeDollars(target)} · $items',
-        keeps
-            ? "You'd keep ${formatWholeDollars(plan.keep)}"
-            : "You'd take ${formatWholeDollars(-plan.keep)} from savings",
+        '${items[0].toUpperCase()}${items.substring(1)}'
+            ' · ${formatWholeDollars(target)} target',
+        _effect(plan, outlook, name),
       ],
       action: 'Plan $name',
       highlighted: highlighted,
       onTap: () => onPlan(plan.month),
     );
+  }
+
+  /// The next goal inside a sentence: "your fund", or its own name.
+  String _goalName() {
+    final name = path.next?.name ?? '';
+    return name.endsWith(_fundName) ? 'your fund' : name;
+  }
+
+  /// What [month]'s plan means for the next goal: what can still be chosen
+  /// without moving it or, when it moves, the way back.
+  String _effect(PlannedMonth plan, MonthOutlook outlook, String month) {
+    final goal = _goalName();
+    final amount = outlook.amount;
+    return switch (outlook.effect) {
+      GoalEffect.arrives when !outlook.hasRoom =>
+        '${goal[0].toUpperCase()}${goal.substring(1)} arrives in $month',
+      GoalEffect.arrives when outlook.allFits =>
+        'Even if you use it all, $goal arrives in $month',
+      // Rounded to the side that keeps it true
+      GoalEffect.arrives when amount >= 1 =>
+        'Use up to ${formatWholeDollars(amount.floorToDouble())} and '
+            '$goal arrives in $month',
+      GoalEffect.arrives => 'Just enough for $goal to arrive in $month',
+      GoalEffect.delayed =>
+        'Take ${formatWholeDollars(amount.ceilToDouble())} off and '
+            '$goal arrives in $month',
+      GoalEffect.closer when outlook.hasRoom && amount - outlook.left >= 1 =>
+        "Even if you use it all, you're "
+            '${formatWholeDollars(amount - outlook.left)} closer to $goal',
+      GoalEffect.closer =>
+        "You'd be ${formatWholeDollars(amount)} closer to $goal",
+      _ =>
+        plan.keep >= 0
+            ? "You'd keep ${formatWholeDollars(plan.keep)}"
+            : "You'd take ${formatWholeDollars(-plan.keep)} from savings",
+    };
   }
 
   /// The next goal on the path, and what next month adds to it.
@@ -1231,9 +1278,10 @@ class StoryStrip extends StatelessWidget {
         if (after > today)
           (ahead.adds / next.amount, colors.primary.withValues(alpha: 0.35)),
       ],
-      notes: [
-        after >= next.amount ? 'Reached with $month' : '${at(after)} after $month',
-      ],
+      // Right under the part it explains
+      caption: after >= next.amount
+          ? 'Reached with $month'
+          : '${at(after)} after $month',
       action: 'See your path',
       onTap: () => onGoal(next.name),
     );
@@ -1515,7 +1563,7 @@ class _StoryStep extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: 4),
-          if (slices.isNotEmpty || mark != null) ...[
+          if (slices.isNotEmpty || mark != null || caption.isNotEmpty) ...[
             SizedBox(
               height: 14,
               child: Stack(

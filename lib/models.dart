@@ -3817,6 +3817,81 @@ class MoneyPath {
   }
 }
 
+/// What the month to plan does to the next goal.
+enum GoalEffect {
+  none, // No goal to reach, or it's reached before the month begins
+  arrives, // The goal is reached in it
+  delayed, // It would be, without everything that's planned
+  closer, // It adds to it, and the goal is further on
+  further, // It takes from it
+}
+
+/// The month to plan: what's free to choose, and how much of that can be used
+/// without moving the next goal.
+class MonthOutlook {
+  const MonthOutlook({
+    required this.left,
+    required this.effect,
+    this.amount = 0,
+  });
+
+  /// From the same forecast as Projection, so the goal has one date.
+  factory MonthOutlook.of(PlannedMonth plan, MoneyPath path) {
+    final now = path.basis.thisMonth;
+    final basis = path.basis;
+    // The month to plan can be the one that just began
+    final before = plan.month == now ? basis.startBalance : basis.endOfMonth;
+    final after = plan.month == now
+        ? basis.endOfMonth
+        : path.ahead.where((m) => m.month == plan.month).firstOrNull?.balance;
+    return MonthOutlook.from(
+      left: (plan.target ?? plan.total) - plan.total,
+      items: plan.total - plan.everyday,
+      before: before,
+      after: after ?? before + plan.keep,
+      goal: path.next?.amount ?? 0,
+    );
+  }
+
+  /// [left] of the target, the list's [items], the money [before] and [after]
+  /// the month, and the [goal] to reach (0 = none).
+  factory MonthOutlook.from({
+    required double left,
+    required double items,
+    required double before,
+    required double after,
+    required double goal,
+  }) {
+    final spare = after - goal; // Negative = short of it
+    final (effect, amount) = goal <= 0 || before >= goal
+        ? (GoalEffect.none, 0.0)
+        : spare >= 0
+        ? (GoalEffect.arrives, math.min(spare, math.max(0.0, left)))
+        : spare + items >= 0
+        ? (GoalEffect.delayed, -spare)
+        : after > before
+        ? (GoalEffect.closer, after - before)
+        : (GoalEffect.further, before - after);
+    return MonthOutlook(left: left, effect: effect, amount: amount);
+  }
+
+  final double left; // Of the target; negative = over it
+  final GoalEffect effect;
+
+  /// Arrives: how much of what's left can be used and it still does. Delayed:
+  /// what to take off the list. Closer or further: by how much.
+  final double amount;
+
+  bool get over => left < -0.5;
+  bool get hasRoom => left >= 1;
+
+  /// The goal arrives whatever the user chooses within the target.
+  bool get allFits => effect == GoalEffect.arrives && amount >= left;
+
+  /// Something for the user to change.
+  bool get warns => over || effect == GoalEffect.delayed;
+}
+
 /// Where today's money sits along [stops], in stops: 0.5 = halfway from the
 /// first to the second. −1 = nothing saved yet. Only the stops that are an
 /// amount count.

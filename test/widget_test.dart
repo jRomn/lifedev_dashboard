@@ -3538,12 +3538,59 @@ void main() {
     expect(find.textContaining('On track'), findsOneWidget);
     expect(find.text('Today'), findsOneWidget); // The mark on the bar
     expect(find.text(r'Everyday $400'), findsOneWidget); // December's gray
+    expect(find.text(r'Nothing planned yet · $10,000 target'), findsOneWidget);
+    expect(find.textContaining('free to choose'), findsOneWidget);
     expect(find.text('Nothing needs your attention'), findsOneWidget);
 
     // Past it: the amount, and the line below doesn't contradict it
     await show(100);
     expect(find.textContaining('over your target'), findsWidgets);
     expect(find.text('Nothing needs your attention'), findsNothing);
+  });
+
+  test('What next month leaves free, and what that does to the goal', () {
+    // $456 short of the goal when the month begins
+    MonthOutlook outlook({
+      required double left,
+      double items = 0,
+      required double adds,
+      double goal = 12968,
+    }) => MonthOutlook.from(
+      left: left,
+      items: items,
+      before: 12512,
+      after: 12512 + adds,
+      goal: goal,
+    );
+
+    // Nothing planned: all of it can be used
+    final open = outlook(left: 1226, adds: 1836);
+    expect(open.effect, GoalEffect.arrives);
+    expect(open.allFits, isTrue);
+    expect(open.warns, isFalse);
+
+    // A month that keeps less: only a part of it
+    final tight = outlook(left: 1226, adds: 956);
+    expect(tight.allFits, isFalse);
+    expect(tight.amount, 500);
+
+    // The list is what moves the goal: how much to take off
+    final late = outlook(left: 300, items: 700, adds: 256);
+    expect(late.effect, GoalEffect.delayed);
+    expect(late.amount, 200);
+    expect(late.warns, isTrue);
+
+    // A goal further on isn't delayed by the list
+    final far = outlook(left: 300, items: 700, adds: 256, goal: 20000);
+    expect(far.effect, GoalEffect.closer);
+    expect(far.amount, 256);
+    expect(far.warns, isFalse);
+
+    expect(outlook(left: 0, adds: -50, goal: 20000).effect, GoalEffect.further);
+    // Reached before the month begins, or no goal
+    expect(outlook(left: 0, adds: 100, goal: 12000).effect, GoalEffect.none);
+    expect(outlook(left: 0, adds: 100, goal: 0).effect, GoalEffect.none);
+    expect(outlook(left: -120, adds: 1000).over, isTrue);
   });
 
   test("Next month's plan stands out in the last week before it", () {
