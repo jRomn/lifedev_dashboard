@@ -1548,8 +1548,8 @@ class _StoryStep extends StatelessWidget {
               height: 16,
               child: mark == null
                   ? null
-                  : Align(
-                      alignment: Alignment(mark!.share * 2 - 1, 0),
+                  : CustomSingleChildLayout(
+                      delegate: _UnderMark(mark!.share),
                       child: Text(
                         mark!.label,
                         style: textTheme.labelSmall?.copyWith(
@@ -1609,6 +1609,28 @@ class _StoryStep extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Centers a mark's name under it, without going past the bar's ends.
+class _UnderMark extends SingleChildLayoutDelegate {
+  const _UnderMark(this.share);
+
+  final double share; // Where the mark is on the bar, 0–1
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => Offset(
+    (size.width * share - childSize.width / 2)
+        .clamp(0.0, math.max(0.0, size.width - childSize.width))
+        .toDouble(),
+    0,
+  );
+
+  @override
+  bool shouldRelayout(_UnderMark old) => old.share != share;
 }
 
 /// The main Dashboard, from overview to detail:
