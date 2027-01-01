@@ -17,8 +17,8 @@
 // assets/fonts), and flex_color_scheme (Flutter Favorite) for polished
 // Material 3 component themes. Add other packages only when approved, and
 // name them here.
-// Exceptions you chose: the compact month dropdown (AppDropdown), and
-// neutral off-white surfaces (no seed-color tint; see appColorScheme).
+// Exception you chose: neutral off-white surfaces (no seed-color tint; see
+// appColorScheme).
 // ============================================================
 
 import 'dart:async' show Timer; // Typing counts after a short pause
@@ -333,15 +333,6 @@ String formatPercent(double value) => '${value.toStringAsFixed(1)}%';
 String formatPoints(double points) {
   final sign = points >= 0 ? '+' : '';
   return '$sign${points.toStringAsFixed(1)} pts';
-}
-
-/// Month name, adding the year only when it isn't the current year:
-/// "November" (this year), "December 2025" (another year).
-String formatMonthLabel(DateTime month, {DateTime? now}) {
-  final today = now ?? DateTime.now();
-  return month.year == today.year
-      ? DateFormat('MMMM').format(month)
-      : DateFormat('MMMM yyyy').format(month);
 }
 
 // ============================================================
@@ -1630,11 +1621,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             AppCard(
               child: CashFlowCard(months: data.monthlyTotals, days: data.days),
             ),
-            const SizedBox(height: 32),
-
-            // SECTION 3: This month
-            const SectionHeader('This month'),
-            ThisMonthSection(months: data.months, updatedOn: data.updatedOn),
           ],
         ),
       ),
@@ -10892,60 +10878,6 @@ class _MonthPickerState extends State<MonthPicker> {
   }
 }
 
-/// A compact list to pick one option from: Material's DropdownButton in a
-/// soft rounded box. (Your choice over Material 3's larger DropdownMenu.)
-class AppDropdown<T> extends StatelessWidget {
-  const AppDropdown({
-    super.key,
-    required this.value,
-    required this.options,
-    required this.labelOf,
-    required this.onChanged,
-  });
-
-  final T value; // The selected option
-  final List<T> options; // All options
-  final String Function(T option) labelOf; // How to display each option
-  final ValueChanged<T> onChanged; // Runs when a new option is chosen
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme; // [STYLING]
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-    final radius = BorderRadius.circular(8); // [STYLING]
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
-        borderRadius: radius,
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          value: value,
-          isDense: true,
-          icon: Icon(
-            Icons.keyboard_arrow_down_rounded,
-            size: 18,
-            color: colors.onSurfaceVariant,
-          ),
-          style: textTheme.labelMedium?.copyWith(color: colors.onSurface),
-          borderRadius: radius,
-          dropdownColor: colors.surfaceContainer,
-          focusColor: Colors.transparent,
-          items: [
-            for (final option in options)
-              DropdownMenuItem(value: option, child: Text(labelOf(option))),
-          ],
-          onChanged: (option) {
-            if (option != null) onChanged(option);
-          },
-        ),
-      ),
-    );
-  }
-}
-
 /// A colored dot with a label, used in chart legends.
 class LegendItem extends StatelessWidget {
   const LegendItem({
@@ -12800,260 +12732,6 @@ class PaceChart extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-// ============================================================
-// SECTION 3: THIS MONTH
-// ============================================================
-
-/// The month's spending plan, with its own month selector.
-class ThisMonthSection extends StatefulWidget {
-  const ThisMonthSection({
-    super.key,
-    required this.months,
-    required this.updatedOn,
-  });
-
-  final Map<DateTime, MonthDetail> months; // Newest first
-  final DateTime updatedOn; // The newest record: the month under way
-
-  @override
-  State<ThisMonthSection> createState() => _ThisMonthSectionState();
-}
-
-class _ThisMonthSectionState extends State<ThisMonthSection> {
-  DateTime? _month; // [STATE] Selected month (null until there's data)
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-    final colors = Theme.of(context).colorScheme; // [STYLING]
-
-    if (widget.months.isEmpty) {
-      return const AppCard(child: Text('No transactions or paychecks yet.'));
-    }
-    // Start on the newest month, or reset if a reload removed the selection.
-    if (_month == null || !widget.months.containsKey(_month)) {
-      _month = widget.months.keys.first;
-    }
-    final month = _month!;
-    final detail = widget.months[month]!;
-    final keys = widget.months.keys.toList(); // Newest first
-    final index = keys.indexOf(month);
-    final newer = index > 0 ? keys[index - 1] : null;
-    final older = index < keys.length - 1 ? keys[index + 1] : null;
-    final inProgress =
-        month == DateTime(widget.updatedOn.year, widget.updatedOn.month);
-
-    return Column(
-      crossAxisAlignment:
-          CrossAxisAlignment.start, // [LAYOUT] Selector on the left
-      children: [
-        // MONTH SELECTOR: step with the arrows, or jump with the list
-        Transform.translate(
-          offset: const Offset(-8, 0), // [LAYOUT] ‹ on the cards' edge
-          child: Row(
-          children: [
-            IconButton(
-              tooltip: 'Previous month',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.chevron_left_rounded),
-              onPressed: older == null
-                  ? null
-                  : () => setState(() => _month = older), // [STATE]
-            ),
-            AppDropdown<DateTime>(
-              value: month,
-              options: keys,
-              labelOf: formatMonthLabel, // "November", or "December 2025"
-              onChanged: (m) => setState(() => _month = m), // [STATE]
-            ),
-            IconButton(
-              tooltip: 'Next month',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.chevron_right_rounded),
-              onPressed: newer == null
-                  ? null
-                  : () => setState(() => _month = newer), // [STATE]
-            ),
-          ],
-        ),
-        ),
-        // Under way: say so, under the month
-        if (inProgress)
-          Padding(
-            padding: const EdgeInsets.only(left: 32, top: 2),
-            child: Text(
-              'As of ${DateFormat('MMM d').format(widget.updatedOn)}',
-              style: textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-          ),
-        const SizedBox(height: 12),
-        AppCard(child: SpendingPlanView(detail: detail)),
-      ],
-    );
-  }
-}
-
-/// The month's income, divided into Planned, Spent, Transfers, Savings goal,
-/// and what's left to spend. Same pieces as the statement.
-class SpendingPlanView extends StatelessWidget {
-  const SpendingPlanView({super.key, required this.detail});
-
-  final MonthDetail detail;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppColors.of(context); // [STYLING] Colors by meaning
-    final textTheme = Theme.of(context).textTheme; // [STYLING]
-    final colors = Theme.of(context).colorScheme; // [STYLING]
-    final muted = textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
-
-    final left = detail.leftToSpend;
-    final over = left < 0; // Spending went past the plan
-    final transfers = detail.transfersTotal; // Positive = out, negative = in
-    final other = detail.otherIncomeTotal;
-
-    // With essentials marked, the same words and colors as the statement
-    // and the money flow: Essentials (gray) and Discretionary (red).
-    // Without them, the original Planned / Spent.
-    final split = detail.hasEssentials;
-    final (firstName, firstAmount, firstColor) = split
-        ? ('Essentials', detail.essentialTotal, palette.flowDeduction)
-        : ('Planned', detail.plannedTotal, palette.expense);
-    final (secondName, secondAmount, secondColor) = split
-        ? ('Discretionary', detail.discretionarySpendTotal, palette.flowSpending)
-        : ('Spent', detail.spentTotal, palette.spent);
-
-    final pieces = <PieChartSectionData>[
-      if (firstAmount > 0) _piece(firstAmount, firstColor),
-      if (secondAmount > 0) _piece(secondAmount, secondColor),
-      if (transfers > 0) _piece(transfers, palette.balance),
-      if (detail.savingsGoal > 0) _piece(detail.savingsGoal, palette.savings),
-      if (left > 0) _piece(left, palette.available),
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const CardTitle('Spending plan'),
-        const SizedBox(height: 4),
-        Text(
-          other > 0
-              ? 'Income ${formatDollars(detail.totalIncome)} '
-                    '(take-home + ${formatDollars(other)} other)'
-              : 'Take-home income ${formatDollars(detail.income)}',
-          style: muted,
-        ),
-        const SizedBox(height: 16),
-
-        // [LAYOUT] The ring, and its parts beside it
-        Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-        // RING with what's left in the center
-          SizedBox(
-            width: 160,
-            height: 160,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                PieChart(
-                  PieChartData(
-                    startDegreeOffset: -90,
-                    sectionsSpace: 2,
-                    centerSpaceRadius: 58,
-                    sections: pieces,
-                  ),
-                ),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      formatDollars(left.abs()),
-                      style: textTheme.titleLarge?.copyWith(
-                        color: over ? palette.deficit : null,
-                      ),
-                    ),
-                    Text(
-                      over ? 'over budget' : 'left to spend',
-                      style: textTheme.labelSmall?.copyWith(
-                        color: over
-                            ? palette.deficit
-                            : colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        const SizedBox(width: 48),
-
-        // BREAKDOWN: also serves as the legend
-        Flexible(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-        _row(textTheme, firstName, firstAmount, firstColor),
-        _row(textTheme, secondName, secondAmount, secondColor),
-        if (transfers != 0)
-          _row(
-            textTheme,
-            transfers > 0 ? 'Transfers out' : 'Transfers in',
-            transfers.abs(),
-            palette.balance,
-          ),
-        _row(textTheme, 'Savings goal', detail.savingsGoal, palette.savings),
-        _row(
-          textTheme,
-          over ? 'Over budget' : 'Left to spend',
-          left.abs(),
-          over ? palette.deficit : palette.available,
-        ),
-              ],
-            ),
-          ),
-        ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// One section of the ring.
-  PieChartSectionData _piece(double value, Color color) {
-    return PieChartSectionData(
-      value: value,
-      color: color,
-      radius: 14,
-      showTitle: false,
-    );
-  }
-
-  /// One line of the breakdown: marker, label, amount.
-  Widget _row(TextTheme textTheme, String label, double amount, Color color) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        children: [
-          Icon(Icons.circle, size: 10, color: color),
-          const SizedBox(width: 8),
-          Expanded(child: Text(label, style: textTheme.bodyMedium)),
-          Text(
-            formatDollars(amount),
-            style: textTheme.titleSmall,
-          ),
-        ],
-      ),
     );
   }
 }

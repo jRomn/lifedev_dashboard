@@ -470,13 +470,6 @@ FinanceSnapshot buildSnapshot(
     );
   }
 
-  // SETTINGS
-  final settings = {
-    for (final r in rowsOf('Settings'))
-      (r['name'] ?? '').toLowerCase(): r['value'] ?? '',
-  };
-  final savingsGoal = parseAmount(settings['savings_goal'] ?? '') ?? 500;
-
   // Entries dated in a later month wait for it: that month is still a
   // forecast, and one entry can't stand for all of it
   if (today != null) {
@@ -794,7 +787,6 @@ FinanceSnapshot buildSnapshot(
       fixedDetail: totalsOf(fixedDetail),
       variableDetail: totalsOf(variableDetail),
       extraDebtPayment: loans.fold(0.0, (sum, l) => sum + l.extraPrincipal),
-      savingsGoal: savingsGoal,
       categorySpends: spends,
       loans: loans,
       otherIncome: otherIncome,
@@ -943,7 +935,6 @@ FinanceSnapshot buildSnapshot(
       fixedDetail: totalsOf(fixedDetail),
       variableDetail: totalsOf(variableDetail),
       extraDebtPayment: extra,
-      savingsGoal: savingsGoal,
       categorySpends: inSheetOrder(spends.values),
       loans: loans,
       otherIncome: otherIncome,

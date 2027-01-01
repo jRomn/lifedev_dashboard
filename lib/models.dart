@@ -439,7 +439,6 @@ class MonthDetail {
     required this.fixedExpenses,
     required this.variableExpenses,
     this.extraDebtPayment = 0,
-    this.savingsGoal = 500,
     this.fixedDetail = const [],
     this.variableDetail = const [],
     this.categorySpends = const [],
@@ -465,7 +464,6 @@ class MonthDetail {
   final List<CategoryTotal> fixedExpenses; // Known in advance: rent, loan, bills
   final List<CategoryTotal> variableExpenses; // Change during the month
   final double extraDebtPayment; // Extra principal: money out, like any expense
-  final double savingsGoal; // Set aside before spending
 
   /// The same expenses by full category path ("Food > Coffee"), for the
   /// statement's detail. Empty when only top-level totals are known.
@@ -615,11 +613,6 @@ class MonthDetail {
   double get expensesTotal => plannedTotal + spentTotal;
 
   List<CategoryTotal> get allExpenses => [...fixedExpenses, ...variableExpenses];
-
-  /// Left to spend: the same pieces as the statement (take-home + other
-  /// income − planned − spent − transfers out), less the savings goal.
-  double get leftToSpend =>
-      totalIncome - plannedTotal - spentTotal - transfersTotal - savingsGoal;
 }
 
 /// One account's balance. Liabilities (loans, credit cards) are amounts owed.

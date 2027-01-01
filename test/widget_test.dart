@@ -6,7 +6,7 @@ import 'package:flutter/services.dart' show TextInputAction;
 import 'package:flutter/widgets.dart'
     show ColoredBox, SingleChildScrollView, StatefulBuilder, TextStyle, ValueKey;
 import 'package:material_ui/material_ui.dart'
-    show ChoiceChip, DropdownButton, FilledButton, Icons, MaterialApp, MenuItemButton, Scaffold, SegmentedButton, Switch, TextButton;
+    show ChoiceChip, FilledButton, Icons, MaterialApp, MenuItemButton, Scaffold, SegmentedButton, Switch, TextButton;
 import 'package:lifedev_dashboard/finance_data.dart';
 import 'package:lifedev_dashboard/main.dart';
 import 'package:lifedev_dashboard/models.dart';
@@ -20,17 +20,6 @@ Future<void> pumpApp(WidgetTester tester) async {
   addTearDown(tester.view.reset); // Restore the default size after each test
   await tester.pumpWidget(const LifeDevApp());
   await tester.pump(); // The story reads what was saved, then draws
-}
-
-/// Opens the month dropdown and picks [label].
-Future<void> pickMonth(WidgetTester tester, String label) async {
-  final menu = find.byType(DropdownButton<DateTime>).first;
-  await tester.ensureVisible(menu);
-  await tester.pumpAndSettle();
-  await tester.tap(menu);
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(label).last); // The item in the open list
-  await tester.pumpAndSettle();
 }
 
 /// Opens the month picker panel, goes to [year], and picks [monthAbbr].
@@ -105,7 +94,6 @@ final testMonth = MonthDetail(
     CategoryTotal('Personal care', 160.40),
     CategoryTotal('Utilities', 62.79),
   ],
-  savingsGoal: 500,
 );
 
 // A month with essentials marked: rent, groceries, and the loan payment
@@ -147,7 +135,6 @@ void main() {
 
     expect(find.widgetWithText(SectionHeader, 'Where I stand'), findsOneWidget);
     expect(find.widgetWithText(SectionHeader, "How I'm trending"), findsOneWidget);
-    expect(find.widgetWithText(SectionHeader, 'This month'), findsOneWidget);
 
     // The story comes first
     expect(find.byType(StoryStrip), findsOneWidget);
@@ -178,7 +165,7 @@ void main() {
     expect(find.text('Cash flow'), findsOneWidget);
     // Savings rate: the Cash flow card and its vital sign
     expect(find.text('Savings rate'), findsNWidgets(2));
-    expect(find.text('Spending plan'), findsOneWidget);
+    expect(find.text('Spending plan'), findsNothing); // One "left" only
     expect(find.text('Expenses overview'), findsNothing); // Now in Cash Flow
 
     // Health badge: small, under "Where I stand", above the net worth card
@@ -1250,17 +1237,6 @@ void main() {
     expect(find.text('No earlier data to compare'), findsNothing);
   });
 
-  testWidgets('The month selector changes the spending plan', (
-    tester,
-  ) async {
-    await pumpApp(tester);
-
-    await pickMonth(tester, formatMonthLabel(DateTime(2026, 10)));
-
-    // October's sample spending
-    expect(find.text('\$1,786.65'), findsOneWidget);
-  });
-
   testWidgets('Statement groups essentials, then discretionary income', (
     tester,
   ) async {
@@ -1562,24 +1538,6 @@ void main() {
     expect(find.text('Plan January').hitTestable(), findsOneWidget);
   });
 
-  testWidgets('This month: the arrows step between months', (tester) async {
-    await pumpApp(tester);
-
-    final previous = find.byTooltip('Previous month');
-    await tester.ensureVisible(previous);
-    await tester.pumpAndSettle();
-    expect(find.text('As of Nov 27'), findsOneWidget); // Under way
-
-    await tester.tap(previous);
-    await tester.pumpAndSettle();
-    expect(find.text('\$1,786.65'), findsOneWidget); // October's spending
-    expect(find.text('As of Nov 27'), findsNothing); // October is complete
-
-    await tester.tap(find.byTooltip('Next month'));
-    await tester.pumpAndSettle();
-    expect(find.text('As of Nov 27'), findsOneWidget);
-  });
-
   // ============================================================
   // UNIT TESTS: check calculations with fixed inputs
   // ============================================================
@@ -1604,12 +1562,6 @@ void main() {
     expect(formatChange(-22.743), '-22.7%');
     expect(formatPercent(22.53), '22.5%');
     expect(formatPoints(-1), '-1.0 pts');
-  });
-
-  test('formatMonthLabel adds the year only for other years', () {
-    final today = DateTime(2026, 11, 25);
-    expect(formatMonthLabel(DateTime(2026, 11), now: today), 'November');
-    expect(formatMonthLabel(DateTime(2025, 12), now: today), 'December 2025');
   });
 
   test('lastN and previousN pick the shown and comparison ranges', () {
@@ -2456,19 +2408,6 @@ void main() {
     expect(planned.keep, closeTo(plain.keep - 100, 0.01));
   });
 
-  testWidgets('Spending plan uses Essentials / Discretionary when marked', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: SpendingPlanView(detail: essentialsMonth())),
-      ),
-    );
-    expect(find.text('Essentials'), findsOneWidget);
-    expect(find.text('Discretionary'), findsOneWidget);
-    expect(find.text('Planned'), findsNothing);
-  });
-
   test('Money flow: Loans as before; only Expenses is split', () {
     final month = essentialsMonth();
     final steps = cashFlowSteps(month);
@@ -3265,7 +3204,7 @@ void main() {
     expect(items, isEmpty);
   });
 
-  test('Left to spend uses the same pieces as the statement', () {
+  test('The ending balance uses the same pieces as the statement', () {
     final month = MonthDetail(
       paychecks: testPaychecks,
       startingBalance: 0,
@@ -3273,19 +3212,17 @@ void main() {
       variableExpenses: const [CategoryTotal('Food', 500)],
       otherIncome: const [CategoryTotal('Other', 300)],
       transfers: const [CategoryTotal('Business', 200)],
-      savingsGoal: 500,
     );
-    // Take-home + other − planned − spent − transfers out − savings goal.
+    // Take-home + other − planned − spent − transfers out
     expect(
-      month.leftToSpend,
-      closeTo(month.income + 300 - 2000 - 500 - 200 - 500, 0.001),
+      month.endingBalance,
+      closeTo(month.income + 300 - 2000 - 500 - 200, 0.001),
     );
   });
 
-  test('Spending plan and ending balance', () {
+  test('The totals and the ending balance', () {
     expect(testMonth.plannedTotal, closeTo(3480.65, 0.001));
     expect(testMonth.spentTotal, closeTo(2177.91, 0.001));
-    expect(testMonth.leftToSpend, closeTo(1216.65, 0.001));
     expect(testMonth.endingBalance, closeTo(13814.18, 0.001));
 
     // The waterfall starts and ends at the same balances.
@@ -3599,7 +3536,6 @@ void main() {
     expect(november.expensesTotal, 2905); // The extra principal went out too
     expect(november.spentTotal, 105); // Groceries + Coffee; transfer excluded
     expect(november.startingBalance, 5000); // Checking on Oct 31
-    expect(november.savingsGoal, 300);
     // Every purchase and loan payment, for "where it goes"; no transfers
     expect(november.purchases.length, 5);
     expect(november.purchases.first.label, 'Rent');
