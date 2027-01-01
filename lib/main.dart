@@ -838,10 +838,10 @@ class StoryStrip extends StatelessWidget {
           );
     // One step stands out: the one to act on
     final next = _coming(context, coming, highlighted: toClose == null);
-    // What gets the user closer to the goal: the month under way or, in its
-    // last days, the next one
+    // What gets the user closer to the goal: the month under way or, on its
+    // last day, the next one
     final ahead =
-        data.months.containsKey(thisMonth) && daysLeftIn(today) > 5
+        data.months.containsKey(thisMonth) && daysLeftIn(data.day) > 0
         ? (month: thisMonth, adds: restOfMonth(data, plan(thisMonth)))
         : (month: nextMonth, adds: coming.keep);
     final goal = _goal(context, ahead);
@@ -1198,8 +1198,8 @@ class NeedsAttention extends StatelessWidget {
     final palette = AppColors.of(context); // [STYLING] Colors by meaning
     final textTheme = Theme.of(context).textTheme; // [STYLING]
     final colors = Theme.of(context).colorScheme; // [STYLING]
-    final today = data.today ?? data.updatedOn;
-    final left = DateTime(today.year, today.month + 1, 0).day - today.day;
+    final today = data.day;
+    final left = daysLeftIn(today);
     final toGo = switch (left) {
       0 => 'last day of the month',
       1 => '1 day to go',
@@ -1674,6 +1674,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   final _planCard = GlobalKey(); // Planned spending, to scroll to it
   final _reference = GlobalKey(); // Last month's changes, above it
   String? _toPlan; // The category to plan, only while the plan opens
+  DateTime? _opened; // The month whose plan was asked for: it shows, even empty
 
   DateTime get _thisMonth => widget.data.thisMonth;
 
@@ -1682,6 +1683,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   void _plan(DateTime month, {String? category}) {
     setState(() {
       _month = month;
+      _opened = month;
       _toPlan = category;
     }); // [STATE]
     _showPlan();
@@ -1846,19 +1848,35 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
       null => null,
     };
     final changes = month == null ? null : changesIn(month);
-    // While planning, the month before is the reference
-    final before = month == null ? null : DateTime(month.year, month.month - 1);
-    final reference = before == null || !ahead ? null : changesIn(before);
-    // The plan these amounts go to: the same one the user edits
-    final nextPlan = changes == null
+
+    // The plan that follows this page: December's leads to January, also once
+    // January has begun. A month that's over can't be planned
+    final following = month == null
+        ? null
+        : DateTime(month.year, month.month + 1);
+    final nextPlan =
+        changes == null || following == null || following.isBefore(thisMonth)
         ? null
         : PlannedMonth.of(
             data,
-            toPlan,
+            following,
             expenses: _expenses,
             tracking: _tracking,
             numbers: _numbers,
           );
+
+    // The month before is the reference while planning. It stays for the first
+    // week: one day against one day says nothing yet
+    final planning =
+        plan != null &&
+        (ahead || current && (plan.hasPlan || closed || month == _opened));
+    final before = month == null ? null : DateTime(month.year, month.month - 1);
+    final earlier = before == null || !(ahead || planning && data.day.day <= 7)
+        ? null
+        : changesIn(before);
+    final reference = earlier == null || earlier.notable.isEmpty
+        ? null
+        : earlier;
 
     // The months on each side, newest first
     final at = month == null ? -1 : keys.indexOf(month);
@@ -1990,7 +2008,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   ),
                 ),
                 // BIGGEST CHANGES: what's behind the month's spending
-                if (changes != null) ...[
+                if (changes != null && reference == null) ...[
                   const SizedBox(height: 24),
                   AppCard(
                     child: BiggestChanges(
@@ -1998,19 +2016,17 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       changes: changes,
                       month: month,
                       asOf: current ? data.updatedOn : null,
-                      planMonth: toPlan,
+                      planMonth: following!,
                       // An old month is a record: nothing to plan from it
-                      onPlan: month.isBefore(lastMonth) || month == toPlan
+                      onPlan: nextPlan == null
                           ? null
-                          : (category) => _plan(toPlan, category: category),
+                          : (category) => _plan(following, category: category),
                       planned: (category) => nextPlan?.amountFor(category),
                     ),
                   ),
                 ],
                 // THE REFERENCE: what last month cost, beside this plan
-                if (reference != null &&
-                    before != null &&
-                    reference.notable.isNotEmpty) ...[
+                if (reference != null && before != null) ...[
                   const SizedBox(height: 24),
                   AppCard(
                     key: _reference,
@@ -2040,7 +2056,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       onClose: () => _close(month),
                     ),
                   ),
-                ] else if (ahead || current && (plan.hasPlan || closed)) ...[
+                ] else if (planning) ...[
                   const SizedBox(height: 24),
                   AppCard(
                     key: _planCard,
@@ -6222,7 +6238,7 @@ class PlannedSpendingCard extends StatefulWidget {
   });
 
   final String? planCategory; // Opens ready to plan this category
-  final DateTime? latestMonth; // The newest complete one, to choose from
+  final DateTime? latestMonth; // The newest complete one: "Same as …"
 
   final DateTime month; // Its 1st day
   final List<PlannedExpense> expenses; // This month's, in priority order
@@ -6740,11 +6756,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
       },
       itemBuilder: (_) => [
         for (final months in const [1, 3, 6])
-          PopupMenuItem(
-            value: months,
-            // What choosing it now would use, not what the plan began with
-            child: Text(_basis(months, latest: widget.latestMonth)),
-          ),
+          PopupMenuItem(value: months, child: Text(_basis(months))),
         const PopupMenuItem(value: 0, child: Text('Your number…')),
       ],
       child: Row(
@@ -6772,9 +6784,9 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
 
   /// The months behind the estimate. A single one goes by its name: "last
   /// month" could be read as the one under way.
-  String _basis(int months, {DateTime? latest}) => months > 1
+  String _basis(int months) => months > 1
       ? 'Average of $months months'
-      : switch (latest ?? widget.estimate.latest) {
+      : switch (widget.latestMonth ?? widget.estimate.latest) {
           final latest? => 'Same as ${DateFormat('MMMM').format(latest)}',
           null => 'Last month',
         };

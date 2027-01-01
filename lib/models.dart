@@ -820,6 +820,10 @@ class FinanceSnapshot {
   /// The calendar's month: the one under way.
   DateTime get thisMonth => DateTime(updatedOn.year, updatedOn.month);
 
+  /// What day it is, to count the ones left: the calendar's, not the last
+  /// entry's.
+  DateTime get day => today ?? updatedOn;
+
   /// The month to plan: the next one, or this one while it has no entries.
   DateTime get monthToPlan => months.containsKey(thisMonth)
       ? DateTime(updatedOn.year, updatedOn.month + 1)
@@ -1315,11 +1319,16 @@ class ForecastBasis {
     this.months = 3,
     this.discretionaryTop = const [],
     this.restOfMonth = 0,
+    this.plannedKeeps = const {},
   });
 
   final DateTime start; // Today: the forecast begins after this
   final double startBalance; // Accessible money today
   final double restOfMonth; // What this month still adds to it, or takes
+
+  /// The months with a plan of their own, and what each would keep: the same
+  /// number Cash Flow and the Overview show. The others use the averages.
+  final Map<DateTime, double> plannedKeeps;
 
   /// Accessible money when this month ends: where next month begins.
   double get endOfMonth => startBalance + restOfMonth;
@@ -1344,6 +1353,7 @@ class ForecastBasis {
   ForecastBasis withNumbers(
     Map<String, double> numbers, {
     double? restOfMonth,
+    Map<DateTime, double>? plannedKeeps,
   }) => ForecastBasis(
     start: start,
     startBalance: numbers['startBalance'] ?? startBalance,
@@ -1357,6 +1367,7 @@ class ForecastBasis {
     months: this.months,
     discretionaryTop: discretionaryTop,
     restOfMonth: restOfMonth ?? this.restOfMonth,
+    plannedKeeps: plannedKeeps ?? this.plannedKeeps,
   );
 
   /// Take-home in a usual month: two paychecks.
@@ -1473,7 +1484,8 @@ List<ForecastMonth> forecast(
       (sum, p) =>
           sum + p.costIn(month, paychecks: paychecks, netPay: basis.netPay),
     );
-    balance += income - basis.essentials - basis.otherSpending - planned;
+    final usual = income - basis.essentials - basis.otherSpending;
+    balance += (basis.plannedKeeps[month] ?? usual) - planned;
     result.add(
       ForecastMonth(
         month: month,
@@ -1886,7 +1898,12 @@ class Tracking {
       (from.year - thisMonth.year) * 12 + from.month - thisMonth.month,
     );
     final first = DateTime(thisMonth.year, thisMonth.month + offset);
-    final all = forecast(basis, plan: plan, months: offset + 11);
+    // The plan to track is made of its own targets, not of a month's list
+    final all = forecast(
+      basis.withNumbers(const {}, plannedKeeps: const {}),
+      plan: plan,
+      months: offset + 11,
+    );
     final kept = [
       for (final m in all)
         if (!m.month.isBefore(first)) m,
@@ -2347,9 +2364,11 @@ List<PlacedExpense> placeExpenses(
   return placed;
 }
 
-/// What's still to come in the month under way: the pay left, less the
-/// essentials and the planned spending not paid yet. In its last days only the
-/// pay counts: what hasn't been spent by then mostly won't be.
+/// What's still to come in the month under way: the pay left, less the bills
+/// and the planned spending not paid yet. A bill with nothing paid is owed in
+/// full, whatever the day. What's bought little by little (groceries,
+/// everyday spending) goes down with the days left. On the last day the month
+/// is what it is.
 double restOfMonth(FinanceSnapshot data, PlannedMonth plan) {
   final actual = data.months[plan.month];
   if (actual == null) return plan.keep; // Not started: all of it
@@ -2359,17 +2378,46 @@ double restOfMonth(FinanceSnapshot data, PlannedMonth plan) {
     plan.placed,
     everyday: plan.estimate.spends,
   );
-  if (daysLeftIn(data.updatedOn) <= 5) return usual.income;
-  double essentials(MonthDetail m, double discretionary) =>
-      m.plannedTotal + m.spentTotal - discretionary;
-  final toPay = math.max(
-    0.0,
-    essentials(usual, plan.total) -
-        essentials(actual, actual.discretionarySpendTotal),
+  final left = daysLeftIn(data.day);
+  if (left == 0) return usual.income;
+  final days = DateTime(data.day.year, data.day.month + 1, 0).day;
+  double littleByLittle(double amount, double paid) => math.min(
+    math.max(0.0, amount - paid),
+    amount * (left + 1) / days, // Today counts
   );
-  final toSpend = plan.placed
-      .where((p) => p.counted)
-      .fold(0.0, (sum, p) => sum + math.max(0.0, p.amount - p.spent));
+
+  final paid = <String, double>{};
+  for (final s in actual.categorySpends) {
+    final path = s.path.join(' > ');
+    paid[path] = (paid[path] ?? 0) + s.amount;
+  }
+  final items = {for (final p in plan.placed) ?p.expense?.category};
+  var toPay = 0.0;
+  for (final s in usual.categorySpends) {
+    final path = s.path.join(' > ');
+    final isBill = usual.hasEssentials
+        ? s.essential
+        : s.planned && !items.contains(path);
+    if (!isBill) continue;
+    final before = paid[path] ?? 0;
+    toPay += before <= 0
+        ? s.amount
+        : s.planned
+        ? 0 // A fixed bill is paid once
+        : littleByLittle(s.amount, before);
+  }
+  final loans = {for (final l in actual.loans) l.name: l.payment};
+  for (final l in usual.loans) {
+    if ((loans[l.name] ?? 0) <= 0) toPay += l.payment;
+  }
+
+  var toSpend = 0.0;
+  for (final p in plan.placed) {
+    if (!p.counted || p.bought) continue;
+    toSpend += p.expense == null
+        ? littleByLittle(p.amount, p.spent)
+        : math.max(0.0, p.amount - p.spent);
+  }
   return usual.income - toPay - toSpend;
 }
 
@@ -2804,12 +2852,6 @@ class PlannedMonth {
     final ended = month.isBefore(
       DateTime(data.updatedOn.year, data.updatedOn.month),
     );
-    // A month is planned while the one before is under way. Its estimate
-    // stays on the months that were complete then: a plan doesn't change by
-    // itself when its month begins. Choosing again brings it up to date
-    final planning = isEverydayUpdated(numbers, month)
-        ? month
-        : DateTime(month.year, month.month - 1);
     // Dropping an item once the month is over doesn't change the estimate
     final listed = {
       for (final e in mine)
@@ -2819,9 +2861,8 @@ class PlannedMonth {
       data,
       months: everydayMonths(numbers, month),
       except: listed,
-      before: completeMonths(data, before: planning).isEmpty
-          ? month
-          : planning,
+      // The newest complete months: in January, "the same as December"
+      before: month,
     ).withLimits({
       for (final e in mine)
         if (e.isLimit && !listed.contains(e.category)) e.category: e.amount,
@@ -3037,15 +3078,7 @@ String _monthKey(DateTime m) =>
 int everydayMonths(Map<String, double> numbers, DateTime month) =>
     (numbers[_monthKey(month)] ?? numbers['everydayBasedOn'] ?? 3).round();
 
-String _updatedKey(DateTime m) =>
-    'everydayUpdated ${m.year}-${m.month.toString().padLeft(2, '0')}';
-
-/// Whether [month]'s estimate was chosen once it had begun, so the month
-/// before it counts too.
-bool isEverydayUpdated(Map<String, double> numbers, DateTime month) =>
-    numbers.containsKey(_updatedKey(month));
-
-/// The newest complete month: what "Same as …" offers.
+/// The newest complete month: the one "Same as …" names, on every screen.
 DateTime? latestCompleteMonth(FinanceSnapshot data) => data.months.keys
     .where((m) => m.isBefore(data.thisMonth))
     .fold<DateTime?>(null, (a, m) => a == null || m.isAfter(a) ? m : a);
@@ -3063,11 +3096,7 @@ Map<String, double> withEverydayMonths(
         _monthKey(thisMonth): everydayMonths(numbers, thisMonth).toDouble(),
         'everydayBasedOn': months.toDouble(),
       }
-    : {
-        ...numbers,
-        _monthKey(month): months.toDouble(),
-        _updatedKey(month): 1,
-      };
+    : {...numbers, _monthKey(month): months.toDouble()};
 
 /// Whether the user closed [month], or a later one.
 bool isMonthClosed(Map<String, double> numbers, DateTime month) =>
@@ -3586,19 +3615,22 @@ class MoneyPath {
       data,
       months: (numbers['basedOn'] ?? 3).round(), // 1, 3 or 6 months
     );
-    // This month first, as it's planned: the forecast goes on from its end
+    // This month first, as it's planned: the forecast goes on from its end.
+    // Then the next one, when it has a plan
+    PlannedMonth planOf(DateTime month) => PlannedMonth.of(
+      data,
+      month,
+      expenses: expenses,
+      tracking: tracking,
+      numbers: numbers,
+    );
+    final coming = planOf(
+      DateTime(data.thisMonth.year, data.thisMonth.month + 1),
+    );
     final basis = fromData.withNumbers(
       numbers,
-      restOfMonth: restOfMonth(
-        data,
-        PlannedMonth.of(
-          data,
-          data.thisMonth,
-          expenses: expenses,
-          tracking: tracking,
-          numbers: numbers,
-        ),
-      ),
+      restOfMonth: restOfMonth(data, planOf(data.thisMonth)),
+      plannedKeeps: {if (coming.hasPlan) coming.month: coming.keep},
     );
 
     // Goals: saved, or the emergency fund to start with

@@ -463,9 +463,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(months);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Last month'));
+    // November is under way: the newest complete month is October
+    await tester.tap(find.text('Same as October'));
     await tester.pumpAndSettle();
-    expect(find.text('Last month'), findsOneWidget);
+    expect(find.text('Same as October'), findsOneWidget);
     expect(find.text('Average of 3 months'), findsNothing);
 
     // Its flag: from "Can wait" to "Must", with a click
@@ -2616,7 +2617,7 @@ void main() {
       expect(closing.pending.single.expense!.name, 'Oil change');
     });
 
-    test("a plan doesn't change by itself when its month begins", () {
+    test('a month looks back at the one before it, once complete', () {
       MonthDetail spent(int month, double lunch) => MonthDetail(
         paychecks: const [],
         startingBalance: 1000,
@@ -2651,32 +2652,19 @@ void main() {
       );
       expect(before.everydayPlanned, closeTo(20, 0.001));
       expect(before.estimate.latest!.month, 11);
-      // On Jan 2, still November: December doesn't take its place
-      final after = PlannedMonth.of(
-        on(DateTime(2027, 1, 2), {january: spent(13, 5), ...december}),
-        january,
-        numbers: const {'everydayBasedOn': 1},
-      );
-      expect(after.everydayPlanned, closeTo(20, 0.001));
-
-      // Until the user chooses again: then it's December, the newest one
+      // On Jan 2 December is complete: now it's the same as December
       final data = on(DateTime(2027, 1, 2), {
         january: spent(13, 5),
         ...december,
       });
       expect(latestCompleteMonth(data), DateTime(2026, 12));
-      final chosen = PlannedMonth.of(
+      final after = PlannedMonth.of(
         data,
         january,
-        numbers: withEverydayMonths(
-          const {'everydayBasedOn': 1},
-          january,
-          1,
-          thisMonth: january,
-        ),
+        numbers: const {'everydayBasedOn': 1},
       );
-      expect(chosen.everydayPlanned, closeTo(45, 0.001));
-      expect(chosen.estimate.latest!.month, 12);
+      expect(after.everydayPlanned, closeTo(45, 0.001));
+      expect(after.estimate.latest!.month, 12);
     });
 
     test('planning the next month leaves this one as it was planned', () {
@@ -3065,6 +3053,12 @@ void main() {
         amount: 200,
         month: DateTime(2027),
       ),
+      PlannedExpense(
+        name: 'Lamp',
+        category: 'Housing > Furniture',
+        amount: 50,
+        month: DateTime(2027, 2),
+      ),
     ];
     final early = at(DateTime(2027, 1, 2));
     final january = PlannedMonth.of(early, DateTime(2027), expenses: items);
@@ -3088,6 +3082,12 @@ void main() {
     // Projection goes on from the same place
     final path = MoneyPath.of(early, expenses: items);
     expect(path.basis.restOfMonth, closeTo(rest, 0.001));
+    // And its February is the planned one, not an average
+    expect(path.ahead.first.month, february.month);
+    expect(
+      path.ahead.first.balance - path.basis.endOfMonth,
+      closeTo(february.keep, 0.001),
+    );
     // The boots are still to come out of it
     final without = PlannedMonth.of(
       early,
@@ -3096,12 +3096,94 @@ void main() {
     );
     expect(restOfMonth(early, without) - rest, closeTo(200, 0.001));
 
-    // In the last days, what wasn't spent mostly won't be
-    final late = at(DateTime(2027, 1, 30));
-    expect(
-      restOfMonth(late, PlannedMonth.of(late, DateTime(2027), expenses: items)),
-      greaterThanOrEqualTo(0),
+    // What's owed is owed until the last day: the loan (465) and the boots
+    double on(int day) {
+      final data = at(DateTime(2027, 1, day));
+      return restOfMonth(
+        data,
+        PlannedMonth.of(data, DateTime(2027), expenses: items),
+      );
+    }
+
+    expect(on(2), closeTo(-665, 0.001));
+    expect(on(30), closeTo(-665, 0.001));
+    expect(on(31), 0);
+  });
+
+  testWidgets("A month's page plans the one after it, also once it began", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final sample = sampleSnapshot();
+    final plans = MemoryPlanStore();
+    await plans.saveExpenses([
+      PlannedExpense(
+        name: 'Boots',
+        category: 'Clothing > Footwear',
+        amount: 200,
+        month: DateTime(2027),
+      ),
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CashFlowScreen(
+            data: FinanceSnapshot(
+              accounts: sample.accounts,
+              netWorthHistory: const [],
+              days: sample.days,
+              monthlyTotals: sample.monthlyTotals,
+              projectionMonth: sample.projectionMonth,
+              projection: sample.projection,
+              categories: const ['Clothing > Tops', 'Clothing > Footwear'],
+              months: {
+                DateTime(2027): monthOf([
+                  Purchase(
+                    DateTime(2027, 1, 2),
+                    const ['Care', 'Toothpaste'],
+                    18,
+                    label: 'Toothpaste',
+                  ),
+                ]),
+                DateTime(2026, 12): monthOf([
+                  bought(12, 4, ['Clothing', 'Tops'], 250),
+                ]),
+                DateTime(2026, 11): monthOf([
+                  bought(11, 5, ['Clothing', 'Tops'], 100),
+                ]),
+              },
+              updatedOn: DateTime(2027, 1, 2),
+            ),
+            onReload: () {},
+            plans: plans,
+            onOpenTarget: () {},
+          ),
+        ),
+      ),
     );
+    await tester.pumpAndSettle();
+    // January's first week: December is still the reference
+    expect(find.byType(PlannedSpendingCard), findsOneWidget);
+    expect(find.byType(PlanReference), findsOneWidget);
+    expect(find.byType(BiggestChanges), findsNothing);
+
+    // December's page leads to January, not to February
+    final previous = find.byTooltip('Previous month');
+    await tester.ensureVisible(previous);
+    await tester.pumpAndSettle();
+    await tester.tap(previous);
+    await tester.pumpAndSettle();
+    final clothing = find.descendant(
+      of: find.byType(BiggestChanges),
+      matching: find.text('Clothing'),
+    );
+    await tester.ensureVisible(clothing);
+    await tester.pumpAndSettle();
+    await tester.tap(clothing);
+    await tester.pumpAndSettle();
+    expect(find.text('Plan it for January'), findsOneWidget);
   });
 
   testWidgets('Everyday spending opens, and each category can change', (
