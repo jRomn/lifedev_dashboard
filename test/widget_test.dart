@@ -3508,6 +3508,12 @@ void main() {
                     amount: 5000,
                     month: DateTime(2026, 11),
                   ),
+                  PlannedExpense(
+                    name: '',
+                    category: '',
+                    amount: 400,
+                    month: DateTime(2026, 12),
+                  ),
                 ],
                 numbers: const {},
                 tracking: Tracking(
@@ -3531,12 +3537,21 @@ void main() {
     await show(10000);
     expect(find.textContaining('On track'), findsOneWidget);
     expect(find.text('Today'), findsOneWidget); // The mark on the bar
+    expect(find.text(r'Everyday $400'), findsOneWidget); // December's gray
     expect(find.text('Nothing needs your attention'), findsOneWidget);
 
     // Past it: the amount, and the line below doesn't contradict it
     await show(100);
     expect(find.textContaining('over your target'), findsWidgets);
     expect(find.text('Nothing needs your attention'), findsNothing);
+  });
+
+  test("Next month's plan stands out in the last week before it", () {
+    final february = DateTime(2027, 2);
+    expect(timeToPlan(february, DateTime(2027)), isFalse);
+    expect(timeToPlan(february, DateTime(2027, 1, 24)), isFalse);
+    expect(timeToPlan(february, DateTime(2027, 1, 25)), isTrue);
+    expect(timeToPlan(february, DateTime(2027, 2, 1)), isTrue); // Begun
   });
 
   test('The calendar says which month it is, not the newest entry', () {

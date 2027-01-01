@@ -771,9 +771,10 @@ typedef SavedPlans = ({
 });
 
 /// The top of the Overview: this month → next month → the next goal. Each
-/// has one number, what's behind it, and one way in. Next month is the one
-/// to act on, so it's the only one that stands out. The columns are the ones
-/// of the money split below (Accessible, Locked, Owed).
+/// has one answer, what's behind it, and one way in. Only what's time to do
+/// stands out: closing a month that ended, or planning the next one in the
+/// last week before it. The columns are the ones of the money split below
+/// (Accessible, Locked, Owed).
 class StoryStrip extends StatelessWidget {
   const StoryStrip({
     super.key,
@@ -829,8 +830,12 @@ class StoryStrip extends StatelessWidget {
         : ended != null && !data.months.containsKey(thisMonth)
         ? _over(context, ended, close: false)
         : _now(context, underWay, thisMonth, progress);
-    // One step stands out: the one to act on
-    final next = _coming(context, coming, highlighted: toClose == null);
+    // One step stands out at most: the one to act on
+    final next = _coming(
+      context,
+      coming,
+      highlighted: toClose == null && timeToPlan(nextMonth, data.day),
+    );
     // What gets the user closer to the goal: the month under way or, on its
     // last day, the next one
     final ahead = underWay != null && daysLeftIn(data.day) > 0
@@ -1166,6 +1171,12 @@ class StoryStrip extends StatelessWidget {
           left >= 0 ? colors.primary : palette.bad,
         ),
       ],
+      // The bar's parts by name, as in Planned spending
+      caption: [
+        if (plan.everyday >= 1) 'Everyday ${formatWholeDollars(plan.everyday)}',
+        if (plan.total - plan.everyday >= 1)
+          'Your items ${formatWholeDollars(plan.total - plan.everyday)}',
+      ].join(' · '),
       notes: [
         'of ${formatWholeDollars(target)} · $items',
         keeps
@@ -1416,6 +1427,7 @@ class _StoryStep extends StatelessWidget {
     this.color,
     this.parts = const [],
     this.mark,
+    this.caption = '',
     this.notes = const [],
     this.highlighted = false,
     this.first = false,
@@ -1428,6 +1440,7 @@ class _StoryStep extends StatelessWidget {
   final Color? color; // Of the number, when it has a meaning
   final List<(double share, Color color)> parts; // Of the bar, 0–1
   final ({double share, String label})? mark; // A line across the bar
+  final String caption; // Under a bar without a mark: what its parts are
   final List<String> notes; // A line each
   final String action;
   final bool highlighted;
@@ -1542,18 +1555,25 @@ class _StoryStep extends StatelessWidget {
                 ],
               ),
             ),
-            // [LAYOUT] The mark's name. The other steps keep its room, so the
-            // notes of the three start on the same line
+            // [LAYOUT] The mark's name, or the parts'. A step without one
+            // keeps its room, so the notes of the three start on the same line
             SizedBox(
               height: 16,
               child: mark == null
-                  ? null
+                  ? Text(
+                      caption,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: muted?.color,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    )
                   : CustomSingleChildLayout(
                       delegate: _UnderMark(mark!.share),
                       child: Text(
                         mark!.label,
                         style: textTheme.labelSmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                          color: muted?.color,
                         ),
                       ),
                     ),

@@ -2418,6 +2418,11 @@ double restOfMonth(FinanceSnapshot data, PlannedMonth plan) {
 int daysLeftIn(DateTime day) =>
     DateTime(day.year, day.month + 1, 0).day - day.day;
 
+/// Whether [month]'s plan is what to do now, on [day]: in the last week before
+/// it, or once it has begun. Earlier, the month under way is the news.
+bool timeToPlan(DateTime month, DateTime day) =>
+    !DateTime(day.year, day.month, day.day + 7).isBefore(month);
+
 /// A month that hasn't started, as a month: the latest paycheck on its pay
 /// dates, the usual essentials, and the planned spending that's [placed].
 /// [everyday] is what everyday spending is made of, so it's shown by
