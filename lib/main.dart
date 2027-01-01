@@ -814,8 +814,7 @@ class StoryStrip extends StatelessWidget {
       month,
       expenses: saved.expenses,
       tracking: saved.tracking,
-      basedOn: everydayMonths(saved.numbers, month),
-      basedOnNow: everydayMonths(saved.numbers, thisMonth),
+      numbers: saved.numbers,
     );
     // The month that just ended, until the user closes it: it comes first
     final lastMonth = DateTime(today.year, today.month - 1);
@@ -1831,8 +1830,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             month,
             expenses: _expenses,
             tracking: _tracking,
-            basedOn: everydayMonths(_numbers, month),
-            basedOnNow: everydayMonths(_numbers, thisMonth),
+            numbers: _numbers,
           );
     // The last month that ended, until the user closes it
     final lastMonth = DateTime(thisMonth.year, thisMonth.month - 1);
@@ -1859,8 +1857,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             toPlan,
             expenses: _expenses,
             tracking: _tracking,
-            basedOn: everydayMonths(_numbers, toPlan),
-            basedOnNow: everydayMonths(_numbers, thisMonth),
+            numbers: _numbers,
           );
 
     // The months on each side, newest first
@@ -2053,6 +2050,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       expenses: plan.expenses,
                       estimate: plan.estimate,
                       basedOn: everydayMonths(_numbers, month),
+                      latestMonth: latestCompleteMonth(data),
                       onBasedOn: (months) => _setBasedOn(months, month),
                       takeHome: plan.detail.income + plan.detail.otherIncomeTotal,
                       netChange: plan.keep,
@@ -6220,9 +6218,11 @@ class PlannedSpendingCard extends StatefulWidget {
     this.target,
     this.actual,
     this.planCategory,
+    this.latestMonth,
   });
 
   final String? planCategory; // Opens ready to plan this category
+  final DateTime? latestMonth; // The newest complete one, to choose from
 
   final DateTime month; // Its 1st day
   final List<PlannedExpense> expenses; // This month's, in priority order
@@ -6740,7 +6740,11 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
       },
       itemBuilder: (_) => [
         for (final months in const [1, 3, 6])
-          PopupMenuItem(value: months, child: Text(_basis(months))),
+          PopupMenuItem(
+            value: months,
+            // What choosing it now would use, not what the plan began with
+            child: Text(_basis(months, latest: widget.latestMonth)),
+          ),
         const PopupMenuItem(value: 0, child: Text('Your number…')),
       ],
       child: Row(
@@ -6768,9 +6772,9 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
 
   /// The months behind the estimate. A single one goes by its name: "last
   /// month" could be read as the one under way.
-  String _basis(int months) => months > 1
+  String _basis(int months, {DateTime? latest}) => months > 1
       ? 'Average of $months months'
-      : switch (widget.estimate.latest) {
+      : switch (latest ?? widget.estimate.latest) {
           final latest? => 'Same as ${DateFormat('MMMM').format(latest)}',
           null => 'Last month',
         };

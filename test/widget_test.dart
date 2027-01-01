@@ -2647,7 +2647,7 @@ void main() {
       final before = PlannedMonth.of(
         on(DateTime(2026, 12, 31), december),
         january,
-        basedOn: 1,
+        numbers: const {'everydayBasedOn': 1},
       );
       expect(before.everydayPlanned, closeTo(20, 0.001));
       expect(before.estimate.latest!.month, 11);
@@ -2655,9 +2655,28 @@ void main() {
       final after = PlannedMonth.of(
         on(DateTime(2027, 1, 2), {january: spent(13, 5), ...december}),
         january,
-        basedOn: 1,
+        numbers: const {'everydayBasedOn': 1},
       );
       expect(after.everydayPlanned, closeTo(20, 0.001));
+
+      // Until the user chooses again: then it's December, the newest one
+      final data = on(DateTime(2027, 1, 2), {
+        january: spent(13, 5),
+        ...december,
+      });
+      expect(latestCompleteMonth(data), DateTime(2026, 12));
+      final chosen = PlannedMonth.of(
+        data,
+        january,
+        numbers: withEverydayMonths(
+          const {'everydayBasedOn': 1},
+          january,
+          1,
+          thisMonth: january,
+        ),
+      );
+      expect(chosen.everydayPlanned, closeTo(45, 0.001));
+      expect(chosen.estimate.latest!.month, 12);
     });
 
     test('planning the next month leaves this one as it was planned', () {

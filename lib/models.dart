@@ -2795,8 +2795,7 @@ class PlannedMonth {
     DateTime month, {
     List<PlannedExpense> expenses = const [],
     Tracking? tracking,
-    int basedOn = 3,
-    int? basedOnNow, // The same, for the month under way
+    Map<String, double> numbers = const {}, // What the user chose
   }) {
     final mine = [
       for (final e in expenses)
@@ -2807,8 +2806,10 @@ class PlannedMonth {
     );
     // A month is planned while the one before is under way. Its estimate
     // stays on the months that were complete then: a plan doesn't change by
-    // itself when its month begins
-    final planning = DateTime(month.year, month.month - 1);
+    // itself when its month begins. Choosing again brings it up to date
+    final planning = isEverydayUpdated(numbers, month)
+        ? month
+        : DateTime(month.year, month.month - 1);
     // Dropping an item once the month is over doesn't change the estimate
     final listed = {
       for (final e in mine)
@@ -2816,7 +2817,7 @@ class PlannedMonth {
     };
     final estimate = everydaySpending(
       data,
-      months: basedOn,
+      months: everydayMonths(numbers, month),
       except: listed,
       before: completeMonths(data, before: planning).isEmpty
           ? month
@@ -2852,7 +2853,7 @@ class PlannedMonth {
                   now,
                   expenses: expenses,
                   tracking: tracking,
-                  basedOn: basedOnNow ?? basedOn,
+                  numbers: numbers,
                 ),
               )
         : null;
@@ -3036,6 +3037,19 @@ String _monthKey(DateTime m) =>
 int everydayMonths(Map<String, double> numbers, DateTime month) =>
     (numbers[_monthKey(month)] ?? numbers['everydayBasedOn'] ?? 3).round();
 
+String _updatedKey(DateTime m) =>
+    'everydayUpdated ${m.year}-${m.month.toString().padLeft(2, '0')}';
+
+/// Whether [month]'s estimate was chosen once it had begun, so the month
+/// before it counts too.
+bool isEverydayUpdated(Map<String, double> numbers, DateTime month) =>
+    numbers.containsKey(_updatedKey(month));
+
+/// The newest complete month: what "Same as …" offers.
+DateTime? latestCompleteMonth(FinanceSnapshot data) => data.months.keys
+    .where((m) => m.isBefore(data.thisMonth))
+    .fold<DateTime?>(null, (a, m) => a == null || m.isAfter(a) ? m : a);
+
 /// [numbers] with [month]'s estimate based on [months]. Planning the next
 /// month doesn't change what [thisMonth] was planned with.
 Map<String, double> withEverydayMonths(
@@ -3049,7 +3063,11 @@ Map<String, double> withEverydayMonths(
         _monthKey(thisMonth): everydayMonths(numbers, thisMonth).toDouble(),
         'everydayBasedOn': months.toDouble(),
       }
-    : {...numbers, _monthKey(month): months.toDouble()};
+    : {
+        ...numbers,
+        _monthKey(month): months.toDouble(),
+        _updatedKey(month): 1,
+      };
 
 /// Whether the user closed [month], or a later one.
 bool isMonthClosed(Map<String, double> numbers, DateTime month) =>
@@ -3578,7 +3596,7 @@ class MoneyPath {
           data.thisMonth,
           expenses: expenses,
           tracking: tracking,
-          basedOn: everydayMonths(numbers, data.thisMonth),
+          numbers: numbers,
         ),
       ),
     );
