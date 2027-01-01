@@ -500,6 +500,14 @@ void main() {
         findsWidgets,
       );
     }
+    // Where the user is heading, from the first line
+    expect(
+      find.descendant(
+        of: find.byType(StoryStrip),
+        matching: find.byType(MilestoneBadge),
+      ),
+      findsOneWidget,
+    );
     // Its columns are the ones of the split below
     final plan = find.widgetWithText(FilledButton, 'Plan December');
     final locked = find.descendant(
@@ -1401,12 +1409,13 @@ void main() {
       ('Breakfast', 90.0),
       ('Lunch', -64.0),
       ('Coffee', -24.0),
+      ('Snacks', 5.0),
     ]);
     expect(food.biggest[1].category, 'Food > Lunch');
     expect(food.biggest[1].reason, 'there were fewer purchases');
     // Up less down is the total, and so is what shows with the rest
     expect((food.wentUp, food.wentDown, food.total), (95, 88, 7));
-    expect(food.restOf(food.biggest), 5); // The snacks: too small to show
+    expect(food.restOf(food.biggest), 0); // Nothing left out
   });
 
   testWidgets('Biggest changes: the why, then into the plan', (tester) async {
@@ -2365,10 +2374,10 @@ void main() {
     );
   });
 
-  test('Story headline: what next month does for the next goal', () {
-    String story(double keep, double today) => storyHeadline(
+  test('Under the headline: how far the goal is, and what a month does', () {
+    String line(double adds, double today) => storyLine(
       month: 'January',
-      keep: keep,
+      adds: adds,
       today: today,
       next: const RoadStop(
         stage: RoadStage.protect,
@@ -2378,21 +2387,16 @@ void main() {
         amount: 12800,
       ),
     );
-    const toGo = 'to go for your emergency fund';
-    expect(story(1700, 10900), 'After January, only \$200 $toGo');
     expect(
-      story(1700, 11500),
-      'January gets you to your 3-month emergency fund',
+      line(1700, 10900),
+      r'$1,900 to go. January brings you $1,700 closer',
     );
-    expect(story(500, 5000), 'After January, \$7,300 $toGo');
+    expect(line(1700, 11500), r'$1,300 to go. January gets you there');
     expect(
-      story(-300, 11000),
-      'January uses \$300 of your savings: \$2,100 $toGo',
+      line(-300, 11000),
+      r'$1,800 to go. January takes $300 from your savings',
     );
-    expect(
-      storyHeadline(month: 'January', keep: 1, today: 1, next: null),
-      'Every goal on your path is reached',
-    );
+    expect(line(0, 11000), r'$1,800 to go');
     // Never reads as reached before it is
     expect(formatMonthsCovered(2.96), '2.9');
     expect(formatMonthsCovered(3), '3.0');
@@ -2993,6 +2997,81 @@ void main() {
     expect(find.text(r'−$114.95'), findsOneWidget);
     expect(find.text(r'Over $115'), findsOneWidget);
     expect(find.text('Move to February'), findsOneWidget);
+  });
+
+  test('The rest of the month under way comes before the next one', () {
+    // January 2nd, one purchase in. December: $1,000 of pay on the 24th.
+    final sample = sampleSnapshot();
+    FinanceSnapshot at(DateTime today) => FinanceSnapshot(
+      accounts: sample.accounts,
+      netWorthHistory: const [],
+      days: sample.days,
+      monthlyTotals: sample.monthlyTotals,
+      projectionMonth: sample.projectionMonth,
+      projection: sample.projection,
+      months: {
+        DateTime(2026, 12): monthOf([
+          bought(12, 4, ['Clothing', 'Tops'], 250),
+        ]),
+        DateTime(2027): MonthDetail(
+          paychecks: const [],
+          startingBalance: 5000,
+          fixedExpenses: const [],
+          variableExpenses: const [CategoryTotal('Care', 20)],
+          categorySpends: const [
+            CategorySpend(['Care', 'Toothpaste'], 20),
+          ],
+        ),
+      },
+      updatedOn: today,
+    );
+    final items = [
+      PlannedExpense(
+        name: 'Toothpaste',
+        category: 'Care > Toothpaste',
+        amount: 22,
+        month: DateTime(2027),
+      ),
+      PlannedExpense(
+        name: 'Boots',
+        category: 'Clothing > Footwear',
+        amount: 200,
+        month: DateTime(2027),
+      ),
+    ];
+    final early = at(DateTime(2027, 1, 2));
+    final january = PlannedMonth.of(early, DateTime(2027), expenses: items);
+    final toothpaste = january.placed.firstWhere(
+      (p) => p.expense?.name == 'Toothpaste',
+    );
+    final boots = january.placed.firstWhere((p) => p.expense?.name == 'Boots');
+    expect((toothpaste.bought, boots.bought), (true, false));
+
+    // February begins where January will end, not with today's money
+    final rest = restOfMonth(early, january);
+    final february = PlannedMonth.of(
+      early,
+      DateTime(2027, 2),
+      expenses: items,
+    );
+    expect(
+      february.detail.startingBalance,
+      closeTo(4980 + rest, 0.001),
+    );
+    // The boots are still to come out of it
+    final without = PlannedMonth.of(
+      early,
+      DateTime(2027),
+      expenses: [items.first],
+    );
+    expect(restOfMonth(early, without) - rest, closeTo(200, 0.001));
+
+    // In the last days, what wasn't spent mostly won't be
+    final late = at(DateTime(2027, 1, 30));
+    expect(
+      restOfMonth(late, PlannedMonth.of(late, DateTime(2027), expenses: items)),
+      greaterThanOrEqualTo(0),
+    );
   });
 
   testWidgets('Everyday spending opens, and each category can change', (

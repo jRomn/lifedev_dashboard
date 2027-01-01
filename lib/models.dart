@@ -195,7 +195,7 @@ class MonthChanges {
   /// Every category that moved, the biggest change first.
   final List<CategoryChange> all;
 
-  static const _worthShowing = 20.0; // Less than this isn't news
+  static const _worthShowing = 1.0; // Cents aren't news
   static const _most = 6;
 
   List<CategoryChange> get notable => [
@@ -2241,6 +2241,10 @@ class PlacedExpense {
 
   /// Whether it counts in the total: switched on, or already paid.
   bool get counted => expense?.on != false || spent > 0;
+
+  /// An item that was bought. A small purchase in the same category doesn't
+  /// count as the item: it takes at least half of its amount.
+  bool get bought => expense != null && spent > 0 && spent >= amount / 2;
 }
 
 /// Everyday spending first, then the musts, then what can wait, each in the
@@ -2319,6 +2323,36 @@ List<PlacedExpense> placeExpenses(
   return placed;
 }
 
+/// What's still to come in the month under way: the pay left, less the
+/// essentials and the planned spending not paid yet. In its last days only the
+/// pay counts: what hasn't been spent by then mostly won't be.
+double restOfMonth(FinanceSnapshot data, PlannedMonth plan) {
+  final actual = data.months[plan.month];
+  if (actual == null) return plan.keep; // Not started: all of it
+  final usual = forecastMonthDetail(
+    data,
+    plan.month,
+    plan.placed,
+    everyday: plan.estimate.spends,
+  );
+  if (daysLeftIn(data.updatedOn) <= 5) return usual.income;
+  double essentials(MonthDetail m, double discretionary) =>
+      m.plannedTotal + m.spentTotal - discretionary;
+  final toPay = math.max(
+    0.0,
+    essentials(usual, plan.total) -
+        essentials(actual, actual.discretionarySpendTotal),
+  );
+  final toSpend = plan.placed
+      .where((p) => p.counted)
+      .fold(0.0, (sum, p) => sum + math.max(0.0, p.amount - p.spent));
+  return usual.income - toPay - toSpend;
+}
+
+/// The days after [day] in its month.
+int daysLeftIn(DateTime day) =>
+    DateTime(day.year, day.month + 1, 0).day - day.day;
+
 /// A month that hasn't started, as a month: the latest paycheck on its pay
 /// dates, the usual essentials, and the planned spending that's [placed].
 /// [everyday] is what everyday spending is made of, so it's shown by
@@ -2328,6 +2362,7 @@ MonthDetail forecastMonthDetail(
   DateTime month,
   List<PlacedExpense> placed, {
   List<CategorySpend> everyday = const [],
+  double? start, // The balance it begins with, when it's known better
 }) {
   final checks = [for (final m in data.months.values) ...m.paychecks]
     ..sort((a, b) => a.payDate.compareTo(b.payDate));
@@ -2335,7 +2370,7 @@ MonthDetail forecastMonthDetail(
   final thisMonth = DateTime(data.updatedOn.year, data.updatedOn.month);
 
   // The balance today, plus the pay still to come before the month begins
-  var start =
+  var balance =
       data.months[thisMonth]?.endingBalance ?? data.projection.startingBalance;
   final pay = <Paycheck>[];
   if (checks.isNotEmpty) {
@@ -2347,7 +2382,7 @@ MonthDetail forecastMonthDetail(
       if (!date.isBefore(month)) {
         pay.add(repeatPaycheck(last, date));
       } else if (date.isAfter(data.updatedOn)) {
-        start += last.netPay;
+        balance += last.netPay;
       }
     }
   }
@@ -2408,7 +2443,7 @@ MonthDetail forecastMonthDetail(
 
   return MonthDetail(
     paychecks: pay,
-    startingBalance: start,
+    startingBalance: start ?? balance,
     fixedExpenses: [
       for (final e in payments.entries) CategoryTotal(e.key, e.value),
     ],
@@ -2733,6 +2768,7 @@ class PlannedMonth {
     List<PlannedExpense> expenses = const [],
     Tracking? tracking,
     int basedOn = 3,
+    int? basedOnNow, // The same, for the month under way
   }) {
     final mine = [
       for (final e in expenses)
@@ -2774,6 +2810,24 @@ class PlannedMonth {
       actual: actual,
       ended: ended && actual != null,
     );
+    // The next month begins where the one under way will end
+    final now = data.thisMonth;
+    final start =
+        actual == null &&
+            data.months.containsKey(now) &&
+            month == DateTime(now.year, now.month + 1)
+        ? data.months[now]!.endingBalance +
+              restOfMonth(
+                data,
+                PlannedMonth.of(
+                  data,
+                  now,
+                  expenses: expenses,
+                  tracking: tracking,
+                  basedOn: basedOnNow ?? basedOn,
+                ),
+              )
+        : null;
     return PlannedMonth(
       month: month,
       expenses: mine,
@@ -2783,7 +2837,13 @@ class PlannedMonth {
       target: target,
       detail:
           actual ??
-          forecastMonthDetail(data, month, placed, everyday: estimate.spends),
+          forecastMonthDetail(
+            data,
+            month,
+            placed,
+            everyday: estimate.spends,
+            start: start,
+          ),
     );
   }
 

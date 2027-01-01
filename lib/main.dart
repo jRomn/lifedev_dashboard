@@ -285,7 +285,11 @@ String formatDollars(double amount) {
 String formatDays(DateTime month, {int? through}) {
   final last = DateTime(month.year, month.month + 1, 0).day;
   return '${DateFormat('MMM').format(month)}'
-      '${through == null || through >= last ? '' : ' 1–$through'}';
+      '${through == null || through >= last
+          ? ''
+          : through == 1
+          ? ' 1'
+          : ' 1–$through'}';
 }
 
 /// A balance with its sign: "−$608.84", and a plain "$0.00" for nothing.
@@ -739,27 +743,24 @@ class Sidebar extends StatelessWidget {
 // SCREENS
 // ============================================================
 
-/// The story in one line: what next month does for the next goal.
-/// "After January, only $1,103 to go for your emergency fund".
-String storyHeadline({
+/// Under the headline: how far the next goal is, and what [month] does for it.
+/// "$1,950 to go. January brings you $1,290 closer".
+String storyLine({
   required String month,
-  required double keep, // What next month would leave
+  required double adds, // What the month still adds to today's money
   required double today, // Accessible today
-  required RoadStop? next,
+  required RoadStop next,
 }) {
-  if (next == null) return 'Every goal on your path is reached';
-  if (next.amount <= 0) return 'Next goal: ${next.name}'; // One to confirm
-  final name = next.stage == RoadStage.goals ? next.name : 'your ${next.name}';
-  final goal = next.name.endsWith(_fundName) ? 'your emergency fund' : name;
-  final short = next.amount - today - keep;
-  if (short <= 0) return '$month gets you to $name';
-  final toGo = '${formatWholeDollars(short)} to go for $goal';
-  // Going the wrong way isn't "only"
-  if (keep < 0) {
-    return '$month uses ${formatWholeDollars(-keep)} of your savings: $toGo';
+  final toGo = next.amount - today;
+  final line = '${formatWholeDollars(toGo)} to go';
+  if (adds >= toGo) return '$line. $month gets you there';
+  if (adds >= 1) {
+    return '$line. $month brings you ${formatWholeDollars(adds)} closer';
   }
-  // One more month like it would do: close
-  return 'After $month, ${short <= keep ? 'only ' : ''}$toGo';
+  if (adds <= -1) {
+    return '$line. $month takes ${formatWholeDollars(-adds)} from your savings';
+  }
+  return line;
 }
 
 const _fundName = '-month emergency fund'; // "3-month emergency fund"
@@ -814,6 +815,7 @@ class StoryStrip extends StatelessWidget {
       expenses: saved.expenses,
       tracking: saved.tracking,
       basedOn: everydayMonths(saved.numbers, month),
+      basedOnNow: everydayMonths(saved.numbers, thisMonth),
     );
     // The month that just ended, until the user closes it: it comes first
     final lastMonth = DateTime(today.year, today.month - 1);
@@ -837,23 +839,19 @@ class StoryStrip extends StatelessWidget {
           );
     // One step stands out: the one to act on
     final next = _coming(context, coming, highlighted: toClose == null);
-    final goal = _goal(context, coming);
+    // What gets the user closer to the goal: the month under way or, in its
+    // last days, the next one
+    final ahead =
+        data.months.containsKey(thisMonth) && daysLeftIn(today) > 5
+        ? (month: thisMonth, adds: restOfMonth(data, plan(thisMonth)))
+        : (month: nextMonth, adds: coming.keep);
+    final goal = _goal(context, ahead);
 
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            storyHeadline(
-              month: DateFormat('MMMM').format(nextMonth),
-              keep: coming.keep,
-              today: path.basis.startBalance,
-              next: path.next,
-            ),
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
+          _headline(context, ahead),
           const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) => constraints.maxWidth < 720
@@ -907,6 +905,62 @@ class StoryStrip extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  /// WHERE THE USER IS HEADING: the next goal as the badge it has in
+  /// Projection, then how far it is.
+  Widget _headline(
+    BuildContext context,
+    ({DateTime month, double adds}) ahead,
+  ) {
+    final textTheme = Theme.of(context).textTheme; // [STYLING]
+    final colors = Theme.of(context).colorScheme; // [STYLING]
+    final style = textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600);
+    final next = path.next;
+    if (next == null) {
+      return Text('Every goal on your path is reached', style: style);
+    }
+    final amount = next.amount > 0; // Otherwise it's one to confirm
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              !amount
+                  ? 'Your next step is'
+                  : next.stage == RoadStage.goals
+                  ? "You're heading to"
+                  : "You're heading to your",
+              style: style,
+            ),
+            MilestoneBadge(
+              next.name,
+              icon: milestoneIcon(next),
+              style: style?.copyWith(color: colors.primary),
+              onTap: () => onGoal(next.name),
+            ),
+          ],
+        ),
+        if (amount) ...[
+          const SizedBox(height: 4),
+          Text(
+            storyLine(
+              month: DateFormat('MMMM').format(ahead.month),
+              adds: ahead.adds,
+              today: path.basis.startBalance,
+              next: next,
+            ),
+            style: textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -1073,7 +1127,10 @@ class StoryStrip extends StatelessWidget {
   }
 
   /// The next goal on the path, and what next month adds to it.
-  Widget _goal(BuildContext context, PlannedMonth coming) {
+  Widget _goal(
+    BuildContext context,
+    ({DateTime month, double adds}) ahead,
+  ) {
     final colors = Theme.of(context).colorScheme; // [STYLING]
     final next = path.next;
     if (next == null || next.amount <= 0) {
@@ -1092,10 +1149,10 @@ class StoryStrip extends StatelessWidget {
       );
     }
     final today = path.basis.startBalance;
-    final after = today + coming.keep;
+    final after = today + ahead.adds;
     final essentials = path.basis.essentials;
     final inMonths = next.name.endsWith(_fundName);
-    final month = DateFormat('MMMM').format(coming.month);
+    final month = DateFormat('MMMM').format(ahead.month);
     String at(double amount) => inMonths
         ? formatMonthsCovered(math.max(0.0, amount) / essentials)
         : formatWholeDollars(amount);
@@ -1109,7 +1166,7 @@ class StoryStrip extends StatelessWidget {
       parts: [
         (math.min(today, after) / next.amount, colors.primary),
         if (after > today)
-          (coming.keep / next.amount, colors.primary.withValues(alpha: 0.35)),
+          (ahead.adds / next.amount, colors.primary.withValues(alpha: 0.35)),
       ],
       notes: [
         after >= next.amount ? 'Reached with $month' : '${at(after)} after $month',
@@ -1773,6 +1830,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             expenses: _expenses,
             tracking: _tracking,
             basedOn: everydayMonths(_numbers, month),
+            basedOnNow: everydayMonths(_numbers, thisMonth),
           );
     // The last month that ended, until the user closes it
     final lastMonth = DateTime(thisMonth.year, thisMonth.month - 1);
@@ -1800,6 +1858,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             expenses: _expenses,
             tracking: _tracking,
             basedOn: everydayMonths(_numbers, toPlan),
+            basedOnNow: everydayMonths(_numbers, thisMonth),
           );
 
     // The months on each side, newest first
@@ -3161,6 +3220,69 @@ class _TrackingCardState extends State<TrackingCard> {
   }
 }
 
+/// A milestone as something to reach: its icon from the roadmap and its name,
+/// in a soft pill of the text's color. A click goes to it on the roadmap.
+class MilestoneBadge extends StatelessWidget {
+  const MilestoneBadge(
+    this.name, {
+    super.key,
+    required this.icon,
+    required this.style,
+    this.onTap,
+  });
+
+  final String name;
+  final IconData icon;
+  final TextStyle? style; // Its color also tints the badge
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = style?.color ?? Theme.of(context).colorScheme.onSurface;
+    return Tooltip(
+      message: 'See it on the roadmap',
+      child: Material(
+        color: color.withValues(alpha: 0.16), // [STYLING]
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(7, 2, 10, 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 15, color: color),
+                const SizedBox(width: 4),
+                Flexible(child: Text(name, style: style)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A stop's own icon on the roadmap, and everywhere it's named.
+IconData milestoneIcon(RoadStop s) {
+  final name = s.name.toLowerCase();
+  if (s.check == RoadCheck.match) return Icons.handshake_outlined;
+  if (s.check == RoadCheck.debt) return Icons.credit_card_outlined;
+  return switch (s.stage) {
+    RoadStage.protect => Icons.shield_outlined,
+    RoadStage.build => Icons.trending_up_rounded,
+    RoadStage.goals =>
+      name.contains('educ') || name.contains('class') || name.contains('degree')
+          ? Icons.school_outlined
+          : name.contains('home') || name.contains('house')
+          ? Icons.home_outlined
+          : name.contains('car')
+          ? Icons.directions_car_outlined
+          : Icons.flag_outlined,
+  };
+}
+
 /// A sentence where the milestones stand out: "3-month emergency fund" is a
 /// small badge with the roadmap's shield, so it reads as something to reach.
 /// A click goes to its stop on the roadmap.
@@ -3185,27 +3307,11 @@ class MilestoneText extends StatelessWidget {
         ..add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
-            child: Tooltip(
-              message: 'See it on the roadmap',
-              child: Material(
-                color: color.withValues(alpha: 0.16), // [STYLING]
-                shape: const StadiumBorder(),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: onTap == null ? null : () => onTap!(name),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(7, 2, 10, 2),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.shield_outlined, size: 15, color: color),
-                        const SizedBox(width: 4),
-                        Flexible(child: Text(name, style: style)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+            child: MilestoneBadge(
+              name,
+              icon: Icons.shield_outlined,
+              style: style?.copyWith(color: color),
+              onTap: onTap == null ? null : () => onTap!(name),
             ),
           ),
         );
@@ -4602,24 +4708,8 @@ class _RoadmapSectionState extends State<RoadmapSection> {
   static const _trackY = 94.0;
   static const _node = 32.0;
 
-  IconData _iconOf(RoadStop s) {
-    final name = s.name.toLowerCase();
-    if (s.state == StopState.done) return Icons.check_rounded;
-    if (s.check == RoadCheck.match) return Icons.handshake_outlined;
-    if (s.check == RoadCheck.debt) return Icons.credit_card_outlined;
-    return switch (s.stage) {
-      RoadStage.protect => Icons.shield_outlined,
-      RoadStage.build => Icons.trending_up_rounded,
-      RoadStage.goals =>
-        name.contains('educ') || name.contains('class') || name.contains('degree')
-            ? Icons.school_outlined
-            : name.contains('home') || name.contains('house')
-            ? Icons.home_outlined
-            : name.contains('car')
-            ? Icons.directions_car_outlined
-            : Icons.flag_outlined,
-    };
-  }
+  IconData _iconOf(RoadStop s) =>
+      s.state == StopState.done ? Icons.check_rounded : milestoneIcon(s);
 
   /// Late = the forecast misses it, or gets there after the goal's date.
   bool _late(RoadStop s) =>
@@ -6263,6 +6353,29 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
     final everyday = placed.first.amount;
     final keep = widget.netChange;
 
+    // The bar: what was bought first, so its color runs without gaps
+    final slices = <_PlannedSlice>[];
+    var end = 0.0;
+    for (final p in [
+      for (final p in counted)
+        if (p.expense == null) p,
+      for (final p in counted)
+        if (p.bought) p,
+      for (final p in counted)
+        if (p.expense != null && !p.bought) p,
+    ]) {
+      slices.add((
+        from: end,
+        to: end + p.amount,
+        // Under way, what isn't paid yet is lighter
+        paid: end + (underWay ? p.spent : p.amount),
+        color: p.expense == null ? palette.flowDeduction : colors.primary,
+        dim: _hot != null && !identical(p.expense, _hot),
+      ));
+      end += p.amount;
+    }
+    final paid = counted.skip(1).fold(0.0, (sum, p) => sum + p.spent);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -6377,25 +6490,36 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
         ],
         const SizedBox(height: 16),
 
+        // Under way, each color has two strengths: say what they mean
+        if (underWay) ...[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              for (final (label, strength) in const [
+                ('Paid', 1.0),
+                ('Not yet', 0.45),
+              ]) ...[
+                const SizedBox(width: 16),
+                Icon(
+                  Icons.circle,
+                  size: 10,
+                  color: colors.primary.withValues(alpha: strength),
+                ),
+                const SizedBox(width: 6),
+                Text(label, style: textTheme.labelSmall),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+        ],
+
         // THE BAR: the whole width is the target, and its parts are named
         SizedBox(
           height: 28,
           child: CustomPaint(
             size: Size.infinite,
             painter: _PlannedBarPainter(
-              slices: [
-                for (final p in counted)
-                  (
-                    from: p.start,
-                    to: p.start + p.amount,
-                    // Under way, what isn't paid yet is lighter
-                    paid: underWay ? p.start + p.spent : p.start + p.amount,
-                    color: p.expense == null
-                        ? palette.flowDeduction
-                        : colors.primary,
-                    dim: _hot != null && !identical(p.expense, _hot),
-                  ),
-              ],
+              slices: slices,
               target: target,
               leftColor: palette.good.withValues(alpha: 0.22),
               overColor: palette.bad,
@@ -6429,7 +6553,8 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                           .clamp(math.min(120.0, width * 0.3), width * 0.65)
                           .toDouble(),
                       child: Text(
-                        'Your items ${formatWholeDollars(total - everyday)}',
+                        'Your items ${formatWholeDollars(total - everyday)}'
+                        '${paid > 0 ? ' · ${formatWholeDollars(paid)} paid' : ''}',
                         style: strong?.copyWith(color: colors.primary),
                       ),
                     ),
@@ -6657,17 +6782,18 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
     final ink = p.counted ? null : colors.outline; // Off: everything quiet
 
     // Once the month is under way: what was paid, next to the plan
+    final over = underWay && p.spent > planned + 0.005;
     final progress = !underWay || p.spent <= 0
         ? null
-        : p.spent > planned
-        ? '${formatDollars(p.spent - planned)} over plan'
-        : '${formatDollars(p.spent)} spent';
+        : '${p.bought ? 'Paid ' : ''}${formatDollars(p.spent)}'
+              '${p.bought ? '' : ' spent'}'
+              '${over ? ', ${formatDollars(p.spent - planned)} over plan' : ''}';
     final note = [
+      if (e == null) ?progress,
       e?.category ?? (own != null ? 'Your number' : _basis(widget.basedOn)),
       // What the user changed in its categories
       if (e == null && own == null && cut.abs() >= 0.5)
         '${formatWholeDollars(cut.abs())} ${cut > 0 ? 'less' : 'more'}',
-      ?progress,
     ].join(' · ');
     final next = DateFormat('MMMM').format(
       DateTime(widget.month.year, widget.month.month + 1),
@@ -6715,16 +6841,23 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
             height: 52,
             child: Row(
               children: [
+                // Bought: checked off, like on a shopping list
                 CircleAvatar(
                   radius: 16,
-                  backgroundColor: e == null || !p.counted
+                  backgroundColor: p.bought
+                      ? colors.primary
+                      : e == null || !p.counted
                       ? colors.surfaceContainerHighest
                       : colors.secondaryContainer,
-                  foregroundColor: e == null || !p.counted
+                  foregroundColor: p.bought
+                      ? colors.onPrimary
+                      : e == null || !p.counted
                       ? colors.onSurfaceVariant
                       : colors.onSecondaryContainer,
                   child: Icon(
-                    e == null
+                    p.bought
+                        ? Icons.check_rounded
+                        : e == null
                         ? Icons.local_cafe_outlined
                         : categoryIcon(e.category.split(' > ').first),
                     size: 18,
@@ -6763,8 +6896,20 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                             child: _basedOnMenu(context, label: note),
                           )
                         else
-                          Text(
-                            note,
+                          Text.rich(
+                            TextSpan(
+                              children: [
+                                if (progress != null)
+                                  TextSpan(
+                                    text: '$progress  ',
+                                    style: TextStyle(
+                                      color: over ? palette.bad : colors.primary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                TextSpan(text: note),
+                              ],
+                            ),
                             style: muted?.copyWith(color: ink),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -6775,7 +6920,7 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                 ),
 
                 // A WAY OUT, then its priority
-                if (e != null && !p.fits)
+                if (e != null && !p.fits && !p.bought)
                   TextButton(
                     onPressed: () => widget.onMove(e),
                     child: Text('Move to $next'),
@@ -6846,6 +6991,8 @@ class _PlannedSpendingCardState extends State<PlannedSpendingCard> {
                                   () => _categories = !_categories,
                                 ), // [STATE]
                               )
+                      : p.bought
+                      ? null // Already paid: there's nothing to switch off
                       : Semantics(
                           label: 'Count ${e.name}',
                           child: FittedBox(
